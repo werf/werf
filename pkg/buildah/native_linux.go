@@ -1456,11 +1456,14 @@ func statFSMagic(dir string) (graphdriver.FsMagic, error) {
 func formatFuseOverlayfsWarning(graphRoot, dirOnOverlayfs string, mountProgramRemembered bool) string {
 	warning := fmt.Sprintf("Buildah storage %s uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n", graphRoot)
 
+	// Layer metadata lives next to the driver directory, so only the whole storage can be replaced safely.
+	newStorageAdvice := fmt.Sprintf("To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to %s itself, not to its subdirectories. Images and containers of the current storage are not carried over, so keep it until they are no longer needed.", graphRoot)
+
 	switch {
 	case dirOnOverlayfs != "":
-		return warning + fmt.Sprintf("%s is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. To use native OverlayFS mount a volume to this directory. Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default.", dirOnOverlayfs)
+		return warning + fmt.Sprintf("%s is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. %s Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default.", dirOnOverlayfs, newStorageAdvice)
 	case mountProgramRemembered:
-		return warning + fmt.Sprintf("The storage was used with fuse-overlayfs before and keeps using it. To switch to native OverlayFS, start with a new empty storage, e.g. mount a new empty volume to %s. Images and containers of the current storage are not carried over, so keep it until they are no longer needed.", graphRoot)
+		return warning + "The storage was used with fuse-overlayfs before and keeps using it. " + newStorageAdvice
 	default:
 		return warning + "Native OverlayFS is not supported for the storage directory."
 	}

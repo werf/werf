@@ -833,7 +833,9 @@ location = "dropin-mirror.example.com"
 	Describe("fuse-overlayfs warning", func() {
 		const (
 			warningHeader     = "Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n"
-			onOverlayfsReason = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. To use native OverlayFS mount a volume to this directory. Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+			onOverlayfsReason = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. "
+			newStorageAdvice  = "To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to /storage itself, not to its subdirectories. Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
+			dockerfileAdvice  = " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
 		)
 
 		var graphRoot, driverHome string
@@ -936,9 +938,9 @@ location = "dropin-mirror.example.com"
 				warning := formatFuseOverlayfsWarning("/storage", dirOnOverlayfs, mountProgramRemembered)
 				Expect(warning).To(Equal(warningHeader + expectedReason))
 			},
-			Entry("storage on overlayfs", "/storage", false, "/storage"+onOverlayfsReason),
-			Entry("driver home on overlayfs used with fuse-overlayfs before", "/storage/overlay", true, "/storage/overlay"+onOverlayfsReason),
-			Entry("storage used with fuse-overlayfs before", "", true, "The storage was used with fuse-overlayfs before and keeps using it. To switch to native OverlayFS, start with a new empty storage, e.g. mount a new empty volume to /storage. Images and containers of the current storage are not carried over, so keep it until they are no longer needed."),
+			Entry("storage on overlayfs", "/storage", false, "/storage"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
+			Entry("driver home on overlayfs used with fuse-overlayfs before", "/storage/overlay", true, "/storage/overlay"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
+			Entry("storage used with fuse-overlayfs before", "", true, "The storage was used with fuse-overlayfs before and keeps using it. "+newStorageAdvice),
 			Entry("native OverlayFS is not supported", "", false, "Native OverlayFS is not supported for the storage directory."),
 		)
 	})
