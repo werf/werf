@@ -19,6 +19,7 @@ import (
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
 	graphdriver "go.podman.io/storage/drivers"
+	"golang.org/x/sys/unix"
 
 	"github.com/werf/common-go/pkg/util"
 )
@@ -830,9 +831,18 @@ location = "dropin-mirror.example.com"
 	})
 
 	Describe("fuse-overlayfs warning", func() {
-		const onOverlayfsReason = "Native OverlayFS does not work on top of overlayfs, where the storage is located (typically the root filesystem of a container). To use native OverlayFS mount a volume to /storage. Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+		const (
+			warningHeader     = "Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n"
+			onOverlayfsReason = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. To use native OverlayFS mount a volume to this directory. Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+		)
 
 		var graphRoot, driverHome string
+
+		isOnOverlayfs := func(dir string) bool {
+			var stat unix.Statfs_t
+			Expect(unix.Statfs(dir, &stat)).To(Succeed())
+			return graphdriver.FsMagic(stat.Type) == graphdriver.FsMagicOverlay
+		}
 
 		writeFlag := func(dir, value string) {
 			Expect(os.WriteFile(filepath.Join(dir, ".has-mount-program"), []byte(value), 0o600)).To(Succeed())
@@ -891,9 +901,11 @@ location = "dropin-mirror.example.com"
 					return
 				}
 
-				fsMagic, err := graphdriver.GetFSMagic(driverHome)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(warning).To(Equal(formatFuseOverlayfsWarning(graphRoot, fsMagic == graphdriver.FsMagicOverlay, true)))
+				expectedDirOnOverlayfs := ""
+				if isOnOverlayfs(graphRoot) {
+					expectedDirOnOverlayfs = graphRoot
+				}
+				Expect(warning).To(Equal(formatFuseOverlayfsWarning(graphRoot, expectedDirOnOverlayfs, true)))
 			},
 			Entry("the driver is flagged and fuse-overlayfs is installed", "", "true", true, true),
 			Entry("the driver is not flagged", "", "false", true, false),
@@ -902,15 +914,32 @@ location = "dropin-mirror.example.com"
 			Entry("the driver is flagged but fuse-overlayfs is not installed", "", "true", false, false),
 		)
 
+		It("statFSMagic should report the filesystem of the directory itself, not of its parent", func() {
+			fsMagic, err := statFSMagic("/proc")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fsMagic).To(Equal(graphdriver.FsMagic(unix.PROC_SUPER_MAGIC)))
+		})
+
+		It("findDirOnOverlayfs should report the first directory located on overlayfs", func() {
+			expected := ""
+			if isOnOverlayfs(graphRoot) {
+				expected = driverHome
+			}
+
+			actual, err := findDirOnOverlayfs("/proc", driverHome, graphRoot)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(actual).To(Equal(expected))
+		})
+
 		DescribeTable("formatFuseOverlayfsWarning",
-			func(storageOnOverlayfs, mountProgramRemembered bool, expectedReason string) {
-				warning := formatFuseOverlayfsWarning("/storage", storageOnOverlayfs, mountProgramRemembered)
-				Expect(warning).To(Equal("Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n" + expectedReason))
+			func(dirOnOverlayfs string, mountProgramRemembered bool, expectedReason string) {
+				warning := formatFuseOverlayfsWarning("/storage", dirOnOverlayfs, mountProgramRemembered)
+				Expect(warning).To(Equal(warningHeader + expectedReason))
 			},
-			Entry("storage on overlayfs", true, false, onOverlayfsReason),
-			Entry("storage on overlayfs used with fuse-overlayfs before", true, true, onOverlayfsReason),
-			Entry("storage used with fuse-overlayfs before", false, true, "The storage was used with fuse-overlayfs before and keeps using it. If the storage directory supports native OverlayFS now, recreate the storage to switch to it."),
-			Entry("native OverlayFS is not supported", false, false, "Native OverlayFS is not supported for the storage directory."),
+			Entry("storage on overlayfs", "/storage", false, "/storage"+onOverlayfsReason),
+			Entry("driver home on overlayfs used with fuse-overlayfs before", "/storage/overlay", true, "/storage/overlay"+onOverlayfsReason),
+			Entry("storage used with fuse-overlayfs before", "", true, "The storage was used with fuse-overlayfs before and keeps using it. To switch to native OverlayFS, start with a new empty storage, e.g. mount a new empty volume to /storage. Images and containers of the current storage are not carried over, so keep it until they are no longer needed."),
+			Entry("native OverlayFS is not supported", "", false, "Native OverlayFS is not supported for the storage directory."),
 		)
 	})
 })
