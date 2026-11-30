@@ -18,6 +18,7 @@ import (
 	"go.podman.io/common/libimage"
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
+	graphdriver "go.podman.io/storage/drivers"
 
 	"github.com/werf/common-go/pkg/util"
 )
@@ -826,5 +827,90 @@ location = "dropin-mirror.example.com"
 			err := wrapStderrError("RunCommand failed", stderrBuf, errors.New("exit status 1"))
 			Expect(err.Error()).To(Equal("RunCommand failed:\nMARKER-STDERR-LINE\n\nexit status 1"))
 		})
+	})
+
+	Describe("fuse-overlayfs warning", func() {
+		const onOverlayfsReason = "Native OverlayFS does not work on top of overlayfs, where the storage is located (typically the root filesystem of a container). To use native OverlayFS mount a volume to /storage. Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+
+		var graphRoot, driverHome string
+
+		writeFlag := func(dir, value string) {
+			Expect(os.WriteFile(filepath.Join(dir, ".has-mount-program"), []byte(value), 0o600)).To(Succeed())
+		}
+
+		installFuseOverlayfs := func() {
+			binDir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(binDir, "fuse-overlayfs"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+			GinkgoT().Setenv("PATH", binDir)
+		}
+
+		BeforeEach(func() {
+			graphRoot = GinkgoT().TempDir()
+			driverHome = filepath.Join(graphRoot, "overlay")
+			Expect(os.Mkdir(driverHome, 0o700)).To(Succeed())
+		})
+
+		DescribeTable("hasMountProgramFlag",
+			func(graphRootFlag, driverHomeFlag string, expected bool) {
+				if graphRootFlag != "" {
+					writeFlag(graphRoot, graphRootFlag)
+				}
+				if driverHomeFlag != "" {
+					writeFlag(driverHome, driverHomeFlag)
+				}
+
+				actual, err := hasMountProgramFlag(graphRoot, driverHome)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(Equal(expected))
+			},
+			Entry("no flags", "", "", false),
+			Entry("both flags are false", "false", "false", false),
+			Entry("only the first directory is flagged", "true", "false", true),
+			Entry("only the last directory is flagged", "false", "true", true),
+			Entry("flag with a trailing newline", "", "true\n", true),
+		)
+
+		DescribeTable("getFuseOverlayfsWarning",
+			func(graphRootFlag, driverHomeFlag string, fuseOverlayfsInstalled, expectWarning bool) {
+				if graphRootFlag != "" {
+					writeFlag(graphRoot, graphRootFlag)
+				}
+				if driverHomeFlag != "" {
+					writeFlag(driverHome, driverHomeFlag)
+				}
+				if fuseOverlayfsInstalled {
+					installFuseOverlayfs()
+				} else {
+					GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+				}
+
+				warning, err := getFuseOverlayfsWarning(graphRoot, true)
+				Expect(err).NotTo(HaveOccurred())
+				if !expectWarning {
+					Expect(warning).To(BeEmpty())
+					return
+				}
+
+				fsMagic, err := graphdriver.GetFSMagic(driverHome)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(warning).To(Equal(formatFuseOverlayfsWarning(graphRoot, fsMagic == graphdriver.FsMagicOverlay, true)))
+			},
+			Entry("the driver is flagged and fuse-overlayfs is installed", "", "true", true, true),
+			Entry("the driver is not flagged", "", "false", true, false),
+			Entry("the driver has no flag", "", "", true, false),
+			Entry("only the graph root is flagged", "true", "false", true, false),
+			Entry("the driver is flagged but fuse-overlayfs is not installed", "", "true", false, false),
+		)
+
+		DescribeTable("formatFuseOverlayfsWarning",
+			func(storageOnOverlayfs, mountProgramRemembered bool, expectedReason string) {
+				warning := formatFuseOverlayfsWarning("/storage", storageOnOverlayfs, mountProgramRemembered)
+				Expect(warning).To(Equal("Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n" + expectedReason))
+			},
+			Entry("storage on overlayfs", true, false, onOverlayfsReason),
+			Entry("storage on overlayfs used with fuse-overlayfs before", true, true, onOverlayfsReason),
+			Entry("storage used with fuse-overlayfs before", false, true, "The storage was used with fuse-overlayfs before and keeps using it. If the storage directory supports native OverlayFS now, recreate the storage to switch to it."),
+			Entry("native OverlayFS is not supported", false, false, "Native OverlayFS is not supported for the storage directory."),
+		)
 	})
 })

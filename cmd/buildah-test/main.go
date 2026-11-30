@@ -20,7 +20,7 @@ var errUsage = errors.New(`
 `)
 
 func runStapel(ctx context.Context, mode buildah.Mode) error {
-	b, err := buildah.NewBuildah(mode, buildah.BuildahOpts{})
+	b, err := buildah.NewBuildah(ctx, mode, buildah.BuildahOpts{})
 	if err != nil {
 		return fmt.Errorf("unable to create buildah client: %w", err)
 	}
@@ -74,7 +74,7 @@ echo STOP
 }
 
 func runDockerfile(ctx context.Context, mode buildah.Mode, dockerfilePath, contextDir string) error {
-	b, err := buildah.NewBuildah(mode, buildah.BuildahOpts{})
+	b, err := buildah.NewBuildah(ctx, mode, buildah.BuildahOpts{})
 	if err != nil {
 		return fmt.Errorf("unable to create buildah client: %w", err)
 	}

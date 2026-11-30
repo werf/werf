@@ -13,6 +13,7 @@ import (
 	"io/ioutil"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -41,6 +42,7 @@ import (
 	"go.podman.io/image/v5/types"
 	imgtypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
+	graphdriver "go.podman.io/storage/drivers"
 	"go.podman.io/storage/drivers/overlay"
 	"go.podman.io/storage/pkg/homedir"
 	"go.podman.io/storage/pkg/reexec"
@@ -53,11 +55,15 @@ import (
 	"github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/opstats"
 	"github.com/werf/werf/v3/pkg/ssh_agent"
+	"github.com/werf/werf/v3/pkg/werf/global_warnings"
 )
 
 const (
 	MaxPullPushRetries = 10
 	PullPushRetryDelay = 5 * time.Second
+
+	// The overlay driver keeps its choice of a mount program in this file and does not expose it otherwise.
+	mountProgramFlagFileName = ".has-mount-program"
 )
 
 var DefaultShell = []string{"/bin/sh", "-c"}
@@ -102,7 +108,7 @@ func (b *NativeBuildah) Info(ctx context.Context) (info.Info, error) {
 	}, nil
 }
 
-func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*NativeBuildah, error) {
+func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts NativeModeOpts) (*NativeBuildah, error) {
 	b := &NativeBuildah{
 		Isolation:          *commonOpts.Isolation,
 		TmpDir:             commonOpts.TmpDir,
@@ -159,9 +165,29 @@ func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*Nativ
 		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
 	}
 
+	usesOverlayDriver := *commonOpts.StorageDriver == StorageDriverOverlay
+
+	var mountProgramRemembered bool
+	if usesOverlayDriver {
+		mountProgramRemembered, err = hasMountProgramFlag(storeOpts.GraphRoot, overlayDriverHome(storeOpts.GraphRoot))
+		if err != nil {
+			return nil, fmt.Errorf("check storage for previous fuse-overlayfs usage: %w", err)
+		}
+	}
+
 	b.Store, err = storage.GetStore(storage.StoreOptions(*storeOpts))
 	if err != nil {
 		return nil, fmt.Errorf("unable to get storage: %w", err)
+	}
+
+	if usesOverlayDriver {
+		warning, err := getFuseOverlayfsWarning(storeOpts.GraphRoot, mountProgramRemembered)
+		if err != nil {
+			return nil, fmt.Errorf("check storage for fuse-overlayfs usage: %w", err)
+		}
+		if warning != "" {
+			global_warnings.GlobalWarningLn(ctx, warning)
+		}
 	}
 
 	dockerInsecureSkipTLSVerify := imgtypes.OptionalBoolUndefined
@@ -1349,6 +1375,64 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 		GraphDriverName:    string(driver),
 		GraphDriverOptions: graphDriverOptions,
 	}, nil
+}
+
+func overlayDriverHome(graphRoot string) string {
+	return filepath.Join(graphRoot, string(StorageDriverOverlay))
+}
+
+func hasMountProgramFlag(dirs ...string) (bool, error) {
+	for _, dir := range dirs {
+		flag, err := os.ReadFile(filepath.Join(dir, mountProgramFlagFileName))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("read mount program flag: %w", err)
+		}
+
+		if strings.TrimSpace(string(flag)) == "true" {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// Call it after the storage is opened: the overlay driver may pick fuse-overlayfs on its own.
+func getFuseOverlayfsWarning(graphRoot string, mountProgramRemembered bool) (string, error) {
+	driverHome := overlayDriverHome(graphRoot)
+
+	hasFlag, err := hasMountProgramFlag(driverHome)
+	if err != nil {
+		return "", err
+	}
+
+	// The driver ignores the flag left by previous runs when there is no fuse-overlayfs to run.
+	_, lookPathErr := exec.LookPath("fuse-overlayfs")
+	if !hasFlag || lookPathErr != nil {
+		return "", nil
+	}
+
+	fsMagic, err := graphdriver.GetFSMagic(driverHome)
+	if err != nil {
+		return "", fmt.Errorf("get filesystem of %q: %w", driverHome, err)
+	}
+
+	return formatFuseOverlayfsWarning(graphRoot, fsMagic == graphdriver.FsMagicOverlay, mountProgramRemembered), nil
+}
+
+func formatFuseOverlayfsWarning(graphRoot string, storageOnOverlayfs, mountProgramRemembered bool) string {
+	warning := fmt.Sprintf("Buildah storage %s uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n", graphRoot)
+
+	switch {
+	case storageOnOverlayfs:
+		return warning + fmt.Sprintf("Native OverlayFS does not work on top of overlayfs, where the storage is located (typically the root filesystem of a container). To use native OverlayFS mount a volume to %s. Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default.", graphRoot)
+	case mountProgramRemembered:
+		return warning + "The storage was used with fuse-overlayfs before and keeps using it. If the storage directory supports native OverlayFS now, recreate the storage to switch to it."
+	default:
+		return warning + "Native OverlayFS is not supported for the storage directory."
+	}
 }
 
 func currentRlimits() (map[int]*syscall.Rlimit, error) {

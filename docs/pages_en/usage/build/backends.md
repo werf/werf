@@ -76,6 +76,15 @@ werf can use either the `overlay` or `vfs` storage driver:
 
 In general, the default driver (`overlay`) should suffice. The storage driver can be specified using the environment variable `WERF_BUILDAH_STORAGE_DRIVER`.
 
+With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integrated OverlayFS is not available for the storage directory. The most common reason is a storage directory located on overlayfs, for example on the root filesystem of a container. fuse-overlayfs makes builds noticeably slower and requires the `/dev/fuse` device. When it is in use, werf prints a warning with the reason.
+
+To use kernel-integrated OverlayFS when running werf in a container:
+
+* Mount a volume to the storage directory: `/var/lib/containers/storage` for root, `~/.local/share/containers/storage` for other users. The werf images declare a volume only for the `build` and `build1001` users, so mount it explicitly when running werf as root.
+* For Dockerfile builds, also mount a volume or tmpfs to the Buildah temporary directory (`$TMPDIR`, `/var/tmp` by default). With kernel-integrated OverlayFS the build context is mounted there as an overlay, which fails if the directory is located on overlayfs.
+
+The storage remembers that it was used with fuse-overlayfs and keeps using it even where kernel-integrated OverlayFS is available, for example on a persistent volume. Recreate the storage to switch to kernel-integrated OverlayFS.
+
 ### Ulimits
 
 By default, Buildah mode in werf inherits the system ulimits when launching build containers. Users can override these parameters using the `WERF_BUILDAH_ULIMIT` environment variable.
