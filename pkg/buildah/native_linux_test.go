@@ -16,6 +16,7 @@ import (
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"go.podman.io/buildah/define"
 	"go.podman.io/common/libimage"
+	containersconfig "go.podman.io/common/pkg/config"
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
 
@@ -825,6 +826,28 @@ location = "dropin-mirror.example.com"
 
 			err := wrapStderrError("RunCommand failed", stderrBuf, errors.New("exit status 1"))
 			Expect(err.Error()).To(Equal("RunCommand failed:\nMARKER-STDERR-LINE\n\nexit status 1"))
+		})
+	})
+
+	Describe("generateContainersConfig", func() {
+		It("should point the buildah temporary directory to the given one and keep the other settings", func() {
+			tmpDir := filepath.Join(GinkgoT().TempDir(), `storage "of" a user`, "tmp")
+			configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
+			Expect(os.WriteFile(configPath, []byte(generateContainersConfig(tmpDir)), 0o600)).To(Succeed())
+			GinkgoT().Setenv("CONTAINERS_CONF", configPath)
+			// TMPDIR takes precedence over the config, and Setenv is what restores it afterwards.
+			GinkgoT().Setenv("TMPDIR", "")
+			Expect(os.Unsetenv("TMPDIR")).To(Succeed())
+
+			config, err := containersconfig.New(nil)
+			Expect(err).NotTo(HaveOccurred())
+
+			actual, err := config.ImageCopyTmpDir()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(actual).To(Equal(tmpDir))
+			Expect(config.Engine.OCIRuntime).To(Equal("runc"))
+			Expect(config.Network.NetworkBackend).To(Equal("netavark"))
+			Expect(config.Network.DefaultRootlessNetworkCmd).To(Equal("pasta"))
 		})
 	})
 })

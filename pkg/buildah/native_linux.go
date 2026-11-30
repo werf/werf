@@ -130,8 +130,16 @@ func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*Nativ
 		return nil, fmt.Errorf("unable to write file %q: %w", b.SignaturePolicyPath, err)
 	}
 
+	storeOpts, err := NewNativeStoreOptions(unshare.GetRootlessUID(), *commonOpts.StorageDriver)
+	if err != nil {
+		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
+	}
+
+	// Same place as with image_copy_tmp_dir="storage", but for the graph root werf itself chooses.
+	imageCopyTmpDir := filepath.Join(storeOpts.GraphRoot, "tmp")
+
 	b.ContainersConfigPath = filepath.Join(b.ConfigTmpDir, "containers.conf")
-	if err := ioutil.WriteFile(b.ContainersConfigPath, []byte(DefaultContainersConfig), os.ModePerm); err != nil {
+	if err := ioutil.WriteFile(b.ContainersConfigPath, []byte(generateContainersConfig(imageCopyTmpDir)), os.ModePerm); err != nil {
 		return nil, fmt.Errorf("unable to write file %q: %w", b.ContainersConfigPath, err)
 	}
 
@@ -154,14 +162,13 @@ func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*Nativ
 		return nil, fmt.Errorf("unable to create dir %q: %w", b.RegistriesConfigDirPath, err)
 	}
 
-	storeOpts, err := NewNativeStoreOptions(unshare.GetRootlessUID(), *commonOpts.StorageDriver)
-	if err != nil {
-		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
-	}
-
 	b.Store, err = storage.GetStore(storage.StoreOptions(*storeOpts))
 	if err != nil {
 		return nil, fmt.Errorf("unable to get storage: %w", err)
+	}
+
+	if err := os.MkdirAll(imageCopyTmpDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create buildah tmp dir %q: %w", imageCopyTmpDir, err)
 	}
 
 	dockerInsecureSkipTLSVerify := imgtypes.OptionalBoolUndefined
@@ -236,6 +243,11 @@ func (b *NativeBuildah) getSystemContext(targetPlatform string) (*imgtypes.Syste
 	}
 
 	return systemContext, nil
+}
+
+func generateContainersConfig(imageCopyTmpDir string) string {
+	// The default /var/tmp is on overlayfs in a container, where the build context overlay cannot keep its upper dir.
+	return DefaultContainersConfig + fmt.Sprintf("image_copy_tmp_dir=%q\n", imageCopyTmpDir)
 }
 
 func generateRegistriesConfig(mirrors, insecureRegistries, standaloneInsecureRegistries []string) (string, error) {
