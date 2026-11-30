@@ -135,12 +135,10 @@ func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*Nativ
 		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
 	}
 
-	// Same place as with image_copy_tmp_dir="storage", but for the graph root werf itself chooses.
-	imageCopyTmpDir := filepath.Join(storeOpts.GraphRoot, "tmp")
-
 	b.ContainersConfigPath = filepath.Join(b.ConfigTmpDir, "containers.conf")
-	if err := ioutil.WriteFile(b.ContainersConfigPath, []byte(generateContainersConfig(imageCopyTmpDir)), os.ModePerm); err != nil {
-		return nil, fmt.Errorf("unable to write file %q: %w", b.ContainersConfigPath, err)
+	imageCopyTmpDir, err := writeContainersConfig(b.ContainersConfigPath, *commonOpts.StorageDriver, storeOpts.GraphRoot)
+	if err != nil {
+		return nil, fmt.Errorf("generate containers config: %w", err)
 	}
 
 	if err := os.Setenv("CONTAINERS_CONF", b.ContainersConfigPath); err != nil {
@@ -167,8 +165,8 @@ func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*Nativ
 		return nil, fmt.Errorf("unable to get storage: %w", err)
 	}
 
-	if err := os.MkdirAll(imageCopyTmpDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create buildah tmp dir %q: %w", imageCopyTmpDir, err)
+	if err := createImageCopyTmpDir(imageCopyTmpDir); err != nil {
+		return nil, fmt.Errorf("prepare buildah tmp dir: %w", err)
 	}
 
 	dockerInsecureSkipTLSVerify := imgtypes.OptionalBoolUndefined
@@ -245,9 +243,35 @@ func (b *NativeBuildah) getSystemContext(targetPlatform string) (*imgtypes.Syste
 	return systemContext, nil
 }
 
-func generateContainersConfig(imageCopyTmpDir string) string {
-	// The default /var/tmp is on overlayfs in a container, where the build context overlay cannot keep its upper dir.
-	return DefaultContainersConfig + fmt.Sprintf("image_copy_tmp_dir=%q\n", imageCopyTmpDir)
+// Returns the directory set as image_copy_tmp_dir, or "" when buildah keeps its default one.
+func writeContainersConfig(path string, driver StorageDriver, graphRoot string) (string, error) {
+	config := DefaultContainersConfig
+
+	// Unlike /var/tmp in a container, an overlay storage can hold the upper dir of the build context overlay.
+	var imageCopyTmpDir string
+	if driver == StorageDriverOverlay {
+		imageCopyTmpDir = filepath.Join(graphRoot, "tmp")
+		config += fmt.Sprintf("image_copy_tmp_dir=%q\n", imageCopyTmpDir)
+	}
+
+	if err := os.WriteFile(path, []byte(config), os.ModePerm); err != nil {
+		return "", fmt.Errorf("write file %q: %w", path, err)
+	}
+
+	return imageCopyTmpDir, nil
+}
+
+func createImageCopyTmpDir(dir string) error {
+	// TMPDIR takes precedence over image_copy_tmp_dir, so the directory would stay unused.
+	if _, tmpdirSet := os.LookupEnv("TMPDIR"); dir == "" || tmpdirSet {
+		return nil
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create dir %q: %w", dir, err)
+	}
+
+	return nil
 }
 
 func generateRegistriesConfig(mirrors, insecureRegistries, standaloneInsecureRegistries []string) (string, error) {

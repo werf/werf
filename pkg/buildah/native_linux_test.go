@@ -829,25 +829,67 @@ location = "dropin-mirror.example.com"
 		})
 	})
 
-	Describe("generateContainersConfig", func() {
-		It("should point the buildah temporary directory to the given one and keep the other settings", func() {
-			tmpDir := filepath.Join(GinkgoT().TempDir(), `storage "of" a user`, "tmp")
-			configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
-			Expect(os.WriteFile(configPath, []byte(generateContainersConfig(tmpDir)), 0o600)).To(Succeed())
-			GinkgoT().Setenv("CONTAINERS_CONF", configPath)
-			// TMPDIR takes precedence over the config, and Setenv is what restores it afterwards.
+	Describe("buildah temporary directory", func() {
+		unsetTmpdir := func() {
+			// Setenv is what restores the variable afterwards.
 			GinkgoT().Setenv("TMPDIR", "")
 			Expect(os.Unsetenv("TMPDIR")).To(Succeed())
+		}
 
-			config, err := containersconfig.New(nil)
-			Expect(err).NotTo(HaveOccurred())
+		DescribeTable("writeContainersConfig",
+			func(driver StorageDriver, expectStorageTmpDir bool) {
+				graphRoot := filepath.Join(GinkgoT().TempDir(), `storage "of" a user`)
+				configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
 
-			actual, err := config.ImageCopyTmpDir()
-			Expect(err).NotTo(HaveOccurred())
-			Expect(actual).To(Equal(tmpDir))
-			Expect(config.Engine.OCIRuntime).To(Equal("runc"))
-			Expect(config.Network.NetworkBackend).To(Equal("netavark"))
-			Expect(config.Network.DefaultRootlessNetworkCmd).To(Equal("pasta"))
+				imageCopyTmpDir, err := writeContainersConfig(configPath, driver, graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+
+				GinkgoT().Setenv("CONTAINERS_CONF", configPath)
+				GinkgoT().Setenv("CONTAINERS_CONF_OVERRIDE", "")
+				unsetTmpdir()
+				config, err := containersconfig.New(nil)
+				Expect(err).NotTo(HaveOccurred())
+
+				actual, err := config.ImageCopyTmpDir()
+				Expect(err).NotTo(HaveOccurred())
+				if expectStorageTmpDir {
+					Expect(imageCopyTmpDir).To(Equal(filepath.Join(graphRoot, "tmp")))
+					Expect(actual).To(Equal(imageCopyTmpDir))
+				} else {
+					Expect(imageCopyTmpDir).To(BeEmpty())
+					Expect(actual).To(Equal("/var/tmp"))
+				}
+				Expect(config.Engine.OCIRuntime).To(Equal("runc"))
+				Expect(config.Network.NetworkBackend).To(Equal("netavark"))
+				Expect(config.Network.DefaultRootlessNetworkCmd).To(Equal("pasta"))
+			},
+			Entry("overlay driver: the tmp directory of the storage", StorageDriverOverlay, true),
+			Entry("vfs driver: the default directory", StorageDriverVFS, false),
+		)
+
+		Describe("createImageCopyTmpDir", func() {
+			It("should create the directory", func() {
+				dir := filepath.Join(GinkgoT().TempDir(), "storage", "tmp")
+				unsetTmpdir()
+
+				Expect(createImageCopyTmpDir(dir)).To(Succeed())
+				Expect(dir).To(BeADirectory())
+			})
+
+			It("should not touch the storage when TMPDIR takes precedence", func() {
+				occupied := filepath.Join(GinkgoT().TempDir(), "tmp")
+				Expect(os.WriteFile(occupied, nil, 0o600)).To(Succeed())
+				GinkgoT().Setenv("TMPDIR", GinkgoT().TempDir())
+
+				Expect(createImageCopyTmpDir(occupied)).To(Succeed())
+				Expect(occupied).To(BeARegularFile())
+			})
+
+			It("should do nothing when buildah keeps its default directory", func() {
+				unsetTmpdir()
+
+				Expect(createImageCopyTmpDir("")).To(Succeed())
+			})
 		})
 	})
 })

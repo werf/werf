@@ -97,3 +97,11 @@ Format: `WERF_BUILDAH_ULIMIT=type:softlimit[:hardlimit][,type:softlimit[:hardlim
 * `rttime`: maximum real-time execution between blocking syscalls.
 * `sigpending`: maximum number of pending signals (ulimit -i).
 * `stack`: maximum stack size (ulimit -s).
+
+### Temporary files
+
+With the `overlay` storage driver, werf keeps Buildah temporary files in the `tmp` directory of the storage: `/var/lib/containers/storage/tmp` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage/tmp` for other users. The default `/var/tmp` is located on overlayfs in a container, where Buildah cannot prepare the build context of a Dockerfile build. With the `vfs` storage driver the default `/var/tmp` is kept.
+
+The `TMPDIR` environment variable takes precedence in both cases. Dockerfile builds may fail if it points to a directory located on overlayfs.
+
+The cache directories of `RUN --mount=type=cache` are temporary files too, so with the `overlay` driver they are kept as long as the storage is, for example on a persistent volume. Builds which use the same storage, run as the same user and mount a cache with the same `id` (or the same target path when no `id` is set) share its contents.
