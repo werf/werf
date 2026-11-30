@@ -38,7 +38,7 @@ groups:
   - name: "2"
     channels:
       - name: alpha
-        version: 2.85.1
+        version: 2.85.2
       - name: beta
         version: 2.85.1
       - name: ea
@@ -50,12 +50,12 @@ groups:
   - name: "3"
     channels:
       - name: alpha
-        version: 3.13.1
+        version: 3.14.0
       - name: beta
-        version: 3.13.1
+        version: 3.14.0
       - name: ea
-        version: 3.13.0
+        version: 3.14.0
       - name: stable
-        version: 3.12.2
+        version: 3.14.0
       - name: rock-solid
         version: 3.12.2
