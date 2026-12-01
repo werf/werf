@@ -846,10 +846,14 @@ location = "dropin-mirror.example.com"
 
 		var graphRoot, driverHome, runRoot string
 
-		isOnOverlayfs := func(dir string) bool {
+		fsMagicOf := func(dir string) graphdriver.FsMagic {
 			var stat unix.Statfs_t
 			Expect(unix.Statfs(dir, &stat)).To(Succeed())
-			return graphdriver.FsMagic(stat.Type) == graphdriver.FsMagicOverlay
+			return graphdriver.FsMagic(stat.Type)
+		}
+
+		isOnOverlayfs := func(dir string) bool {
+			return fsMagicOf(dir) == graphdriver.FsMagicOverlay
 		}
 
 		writeFlag := func(dir, value string) {
@@ -962,16 +966,39 @@ location = "dropin-mirror.example.com"
 			Expect(fsMagic).To(Equal(graphdriver.FsMagic(unix.PROC_SUPER_MAGIC)))
 		})
 
-		It("findDirOnFilesystem should report the first directory located on the filesystem", func() {
-			procfs := graphdriver.FsMagic(unix.PROC_SUPER_MAGIC)
+		Describe("findStorageDirOnFilesystem", func() {
+			It("should report the graph root first", func() {
+				actual, err := findStorageDirOnFilesystem(fsMagicOf(graphRoot), graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(Equal(graphRoot))
+			})
 
-			actual, err := findDirOnFilesystem(procfs, graphRoot, "/proc", "/proc/self")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(actual).To(Equal("/proc"))
+			It("should report the driver directory located on another filesystem than the graph root", func() {
+				if _, err := os.Stat("/dev/shm"); os.IsNotExist(err) {
+					Skip("cross-filesystem fixture needs /dev/shm")
+				} else {
+					Expect(err).NotTo(HaveOccurred())
+				}
+				driverDir, err := os.MkdirTemp("/dev/shm", "werf-buildah-test-")
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(os.RemoveAll(driverDir)).To(Succeed()) })
+				if fsMagicOf(driverDir) == fsMagicOf(graphRoot) {
+					Skip("temporary directories share a filesystem type")
+				}
+				// statfs follows the symlink, which stands for a separate mount in the driver directory.
+				Expect(os.Remove(driverHome)).To(Succeed())
+				Expect(os.Symlink(driverDir, driverHome)).To(Succeed())
 
-			actual, err = findDirOnFilesystem(procfs, graphRoot, driverHome)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(actual).To(BeEmpty())
+				actual, err := findStorageDirOnFilesystem(fsMagicOf(driverDir), graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(Equal(driverHome))
+			})
+
+			It("should report nothing when neither directory is on the filesystem", func() {
+				actual, err := findStorageDirOnFilesystem(graphdriver.FsMagic(unix.PROC_SUPER_MAGIC), graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(BeEmpty())
+			})
 		})
 
 		DescribeTable("formatFuseOverlayfsWarning",

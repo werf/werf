@@ -1430,8 +1430,7 @@ func getFuseOverlayfsWarning(graphRoot, runRoot string, mountProgramRemembered b
 		return "", nil
 	}
 
-	// Native OverlayFS is probed in both directories: by werf in the graph root, by the driver in its home.
-	dirOnOverlayfs, err := findDirOnFilesystem(graphdriver.FsMagicOverlay, graphRoot, driverHome)
+	dirOnOverlayfs, err := findStorageDirOnFilesystem(graphdriver.FsMagicOverlay, graphRoot)
 	if err != nil {
 		return "", fmt.Errorf("detect storage filesystem: %w", err)
 	}
@@ -1450,8 +1449,9 @@ func getFuseOverlayfsWarning(graphRoot, runRoot string, mountProgramRemembered b
 	}), nil
 }
 
-func findDirOnFilesystem(fsMagic graphdriver.FsMagic, dirs ...string) (string, error) {
-	for _, dir := range dirs {
+// Native OverlayFS is probed in both directories: by werf in the graph root, by the driver in its home.
+func findStorageDirOnFilesystem(fsMagic graphdriver.FsMagic, graphRoot string) (string, error) {
+	for _, dir := range []string{graphRoot, overlayDriverHome(graphRoot)} {
 		dirFSMagic, err := statFSMagic(dir)
 		if err != nil {
 			return "", err
