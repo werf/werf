@@ -85,7 +85,7 @@ To use kernel-integrated OverlayFS when running werf in a container:
 
 The storage remembers that it was used with fuse-overlayfs and keeps using it even where kernel-integrated OverlayFS is available, for example on a persistent volume. To switch to kernel-integrated OverlayFS, start with a new empty storage, for example mount a new empty volume. Images and containers of the old storage, including those shared with Podman or Buildah, are not carried over, so keep the old storage until they are no longer needed.
 
-A new storage has to come with a new container. A failed check of kernel-integrated OverlayFS is cached in the run root (`/run/containers/storage` for root) and is not repeated for another storage directory until the container is recreated or, on a host, until a reboot.
+If the check of kernel-integrated OverlayFS has already failed in the current container, the new storage also has to come with a new container: the failed check is cached in the run root (`/run/containers/storage` for root) and is not repeated for another storage directory until the container is recreated or, on a host, until a reboot. The warning says when this is the case.
 
 ### Ulimits
 

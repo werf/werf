@@ -835,14 +835,14 @@ location = "dropin-mirror.example.com"
 	Describe("fuse-overlayfs warning", func() {
 		const (
 			warningHeader      = "Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n"
-			onOverlayfsReason  = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. "
-			rememberedReason   = "The storage was used with fuse-overlayfs before and keeps using it. "
-			cachedCheckReason  = "The native OverlayFS check failed, in this run or earlier: the failure is cached in "
-			cachedCheckAdvice  = " and the check is not repeated until a new container starts (on a host, until a reboot). If it fails again after that, native OverlayFS is not supported for the storage directory."
+			onOverlayfsReason  = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work."
+			rememberedReason   = "The storage was used with fuse-overlayfs before and keeps using it."
+			cachedCheckReason  = "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
 			unsupportedReason  = "Native OverlayFS is not supported for the storage directory."
-			newStorageAdvice   = "To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to /storage itself, not to its subdirectories. Do it in a new container (on a host, after a reboot): a failed native OverlayFS check stays cached in /run-root. Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
+			newStorageAdvice   = " To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to /storage itself, not to its subdirectories."
+			newContainerAdvice = " Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in /run-root/overlay-false and is not repeated until then."
+			keepStorageAdvice  = " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
 			dockerfileAdvice   = " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
-			runRootPlaceholder = "<run root>"
 		)
 
 		var graphRoot, driverHome, runRoot string
@@ -952,12 +952,17 @@ location = "dropin-mirror.example.com"
 
 				warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, mountProgramRemembered)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(warning).To(HavePrefix("Buildah storage " + graphRoot + " uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n" + strings.ReplaceAll(expectedReason, runRootPlaceholder, runRoot)))
+				Expect(warning).To(HavePrefix("Buildah storage " + graphRoot + " uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n" + expectedReason))
+				if cachedCheckFailure == "" {
+					Expect(warning).NotTo(ContainSubstring("new container"))
+				} else {
+					Expect(warning).To(ContainSubstring(" Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in " + filepath.Join(runRoot, cachedCheckFailure) + " and"))
+				}
 			},
 			Entry("the storage was used with fuse-overlayfs before", true, "", rememberedReason),
 			Entry("previous usage is reported before a cached check", true, "overlay-false", rememberedReason),
-			Entry("a failed check cached by werf", false, "overlay-false", cachedCheckReason+runRootPlaceholder+"/overlay-false"+cachedCheckAdvice),
-			Entry("a failed check cached by the driver", false, "overlay/overlay-false", cachedCheckReason+runRootPlaceholder+"/overlay/overlay-false"+cachedCheckAdvice),
+			Entry("a failed check cached by werf", false, "overlay-false", cachedCheckReason),
+			Entry("a failed check cached by the driver", false, "overlay/overlay-false", cachedCheckReason),
 			Entry("no known reason", false, "", unsupportedReason),
 		)
 
@@ -1005,16 +1010,18 @@ location = "dropin-mirror.example.com"
 		DescribeTable("formatFuseOverlayfsWarning",
 			func(usage fuseOverlayfsUsage, expectedReason string) {
 				usage.GraphRoot = "/storage"
-				usage.RunRoot = "/run-root"
 
 				Expect(formatFuseOverlayfsWarning(usage)).To(Equal(warningHeader + expectedReason))
 			},
-			Entry("storage on overlayfs", fuseOverlayfsUsage{DirOnOverlayfs: "/storage"}, "/storage"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
+			Entry("storage on overlayfs", fuseOverlayfsUsage{DirOnOverlayfs: "/storage"}, "/storage"+onOverlayfsReason+newStorageAdvice+keepStorageAdvice+dockerfileAdvice),
 			Entry("driver home on overlayfs wins over the other reasons",
 				fuseOverlayfsUsage{DirOnOverlayfs: "/storage/overlay", MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"},
-				"/storage/overlay"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
-			Entry("storage used with fuse-overlayfs before", fuseOverlayfsUsage{MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"}, rememberedReason+newStorageAdvice),
-			Entry("failed check is cached", fuseOverlayfsUsage{CachedCheckFailure: "/run-root/overlay-false"}, cachedCheckReason+"/run-root/overlay-false"+cachedCheckAdvice),
+				"/storage/overlay"+onOverlayfsReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice+dockerfileAdvice),
+			Entry("storage used with fuse-overlayfs before needs only a new storage", fuseOverlayfsUsage{MountProgramRemembered: true}, rememberedReason+newStorageAdvice+keepStorageAdvice),
+			Entry("storage used with fuse-overlayfs before and a cached failed check",
+				fuseOverlayfsUsage{MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"},
+				rememberedReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice),
+			Entry("failed check is cached", fuseOverlayfsUsage{CachedCheckFailure: "/run-root/overlay-false"}, cachedCheckReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice),
 			Entry("no known reason", fuseOverlayfsUsage{}, unsupportedReason),
 		)
 
@@ -1040,13 +1047,13 @@ location = "dropin-mirror.example.com"
 
 				firstOutput := open()
 				Expect(firstOutput).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
-				Expect(firstOutput).NotTo(ContainSubstring(strings.TrimSpace(rememberedReason)))
+				Expect(firstOutput).NotTo(ContainSubstring(rememberedReason))
 
 				secondOutput := open()
 				Expect(secondOutput).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
 				// A temp dir on overlayfs is a reason by itself, and the one reported first.
 				if !isOnOverlayfs(graphRoot) {
-					Expect(secondOutput).To(ContainSubstring(strings.TrimSpace(rememberedReason)))
+					Expect(secondOutput).To(ContainSubstring(rememberedReason))
 				}
 			})
 

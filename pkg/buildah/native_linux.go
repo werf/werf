@@ -1451,7 +1451,6 @@ func getFuseOverlayfsWarning(graphRoot, runRoot string, mountProgramRemembered b
 
 	return formatFuseOverlayfsWarning(fuseOverlayfsUsage{
 		GraphRoot:              graphRoot,
-		RunRoot:                runRoot,
 		DirOnOverlayfs:         dirOnOverlayfs,
 		MountProgramRemembered: mountProgramRemembered,
 		CachedCheckFailure:     cachedCheckFailure,
@@ -1506,7 +1505,6 @@ func findCachedOverlayCheckFailure(runRoot string) (string, error) {
 
 type fuseOverlayfsUsage struct {
 	GraphRoot string
-	RunRoot   string
 	// Empty when neither of the checked directories is on overlayfs.
 	DirOnOverlayfs         string
 	MountProgramRemembered bool
@@ -1517,19 +1515,28 @@ type fuseOverlayfsUsage struct {
 func formatFuseOverlayfsWarning(usage fuseOverlayfsUsage) string {
 	warning := fmt.Sprintf("Buildah storage %s uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n", usage.GraphRoot)
 
-	// Layer metadata lives next to the driver directory, so only the whole storage can be replaced safely.
-	newStorageAdvice := fmt.Sprintf("To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to %s itself, not to its subdirectories. Do it in a new container (on a host, after a reboot): a failed native OverlayFS check stays cached in %s. Images and containers of the current storage are not carried over, so keep it until they are no longer needed.", usage.GraphRoot, usage.RunRoot)
-
 	switch {
 	case usage.DirOnOverlayfs != "":
-		return warning + fmt.Sprintf("%s is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. %s Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default.", usage.DirOnOverlayfs, newStorageAdvice)
+		warning += fmt.Sprintf("%s is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work.", usage.DirOnOverlayfs)
 	case usage.MountProgramRemembered:
-		return warning + "The storage was used with fuse-overlayfs before and keeps using it. " + newStorageAdvice
+		warning += "The storage was used with fuse-overlayfs before and keeps using it."
 	case usage.CachedCheckFailure != "":
-		return warning + fmt.Sprintf("The native OverlayFS check failed, in this run or earlier: the failure is cached in %s and the check is not repeated until a new container starts (on a host, until a reboot). If it fails again after that, native OverlayFS is not supported for the storage directory.", usage.CachedCheckFailure)
+		warning += "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
 	default:
 		return warning + "Native OverlayFS is not supported for the storage directory."
 	}
+
+	// Layer metadata lives next to the driver directory, so only the whole storage can be replaced safely.
+	warning += fmt.Sprintf(" To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to %s itself, not to its subdirectories.", usage.GraphRoot)
+	if usage.CachedCheckFailure != "" {
+		warning += fmt.Sprintf(" Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in %s and is not repeated until then.", usage.CachedCheckFailure)
+	}
+	warning += " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
+	if usage.DirOnOverlayfs != "" {
+		warning += " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+	}
+
+	return warning
 }
 
 func currentRlimits() (map[int]*syscall.Rlimit, error) {
