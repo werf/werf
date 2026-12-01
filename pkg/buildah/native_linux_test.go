@@ -967,26 +967,31 @@ location = "dropin-mirror.example.com"
 		)
 
 		DescribeTable("findCachedOverlayCheckFailure",
-			func(cacheFiles []string, expected string) {
+			func(cacheFiles, unreadableCacheFiles []string, expected string) {
+				for _, cacheFile := range append(cacheFiles, unreadableCacheFiles...) {
+					Expect(os.MkdirAll(filepath.Dir(filepath.Join(runRoot, cacheFile)), 0o700)).To(Succeed())
+				}
 				for _, cacheFile := range cacheFiles {
-					path := filepath.Join(runRoot, cacheFile)
-					Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
-					Expect(os.WriteFile(path, nil, 0o600)).To(Succeed())
+					Expect(os.WriteFile(filepath.Join(runRoot, cacheFile), nil, 0o600)).To(Succeed())
+				}
+				for _, cacheFile := range unreadableCacheFiles {
+					// A dangling symlink exists but cannot be read, by root as well.
+					Expect(os.Symlink(filepath.Join(runRoot, "missing"), filepath.Join(runRoot, cacheFile))).To(Succeed())
 				}
 				if expected != "" {
 					expected = filepath.Join(runRoot, expected)
 				}
 
-				actual, err := findCachedOverlayCheckFailure(runRoot)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(actual).To(Equal(expected))
+				Expect(findCachedOverlayCheckFailure(runRoot)).To(Equal(expected))
 			},
-			Entry("no cached results", nil, ""),
-			Entry("only successful checks", []string{"overlay-true", "overlay/overlay-true"}, ""),
-			Entry("a successful check overrides a failed one in the same directory", []string{"overlay-true", "overlay-false"}, ""),
-			Entry("a successful check of the driver overrides its failed one", []string{"overlay/overlay-true", "overlay/overlay-false"}, ""),
-			Entry("a successful check of werf does not override a failed one of the driver", []string{"overlay-true", "overlay/overlay-false"}, "overlay/overlay-false"),
-			Entry("a successful check of the driver does not override a failed one of werf", []string{"overlay-false", "overlay/overlay-true"}, "overlay-false"),
+			Entry("no cached results", nil, nil, ""),
+			Entry("only successful checks", []string{"overlay-true", "overlay/overlay-true"}, nil, ""),
+			Entry("a successful check overrides a failed one in the same directory", []string{"overlay-true", "overlay-false"}, nil, ""),
+			Entry("a successful check of the driver overrides its failed one", []string{"overlay/overlay-true", "overlay/overlay-false"}, nil, ""),
+			Entry("a successful check of werf does not override a failed one of the driver", []string{"overlay-true", "overlay/overlay-false"}, nil, "overlay/overlay-false"),
+			Entry("a successful check of the driver does not override a failed one of werf", []string{"overlay-false", "overlay/overlay-true"}, nil, "overlay-false"),
+			Entry("an unreadable successful check does not override a failed one", []string{"overlay-false"}, []string{"overlay-true"}, "overlay-false"),
+			Entry("an unreadable failed check is not reported", nil, []string{"overlay-false", "overlay/overlay-false"}, ""),
 		)
 
 		It("statFSMagic should report the filesystem of the directory itself, not of its parent", func() {

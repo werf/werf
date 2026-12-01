@@ -1446,16 +1446,11 @@ func getFuseOverlayfsWarning(graphRoot, runRoot string, mountProgramRemembered b
 		return "", fmt.Errorf("detect storage filesystem: %w", err)
 	}
 
-	cachedCheckFailure, err := findCachedOverlayCheckFailure(runRoot)
-	if err != nil {
-		return "", fmt.Errorf("look for a cached native OverlayFS check: %w", err)
-	}
-
 	return formatFuseOverlayfsWarning(fuseOverlayfsUsage{
 		GraphRoot:              graphRoot,
 		DirOnOverlayfs:         dirOnOverlayfs,
 		MountProgramRemembered: mountProgramRemembered,
-		CachedCheckFailure:     cachedCheckFailure,
+		CachedCheckFailure:     findCachedOverlayCheckFailure(runRoot),
 	}), nil
 }
 
@@ -1486,27 +1481,20 @@ func statFSMagic(dir string) (graphdriver.FsMagic, error) {
 }
 
 // Both werf and the driver run the check, each caching the result in its own place of the run root.
-func findCachedOverlayCheckFailure(runRoot string) (string, error) {
+// As for the driver, a cached result counts only when its file can be read.
+func findCachedOverlayCheckFailure(runRoot string) string {
 	for _, dir := range []string{runRoot, filepath.Join(runRoot, string(StorageDriverOverlay))} {
-		succeeded, err := util.FileExists(filepath.Join(dir, overlayCheckSuccessFileName))
-		if err != nil {
-			return "", err
-		}
-		if succeeded {
+		if _, err := os.ReadFile(filepath.Join(dir, overlayCheckSuccessFileName)); err == nil {
 			continue
 		}
 
 		failurePath := filepath.Join(dir, overlayCheckFailureFileName)
-		failed, err := util.FileExists(failurePath)
-		if err != nil {
-			return "", err
-		}
-		if failed {
-			return failurePath, nil
+		if _, err := os.ReadFile(failurePath); err == nil {
+			return failurePath
 		}
 	}
 
-	return "", nil
+	return ""
 }
 
 type fuseOverlayfsUsage struct {
