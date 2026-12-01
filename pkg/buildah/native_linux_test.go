@@ -23,6 +23,7 @@ import (
 
 	"github.com/werf/common-go/pkg/util"
 	"github.com/werf/logboek"
+	"github.com/werf/werf/v3/pkg/buildah/thirdparty"
 )
 
 var _ = Describe("buildah", func() {
@@ -1017,23 +1018,65 @@ location = "dropin-mirror.example.com"
 			Entry("no known reason", fuseOverlayfsUsage{}, unsupportedReason),
 		)
 
-		Describe("warnAboutFuseOverlayfs", func() {
-			It("should warn about a storage whose overlay driver was initialized with a mount program", func() {
-				fuseOverlayfsPath := installFuseOverlayfs()
-				_, err := graphdriver.GetDriver("overlay", graphdriver.Options{
-					Root:    graphRoot,
-					RunRoot: runRoot,
+		Describe("openStorage", func() {
+			overlayStoreOptions := func() *thirdparty.StoreOptions {
+				return &thirdparty.StoreOptions{
+					RunRoot:         runRoot,
+					GraphRoot:       graphRoot,
+					GraphDriverName: "overlay",
 					// Making the driver home a private mount needs privileges the test may not have.
-					DriverOptions: []string{"overlay.mount_program=" + fuseOverlayfsPath, "overlay.skip_mount_home=true"},
-				})
-				Expect(err).NotTo(HaveOccurred())
-				ctx, output := captureLog()
+					GraphDriverOptions: []string{"overlay.mount_program=" + installFuseOverlayfs(), "overlay.skip_mount_home=true"},
+				}
+			}
 
-				warnAboutFuseOverlayfs(ctx, graphRoot, runRoot, false)
+			It("should warn about fuse-overlayfs and name previous usage only for a storage used with it before the open", func() {
+				storeOpts := overlayStoreOptions()
+				open := func() string {
+					ctx, output := captureLog()
+					_, err := openStorage(ctx, storeOpts)
+					Expect(err).NotTo(HaveOccurred())
+					return output.String()
+				}
 
-				Expect(output.String()).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
+				firstOutput := open()
+				Expect(firstOutput).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
+				Expect(firstOutput).NotTo(ContainSubstring(strings.TrimSpace(rememberedReason)))
+
+				secondOutput := open()
+				Expect(secondOutput).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
+				// A temp dir on overlayfs is a reason by itself, and the one reported first.
+				if !isOnOverlayfs(graphRoot) {
+					Expect(secondOutput).To(ContainSubstring(strings.TrimSpace(rememberedReason)))
+				}
 			})
 
+			It("should open the storage and stay silent when its flag cannot be understood before the open", func() {
+				writeFlag(graphRoot, "")
+				ctx, output := captureLog()
+
+				_, err := openStorage(ctx, overlayStoreOptions())
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(output.String()).To(BeEmpty())
+			})
+
+			It("should stay silent for a storage which uses another driver", func() {
+				writeFlag(driverHome, "true")
+				installFuseOverlayfs()
+				ctx, output := captureLog()
+
+				store, err := openStorage(ctx, &thirdparty.StoreOptions{RunRoot: runRoot, GraphRoot: graphRoot, GraphDriverName: "vfs"})
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() {
+					_, err := store.Shutdown(false)
+					Expect(err).NotTo(HaveOccurred())
+				})
+
+				Expect(output.String()).To(BeEmpty())
+			})
+		})
+
+		Describe("warnAboutFuseOverlayfs", func() {
 			It("should stay silent when the flag of the driver cannot be understood", func() {
 				writeFlag(driverHome, "")
 				installFuseOverlayfs()

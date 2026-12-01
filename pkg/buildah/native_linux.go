@@ -169,26 +169,9 @@ func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts Na
 		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
 	}
 
-	// A failed check only costs the warning: it must not refuse a storage which works.
-	checkFuseOverlayfs := *commonOpts.StorageDriver == StorageDriverOverlay
-
-	var mountProgramRemembered bool
-	if checkFuseOverlayfs {
-		var flagErr error
-		mountProgramRemembered, flagErr = hasMountProgramFlag(storeOpts.GraphRoot, overlayDriverHome(storeOpts.GraphRoot))
-		if flagErr != nil {
-			logboek.Context(ctx).Debug().LogF("Unable to check Buildah storage for previous fuse-overlayfs usage: %s\n", flagErr)
-			checkFuseOverlayfs = false
-		}
-	}
-
-	b.Store, err = storage.GetStore(storage.StoreOptions(*storeOpts))
+	b.Store, err = openStorage(ctx, storeOpts)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get storage: %w", err)
-	}
-
-	if checkFuseOverlayfs {
-		warnAboutFuseOverlayfs(ctx, storeOpts.GraphRoot, storeOpts.RunRoot, mountProgramRemembered)
 	}
 
 	dockerInsecureSkipTLSVerify := imgtypes.OptionalBoolUndefined
@@ -1380,6 +1363,32 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 
 func overlayDriverHome(graphRoot string) string {
 	return filepath.Join(graphRoot, string(StorageDriverOverlay))
+}
+
+func openStorage(ctx context.Context, storeOpts *thirdparty.StoreOptions) (storage.Store, error) {
+	// A failed check only costs the warning: it must not refuse a storage which works.
+	checkFuseOverlayfs := storeOpts.GraphDriverName == string(StorageDriverOverlay)
+
+	var mountProgramRemembered bool
+	if checkFuseOverlayfs {
+		var flagErr error
+		mountProgramRemembered, flagErr = hasMountProgramFlag(storeOpts.GraphRoot, overlayDriverHome(storeOpts.GraphRoot))
+		if flagErr != nil {
+			logboek.Context(ctx).Debug().LogF("Unable to check Buildah storage for previous fuse-overlayfs usage: %s\n", flagErr)
+			checkFuseOverlayfs = false
+		}
+	}
+
+	store, err := storage.GetStore(storage.StoreOptions(*storeOpts))
+	if err != nil {
+		return nil, fmt.Errorf("open %s store in %q: %w", storeOpts.GraphDriverName, storeOpts.GraphRoot, err)
+	}
+
+	if checkFuseOverlayfs {
+		warnAboutFuseOverlayfs(ctx, storeOpts.GraphRoot, storeOpts.RunRoot, mountProgramRemembered)
+	}
+
+	return store, nil
 }
 
 func hasMountProgramFlag(dirs ...string) (bool, error) {
