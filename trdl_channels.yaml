@@ -40,11 +40,11 @@ groups:
       - name: alpha
         version: 2.85.2
       - name: beta
-        version: 2.85.1
+        version: 2.85.2
       - name: ea
-        version: 2.85.0
+        version: 2.85.1
       - name: stable
-        version: 2.84.1
+        version: 2.85.0
       - name: rock-solid
         version: 2.84.1
   - name: "3"
@@ -58,4 +58,4 @@ groups:
       - name: stable
         version: 3.14.0
       - name: rock-solid
-        version: 3.12.2
+        version: 3.14.0
