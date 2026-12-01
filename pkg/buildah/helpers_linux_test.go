@@ -3,15 +3,14 @@ package buildah
 import (
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 )
 
 const imageCopyTmpDirWorkerEnv = "WERF_TEST_BUILDAH_IMAGE_COPY_TMP_DIR_WORKER"
 
 func TestMain(m *testing.M) {
-	if args := os.Getenv(imageCopyTmpDirWorkerEnv); args != "" {
-		os.Exit(runImageCopyTmpDirWorker(strings.Split(args, "\n")))
+	if os.Getenv(imageCopyTmpDirWorkerEnv) == "1" {
+		os.Exit(runImageCopyTmpDirWorker(os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }

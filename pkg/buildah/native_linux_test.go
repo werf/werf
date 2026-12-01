@@ -840,12 +840,12 @@ location = "dropin-mirror.example.com"
 			Expect(err).NotTo(HaveOccurred())
 			configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
 
-			cmd := exec.Command(executable)
+			cmd := exec.Command(executable, string(driver), graphRoot, configPath)
 			cmd.Env = lo.Reject(os.Environ(), func(entry string, _ int) bool {
 				name, _, _ := strings.Cut(entry, "=")
 				return name == "TMPDIR" || name == "CONTAINERS_CONF" || name == "CONTAINERS_CONF_OVERRIDE"
 			})
-			cmd.Env = append(cmd.Env, imageCopyTmpDirWorkerEnv+"="+strings.Join([]string{string(driver), graphRoot, configPath}, "\n"))
+			cmd.Env = append(cmd.Env, imageCopyTmpDirWorkerEnv+"=1")
 			if tmpdir != "" {
 				cmd.Env = append(cmd.Env, "TMPDIR="+tmpdir)
 			}
