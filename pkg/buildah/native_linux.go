@@ -68,6 +68,8 @@ const (
 	mountProgramFlagFileName = ".has-mount-program"
 	// The overlay driver caches a failed native OverlayFS check in this file of the run root and never repeats it there.
 	overlayCheckFailureFileName = "overlay-false"
+	// The driver reads this file first: next to it a cached failure has no effect.
+	overlayCheckSuccessFileName = "overlay-true"
 )
 
 var DefaultShell = []string{"/bin/sh", "-c"}
@@ -1485,19 +1487,23 @@ func statFSMagic(dir string) (graphdriver.FsMagic, error) {
 
 // Both werf and the driver run the check, each caching the result in its own place of the run root.
 func findCachedOverlayCheckFailure(runRoot string) (string, error) {
-	for _, path := range []string{
-		filepath.Join(runRoot, overlayCheckFailureFileName),
-		filepath.Join(runRoot, string(StorageDriverOverlay), overlayCheckFailureFileName),
-	} {
-		_, err := os.Stat(path)
-		if errors.Is(err, fs.ErrNotExist) {
+	for _, dir := range []string{runRoot, filepath.Join(runRoot, string(StorageDriverOverlay))} {
+		succeeded, err := util.FileExists(filepath.Join(dir, overlayCheckSuccessFileName))
+		if err != nil {
+			return "", err
+		}
+		if succeeded {
 			continue
 		}
-		if err != nil {
-			return "", fmt.Errorf("stat %q: %w", path, err)
-		}
 
-		return path, nil
+		failurePath := filepath.Join(dir, overlayCheckFailureFileName)
+		failed, err := util.FileExists(failurePath)
+		if err != nil {
+			return "", err
+		}
+		if failed {
+			return failurePath, nil
+		}
 	}
 
 	return "", nil
