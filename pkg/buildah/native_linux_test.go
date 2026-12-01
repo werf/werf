@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/werf/common-go/pkg/util"
+	"github.com/werf/logboek"
 )
 
 var _ = Describe("buildah", func() {
@@ -832,13 +833,18 @@ location = "dropin-mirror.example.com"
 
 	Describe("fuse-overlayfs warning", func() {
 		const (
-			warningHeader     = "Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n"
-			onOverlayfsReason = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. "
-			newStorageAdvice  = "To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to /storage itself, not to its subdirectories. Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
-			dockerfileAdvice  = " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+			warningHeader      = "Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n"
+			onOverlayfsReason  = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work. "
+			rememberedReason   = "The storage was used with fuse-overlayfs before and keeps using it. "
+			cachedCheckReason  = "The native OverlayFS check failed, in this run or earlier: the failure is cached in "
+			cachedCheckAdvice  = " and the check is not repeated until a new container starts (on a host, until a reboot). If it fails again after that, native OverlayFS is not supported for the storage directory."
+			unsupportedReason  = "Native OverlayFS is not supported for the storage directory."
+			newStorageAdvice   = "To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to /storage itself, not to its subdirectories. Do it in a new container (on a host, after a reboot): a failed native OverlayFS check stays cached in /run-root. Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
+			dockerfileAdvice   = " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+			runRootPlaceholder = "<run root>"
 		)
 
-		var graphRoot, driverHome string
+		var graphRoot, driverHome, runRoot string
 
 		isOnOverlayfs := func(dir string) bool {
 			var stat unix.Statfs_t
@@ -850,16 +856,24 @@ location = "dropin-mirror.example.com"
 			Expect(os.WriteFile(filepath.Join(dir, ".has-mount-program"), []byte(value), 0o600)).To(Succeed())
 		}
 
-		installFuseOverlayfs := func() {
-			binDir := GinkgoT().TempDir()
-			Expect(os.WriteFile(filepath.Join(binDir, "fuse-overlayfs"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
-			GinkgoT().Setenv("PATH", binDir)
+		installFuseOverlayfs := func() string {
+			path := filepath.Join(GinkgoT().TempDir(), "fuse-overlayfs")
+			// A script would not be found as an executable when the temp dir is mounted noexec.
+			Expect(os.Symlink("/bin/sh", path)).To(Succeed())
+			GinkgoT().Setenv("PATH", filepath.Dir(path))
+			return path
+		}
+
+		captureLog := func() (context.Context, *bytes.Buffer) {
+			output := &bytes.Buffer{}
+			return logboek.NewContext(context.Background(), logboek.NewLogger(output, output)), output
 		}
 
 		BeforeEach(func() {
 			graphRoot = GinkgoT().TempDir()
 			driverHome = filepath.Join(graphRoot, "overlay")
 			Expect(os.Mkdir(driverHome, 0o700)).To(Succeed())
+			runRoot = GinkgoT().TempDir()
 		})
 
 		DescribeTable("hasMountProgramFlag",
@@ -882,8 +896,19 @@ location = "dropin-mirror.example.com"
 			Entry("flag with a trailing newline", "", "true\n", true),
 		)
 
-		DescribeTable("getFuseOverlayfsWarning",
-			func(graphRootFlag, driverHomeFlag string, fuseOverlayfsInstalled, expectWarning bool) {
+		DescribeTable("hasMountProgramFlag should not guess the meaning of an unexpected flag",
+			func(content string) {
+				writeFlag(driverHome, content)
+
+				_, err := hasMountProgramFlag(graphRoot, driverHome)
+				Expect(err).To(MatchError(ContainSubstring("unexpected content")))
+			},
+			Entry("a file caught while it is rewritten", ""),
+			Entry("neither true nor false", "yes"),
+		)
+
+		DescribeTable("getFuseOverlayfsWarning should stay silent when fuse-overlayfs is not in use",
+			func(graphRootFlag, driverHomeFlag string, fuseOverlayfsInstalled bool) {
 				if graphRootFlag != "" {
 					writeFlag(graphRoot, graphRootFlag)
 				}
@@ -896,24 +921,39 @@ location = "dropin-mirror.example.com"
 					GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 				}
 
-				warning, err := getFuseOverlayfsWarning(graphRoot, true)
+				warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, true)
 				Expect(err).NotTo(HaveOccurred())
-				if !expectWarning {
-					Expect(warning).To(BeEmpty())
-					return
+				Expect(warning).To(BeEmpty())
+			},
+			Entry("the driver is not flagged", "", "false", true),
+			Entry("the driver has no flag", "", "", true),
+			Entry("only the graph root is flagged", "true", "false", true),
+			Entry("the driver is flagged but fuse-overlayfs is not installed", "", "true", false),
+		)
+
+		DescribeTable("getFuseOverlayfsWarning should name the reason",
+			func(mountProgramRemembered bool, cachedCheckFailure, expectedReason string) {
+				writeFlag(driverHome, "true")
+				installFuseOverlayfs()
+				if cachedCheckFailure != "" {
+					path := filepath.Join(runRoot, cachedCheckFailure)
+					Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
+					Expect(os.WriteFile(path, nil, 0o600)).To(Succeed())
+				}
+				// A temp dir on overlayfs is a reason by itself, and the one reported first.
+				if isOnOverlayfs(graphRoot) {
+					expectedReason = graphRoot + onOverlayfsReason
 				}
 
-				expectedDirOnOverlayfs := ""
-				if isOnOverlayfs(graphRoot) {
-					expectedDirOnOverlayfs = graphRoot
-				}
-				Expect(warning).To(Equal(formatFuseOverlayfsWarning(graphRoot, expectedDirOnOverlayfs, true)))
+				warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, mountProgramRemembered)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(warning).To(HavePrefix("Buildah storage " + graphRoot + " uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n" + strings.ReplaceAll(expectedReason, runRootPlaceholder, runRoot)))
 			},
-			Entry("the driver is flagged and fuse-overlayfs is installed", "", "true", true, true),
-			Entry("the driver is not flagged", "", "false", true, false),
-			Entry("the driver has no flag", "", "", true, false),
-			Entry("only the graph root is flagged", "true", "false", true, false),
-			Entry("the driver is flagged but fuse-overlayfs is not installed", "", "true", false, false),
+			Entry("the storage was used with fuse-overlayfs before", true, "", rememberedReason),
+			Entry("previous usage is reported before a cached check", true, "overlay-false", rememberedReason),
+			Entry("a failed check cached by werf", false, "overlay-false", cachedCheckReason+runRootPlaceholder+"/overlay-false"+cachedCheckAdvice),
+			Entry("a failed check cached by the driver", false, "overlay/overlay-false", cachedCheckReason+runRootPlaceholder+"/overlay/overlay-false"+cachedCheckAdvice),
+			Entry("no known reason", false, "", unsupportedReason),
 		)
 
 		It("statFSMagic should report the filesystem of the directory itself, not of its parent", func() {
@@ -922,26 +962,60 @@ location = "dropin-mirror.example.com"
 			Expect(fsMagic).To(Equal(graphdriver.FsMagic(unix.PROC_SUPER_MAGIC)))
 		})
 
-		It("findDirOnOverlayfs should report the first directory located on overlayfs", func() {
-			expected := ""
-			if isOnOverlayfs(graphRoot) {
-				expected = driverHome
-			}
+		It("findDirOnFilesystem should report the first directory located on the filesystem", func() {
+			procfs := graphdriver.FsMagic(unix.PROC_SUPER_MAGIC)
 
-			actual, err := findDirOnOverlayfs("/proc", driverHome, graphRoot)
+			actual, err := findDirOnFilesystem(procfs, graphRoot, "/proc", "/proc/self")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(actual).To(Equal(expected))
+			Expect(actual).To(Equal("/proc"))
+
+			actual, err = findDirOnFilesystem(procfs, graphRoot, driverHome)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(actual).To(BeEmpty())
 		})
 
 		DescribeTable("formatFuseOverlayfsWarning",
-			func(dirOnOverlayfs string, mountProgramRemembered bool, expectedReason string) {
-				warning := formatFuseOverlayfsWarning("/storage", dirOnOverlayfs, mountProgramRemembered)
-				Expect(warning).To(Equal(warningHeader + expectedReason))
+			func(usage fuseOverlayfsUsage, expectedReason string) {
+				usage.GraphRoot = "/storage"
+				usage.RunRoot = "/run-root"
+
+				Expect(formatFuseOverlayfsWarning(usage)).To(Equal(warningHeader + expectedReason))
 			},
-			Entry("storage on overlayfs", "/storage", false, "/storage"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
-			Entry("driver home on overlayfs used with fuse-overlayfs before", "/storage/overlay", true, "/storage/overlay"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
-			Entry("storage used with fuse-overlayfs before", "", true, "The storage was used with fuse-overlayfs before and keeps using it. "+newStorageAdvice),
-			Entry("native OverlayFS is not supported", "", false, "Native OverlayFS is not supported for the storage directory."),
+			Entry("storage on overlayfs", fuseOverlayfsUsage{DirOnOverlayfs: "/storage"}, "/storage"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
+			Entry("driver home on overlayfs wins over the other reasons",
+				fuseOverlayfsUsage{DirOnOverlayfs: "/storage/overlay", MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"},
+				"/storage/overlay"+onOverlayfsReason+newStorageAdvice+dockerfileAdvice),
+			Entry("storage used with fuse-overlayfs before", fuseOverlayfsUsage{MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"}, rememberedReason+newStorageAdvice),
+			Entry("failed check is cached", fuseOverlayfsUsage{CachedCheckFailure: "/run-root/overlay-false"}, cachedCheckReason+"/run-root/overlay-false"+cachedCheckAdvice),
+			Entry("no known reason", fuseOverlayfsUsage{}, unsupportedReason),
 		)
+
+		Describe("warnAboutFuseOverlayfs", func() {
+			It("should warn about a storage whose overlay driver was initialized with a mount program", func() {
+				fuseOverlayfsPath := installFuseOverlayfs()
+				_, err := graphdriver.GetDriver("overlay", graphdriver.Options{
+					Root:    graphRoot,
+					RunRoot: runRoot,
+					// Making the driver home a private mount needs privileges the test may not have.
+					DriverOptions: []string{"overlay.mount_program=" + fuseOverlayfsPath, "overlay.skip_mount_home=true"},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				ctx, output := captureLog()
+
+				warnAboutFuseOverlayfs(ctx, graphRoot, runRoot, false)
+
+				Expect(output.String()).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
+			})
+
+			It("should stay silent when the flag of the driver cannot be understood", func() {
+				writeFlag(driverHome, "")
+				installFuseOverlayfs()
+				ctx, output := captureLog()
+
+				warnAboutFuseOverlayfs(ctx, graphRoot, runRoot, false)
+
+				Expect(output.String()).To(BeEmpty())
+			})
+		})
 	})
 })

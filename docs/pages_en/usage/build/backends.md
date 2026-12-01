@@ -80,10 +80,12 @@ With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integra
 
 To use kernel-integrated OverlayFS when running werf in a container:
 
-* Mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. The werf images declare a volume only for the `build` and `build1001` users, so mount it explicitly when running werf as root.
+* Mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. The werf images declare a volume only for `~/.local/share/containers` of their default non-root users, so mount it explicitly when running werf as root.
 * For Dockerfile builds, also mount a volume or tmpfs to the Buildah temporary directory (`$TMPDIR`, `/var/tmp` by default). With kernel-integrated OverlayFS the build context is mounted there as an overlay, which fails if the directory is located on overlayfs.
 
 The storage remembers that it was used with fuse-overlayfs and keeps using it even where kernel-integrated OverlayFS is available, for example on a persistent volume. To switch to kernel-integrated OverlayFS, start with a new empty storage, for example mount a new empty volume. Images and containers of the old storage, including those shared with Podman or Buildah, are not carried over, so keep the old storage until they are no longer needed.
+
+A new storage has to come with a new container. A failed check of kernel-integrated OverlayFS is cached in the run root (`/run/containers/storage` for root) and is not repeated for another storage directory until the container is recreated or, on a host, until a reboot.
 
 ### Ulimits
 
