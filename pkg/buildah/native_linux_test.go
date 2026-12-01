@@ -830,25 +830,49 @@ location = "dropin-mirror.example.com"
 	})
 
 	Describe("buildah temporary directory", func() {
-		unsetTmpdir := func() {
+		var graphRoot string
+
+		reloadContainersConfig := func() *containersconfig.Config {
+			config, err := containersconfig.Reload()
+			Expect(err).NotTo(HaveOccurred())
+			return config
+		}
+
+		// Loads the config the way the first use in a werf process does: from the generated file and the override.
+		useGeneratedConfig := func(driver StorageDriver, overrideConfig string) (string, *containersconfig.Config) {
+			configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
+			imageCopyTmpDir, err := writeContainersConfig(configPath, driver, graphRoot)
+			Expect(err).NotTo(HaveOccurred())
+			GinkgoT().Setenv("CONTAINERS_CONF", configPath)
+
+			var overridePath string
+			if overrideConfig != "" {
+				overridePath = filepath.Join(GinkgoT().TempDir(), "override.conf")
+				Expect(os.WriteFile(overridePath, []byte(overrideConfig), 0o600)).To(Succeed())
+			}
+			GinkgoT().Setenv("CONTAINERS_CONF_OVERRIDE", overridePath)
+
+			return imageCopyTmpDir, reloadContainersConfig()
+		}
+
+		occupy := func(path string) {
+			Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
+			Expect(os.WriteFile(path, nil, 0o600)).To(Succeed())
+		}
+
+		BeforeEach(func() {
+			// Registered first to run last: the config is cached for the process and must not outlive the environment of a spec.
+			DeferCleanup(func() { reloadContainersConfig() })
 			// Setenv is what restores the variable afterwards.
 			GinkgoT().Setenv("TMPDIR", "")
 			Expect(os.Unsetenv("TMPDIR")).To(Succeed())
-		}
+
+			graphRoot = filepath.Join(GinkgoT().TempDir(), `storage "of" a user`)
+		})
 
 		DescribeTable("writeContainersConfig",
 			func(driver StorageDriver, expectStorageTmpDir bool) {
-				graphRoot := filepath.Join(GinkgoT().TempDir(), `storage "of" a user`)
-				configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
-
-				imageCopyTmpDir, err := writeContainersConfig(configPath, driver, graphRoot)
-				Expect(err).NotTo(HaveOccurred())
-
-				GinkgoT().Setenv("CONTAINERS_CONF", configPath)
-				GinkgoT().Setenv("CONTAINERS_CONF_OVERRIDE", "")
-				unsetTmpdir()
-				config, err := containersconfig.New(nil)
-				Expect(err).NotTo(HaveOccurred())
+				imageCopyTmpDir, config := useGeneratedConfig(driver, "")
 
 				actual, err := config.ImageCopyTmpDir()
 				Expect(err).NotTo(HaveOccurred())
@@ -868,27 +892,49 @@ location = "dropin-mirror.example.com"
 		)
 
 		Describe("createImageCopyTmpDir", func() {
-			It("should create the directory", func() {
-				dir := filepath.Join(GinkgoT().TempDir(), "storage", "tmp")
-				unsetTmpdir()
+			It("should create the directory buildah is going to use", func() {
+				dir, _ := useGeneratedConfig(StorageDriverOverlay, "")
 
 				Expect(createImageCopyTmpDir(dir)).To(Succeed())
 				Expect(dir).To(BeADirectory())
 			})
 
-			It("should not touch the storage when TMPDIR takes precedence", func() {
-				occupied := filepath.Join(GinkgoT().TempDir(), "tmp")
-				Expect(os.WriteFile(occupied, nil, 0o600)).To(Succeed())
-				GinkgoT().Setenv("TMPDIR", GinkgoT().TempDir())
+			It("should create the directory when the override config leaves it in use", func() {
+				dir, _ := useGeneratedConfig(StorageDriverOverlay, "[network]\ndefault_rootless_network_cmd=\"slirp4netns\"\n")
 
-				Expect(createImageCopyTmpDir(occupied)).To(Succeed())
-				Expect(occupied).To(BeARegularFile())
+				Expect(createImageCopyTmpDir(dir)).To(Succeed())
+				Expect(dir).To(BeADirectory())
 			})
 
-			It("should do nothing when buildah keeps its default directory", func() {
-				unsetTmpdir()
+			It("should fail when the directory buildah is going to use cannot be created", func() {
+				dir, _ := useGeneratedConfig(StorageDriverOverlay, "")
+				occupy(dir)
 
-				Expect(createImageCopyTmpDir("")).To(Succeed())
+				Expect(createImageCopyTmpDir(dir)).To(MatchError(ContainSubstring("create dir")))
+			})
+
+			DescribeTable("should not touch the storage when buildah is going to use another directory",
+				func(tmpdirSet bool, overrideConfig string) {
+					if tmpdirSet {
+						GinkgoT().Setenv("TMPDIR", GinkgoT().TempDir())
+					}
+					dir, _ := useGeneratedConfig(StorageDriverOverlay, overrideConfig)
+					occupy(dir)
+
+					Expect(createImageCopyTmpDir(dir)).To(Succeed())
+					Expect(dir).To(BeARegularFile())
+				},
+				Entry("TMPDIR is set", true, ""),
+				Entry("the override config sets image_copy_tmp_dir", false, "[engine]\nimage_copy_tmp_dir=\"/another/tmp\"\n"),
+				Entry("the override config sets image_copy_tmp_dir to a value buildah rejects", false, "[engine]\nimage_copy_tmp_dir=\"another/tmp\"\n"),
+				Entry("the override config sets TMPDIR", false, "[engine]\nenv=[\"TMPDIR=/another/tmp\"]\n"),
+			)
+
+			It("should do nothing when buildah keeps its default directory", func() {
+				dir, _ := useGeneratedConfig(StorageDriverVFS, "")
+
+				Expect(createImageCopyTmpDir(dir)).To(Succeed())
+				Expect(graphRoot).NotTo(BeAnExistingFile())
 			})
 		})
 	})

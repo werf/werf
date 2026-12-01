@@ -34,6 +34,7 @@ import (
 	"go.podman.io/buildah/pkg/parse"
 	"go.podman.io/buildah/pkg/sshagent"
 	"go.podman.io/common/libimage"
+	containersconfig "go.podman.io/common/pkg/config"
 	"go.podman.io/image/v5/manifest"
 	imgstor "go.podman.io/image/v5/storage"
 	storageTransport "go.podman.io/image/v5/storage"
@@ -262,8 +263,7 @@ func writeContainersConfig(path string, driver StorageDriver, graphRoot string) 
 }
 
 func createImageCopyTmpDir(dir string) error {
-	// TMPDIR takes precedence over image_copy_tmp_dir, so the directory would stay unused.
-	if _, tmpdirSet := os.LookupEnv("TMPDIR"); dir == "" || tmpdirSet {
+	if dir == "" || !isBuildahTmpDir(dir) {
 		return nil
 	}
 
@@ -272,6 +272,19 @@ func createImageCopyTmpDir(dir string) error {
 	}
 
 	return nil
+}
+
+// Resolves the directory the way buildah does: TMPDIR and CONTAINERS_CONF_OVERRIDE take
+// precedence over the generated config, and buildah keeps its default when the config cannot be loaded.
+func isBuildahTmpDir(dir string) bool {
+	config, err := containersconfig.Default()
+	if err != nil {
+		return false
+	}
+
+	buildahTmpDir, err := config.ImageCopyTmpDir()
+
+	return err == nil && filepath.Clean(buildahTmpDir) == dir
 }
 
 func generateRegistriesConfig(mirrors, insecureRegistries, standaloneInsecureRegistries []string) (string, error) {
