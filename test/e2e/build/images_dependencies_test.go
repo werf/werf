@@ -45,13 +45,18 @@ func werfRunOutput(dir, imageName, shellCommand string) string {
 				return
 			}
 
+			if strings.HasPrefix(line, "END_OUTPUT") {
+				handlingOutput = false
+				return
+			}
+
 			if handlingOutput {
 				output = append(output, line)
 			}
 		},
-	}, imageName, "--", "sh", "-c", fmt.Sprintf("echo START_OUTPUT && %s", shellCommand))).To(Succeed())
+	}, imageName, "--", "sh", "-c", fmt.Sprintf("echo START_OUTPUT && %s && echo && echo END_OUTPUT", shellCommand))).To(Succeed())
 
-	return strings.Join(output, "\n")
+	return strings.TrimSpace(strings.Join(output, "\n"))
 }
 
 func getImageID(ctx context.Context, ref string, containerBackend container_backend.ContainerBackend) string {

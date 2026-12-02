@@ -14,11 +14,16 @@ import (
 	"github.com/werf/werf/pkg/util"
 )
 
-const lastMultiwerfVersion = "1.5.0"
+const (
+	lastMultiwerfVersion = "1.5.0"
+	endOfSupportWarning  = `werf v1.2 is DEPRECATED. No support and no updates are provided for werf v1.2.
+Migrate to werf v3: https://werf.io/docs/v3/resources/migration_from_v1_2_to_v2_0.html
+then https://werf.io/docs/v3/resources/migration_from_v2_to_v3.html`
+)
 
 var (
 	globalWarningMessages            []string
-	globalDeprecationWarningMessages []string
+	globalDeprecationWarningMessages = []string{endOfSupportWarning}
 	SuppressGlobalWarnings           bool
 )
 
