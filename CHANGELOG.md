@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.86.0](https://github.com/werf/werf/compare/v2.85.2...v2.86.0) (2026-12-02)
+
+
+### Features
+
+* warn that werf v2 support ends on June 1, 2027 ([#8220](https://github.com/werf/werf/issues/8220)) ([748609d](https://github.com/werf/werf/commit/748609d79fdad39156859fb2cdf83e6a17ba0d08))
+
 ## [2.85.2](https://github.com/werf/werf/compare/v2.85.1...v2.85.2) (2026-11-27)
 
 
