@@ -1,5 +1,12 @@
 # Changelog
 
+### [1.2.340](https://www.github.com/werf/werf/compare/v1.2.336...v1.2.340) (2026-12-02)
+
+
+### Features
+
+* warn that werf v1.2 is no longer supported ([#8221](https://www.github.com/werf/werf/issues/8221)) ([35f1b4a](https://www.github.com/werf/werf/commit/35f1b4a2406d6f536253c9d8dd3bf30d719ee16c))
+
 ### [1.2.336](https://www.github.com/werf/werf/compare/v1.2.335...v1.2.336) (2025-10-31)
 
 
