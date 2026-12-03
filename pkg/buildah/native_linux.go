@@ -1389,6 +1389,11 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 
 	var graphDriverOptions []string
 	if driver == StorageDriverOverlay {
+		if err := os.MkdirAll(graphRoot, 0o700); err != nil {
+			return nil, fmt.Errorf("create storage dir %q: %w", graphRoot, err)
+		}
+
+		// The probe records its result only in an existing directory; later runs scan the storage for fuse traces.
 		supportsNative, err := overlay.SupportsNativeOverlay(graphRoot, runRoot)
 		if err != nil {
 			return nil, fmt.Errorf("unable to check native overlayfs support: %w", err)

@@ -1242,4 +1242,40 @@ location = "dropin-mirror.example.com"
 			})
 		})
 	})
+
+	Describe("NewNativeStoreOptions", func() {
+		var dataHome string
+
+		BeforeEach(func() {
+			dataHome = GinkgoT().TempDir()
+			GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
+			GinkgoT().Setenv("XDG_RUNTIME_DIR", GinkgoT().TempDir())
+
+			fuseOverlayfsDir := GinkgoT().TempDir()
+			Expect(os.Symlink("/bin/sh", filepath.Join(fuseOverlayfsDir, "fuse-overlayfs"))).To(Succeed())
+			GinkgoT().Setenv("PATH", fuseOverlayfsDir)
+		})
+
+		It("should create the storage directory before the overlay driver checks native OverlayFS", func() {
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+
+			graphRoot := filepath.Join(dataHome, "containers", "storage")
+			Expect(storeOpts.GraphRoot).To(Equal(graphRoot))
+			Expect(graphRoot).To(BeADirectory())
+			if os.Geteuid() == 0 {
+				flag, err := os.ReadFile(filepath.Join(graphRoot, ".has-mount-program"))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(flag)).To(Equal("false"))
+			}
+		})
+
+		It("should not create the storage directory for the vfs driver", func() {
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverVFS)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = os.Stat(storeOpts.GraphRoot)
+			Expect(os.IsNotExist(err)).To(BeTrue())
+		})
+	})
 })
