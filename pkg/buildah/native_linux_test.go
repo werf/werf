@@ -18,8 +18,12 @@ import (
 	"go.podman.io/common/libimage"
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
+	graphdriver "go.podman.io/storage/drivers"
+	"golang.org/x/sys/unix"
 
 	"github.com/werf/common-go/pkg/util"
+	"github.com/werf/logboek"
+	"github.com/werf/werf/v3/pkg/buildah/thirdparty"
 )
 
 var _ = Describe("buildah", func() {
@@ -825,6 +829,298 @@ location = "dropin-mirror.example.com"
 
 			err := wrapStderrError("RunCommand failed", stderrBuf, errors.New("exit status 1"))
 			Expect(err.Error()).To(Equal("RunCommand failed:\nMARKER-STDERR-LINE\n\nexit status 1"))
+		})
+	})
+
+	Describe("fuse-overlayfs warning", func() {
+		const (
+			warningHeader      = "Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n"
+			onOverlayfsReason  = " is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work."
+			rememberedReason   = "The storage was used with fuse-overlayfs before and keeps using it."
+			cachedCheckReason  = "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
+			unsupportedReason  = "Native OverlayFS is not supported for the storage directory."
+			newStorageAdvice   = " To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to /storage itself, not to its subdirectories."
+			newContainerAdvice = " Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in /run-root/overlay-false and is not repeated until then."
+			keepStorageAdvice  = " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
+			dockerfileAdvice   = " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+		)
+
+		var graphRoot, driverHome, runRoot string
+
+		fsMagicOf := func(dir string) graphdriver.FsMagic {
+			var stat unix.Statfs_t
+			Expect(unix.Statfs(dir, &stat)).To(Succeed())
+			return graphdriver.FsMagic(stat.Type)
+		}
+
+		isOnOverlayfs := func(dir string) bool {
+			return fsMagicOf(dir) == graphdriver.FsMagicOverlay
+		}
+
+		writeFlag := func(dir, value string) {
+			Expect(os.WriteFile(filepath.Join(dir, ".has-mount-program"), []byte(value), 0o600)).To(Succeed())
+		}
+
+		installFuseOverlayfs := func() string {
+			path := filepath.Join(GinkgoT().TempDir(), "fuse-overlayfs")
+			// A script would not be found as an executable when the temp dir is mounted noexec.
+			Expect(os.Symlink("/bin/sh", path)).To(Succeed())
+			GinkgoT().Setenv("PATH", filepath.Dir(path))
+			return path
+		}
+
+		captureLog := func() (context.Context, *bytes.Buffer) {
+			output := &bytes.Buffer{}
+			return logboek.NewContext(context.Background(), logboek.NewLogger(output, output)), output
+		}
+
+		BeforeEach(func() {
+			graphRoot = GinkgoT().TempDir()
+			driverHome = filepath.Join(graphRoot, "overlay")
+			Expect(os.Mkdir(driverHome, 0o700)).To(Succeed())
+			runRoot = GinkgoT().TempDir()
+		})
+
+		DescribeTable("hasMountProgramFlag",
+			func(graphRootFlag, driverHomeFlag string, expected bool) {
+				if graphRootFlag != "" {
+					writeFlag(graphRoot, graphRootFlag)
+				}
+				if driverHomeFlag != "" {
+					writeFlag(driverHome, driverHomeFlag)
+				}
+
+				actual, err := hasMountProgramFlag(graphRoot, driverHome)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(Equal(expected))
+			},
+			Entry("no flags", "", "", false),
+			Entry("both flags are false", "false", "false", false),
+			Entry("only the first directory is flagged", "true", "false", true),
+			Entry("only the last directory is flagged", "false", "true", true),
+			Entry("flag with a trailing newline", "", "true\n", true),
+		)
+
+		DescribeTable("hasMountProgramFlag should not guess the meaning of an unexpected flag",
+			func(content string) {
+				writeFlag(driverHome, content)
+
+				_, err := hasMountProgramFlag(graphRoot, driverHome)
+				Expect(err).To(MatchError(ContainSubstring("unexpected content")))
+			},
+			Entry("a file caught while it is rewritten", ""),
+			Entry("neither true nor false", "yes"),
+		)
+
+		DescribeTable("getFuseOverlayfsWarning should stay silent when fuse-overlayfs is not in use",
+			func(graphRootFlag, driverHomeFlag string, fuseOverlayfsInstalled bool) {
+				if graphRootFlag != "" {
+					writeFlag(graphRoot, graphRootFlag)
+				}
+				if driverHomeFlag != "" {
+					writeFlag(driverHome, driverHomeFlag)
+				}
+				if fuseOverlayfsInstalled {
+					installFuseOverlayfs()
+				} else {
+					GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+				}
+
+				warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, true)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(warning).To(BeEmpty())
+			},
+			Entry("the driver is not flagged", "", "false", true),
+			Entry("the driver has no flag", "", "", true),
+			Entry("only the graph root is flagged", "true", "false", true),
+			Entry("the driver is flagged but fuse-overlayfs is not installed", "", "true", false),
+		)
+
+		DescribeTable("getFuseOverlayfsWarning should name the reason",
+			func(mountProgramRemembered bool, cachedCheckFailure, expectedReason string) {
+				writeFlag(driverHome, "true")
+				installFuseOverlayfs()
+				if cachedCheckFailure != "" {
+					path := filepath.Join(runRoot, cachedCheckFailure)
+					Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
+					Expect(os.WriteFile(path, nil, 0o600)).To(Succeed())
+				}
+				// A temp dir on overlayfs is a reason by itself, and the one reported first.
+				if isOnOverlayfs(graphRoot) {
+					expectedReason = graphRoot + onOverlayfsReason
+				}
+
+				warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, mountProgramRemembered)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(warning).To(HavePrefix("Buildah storage " + graphRoot + " uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n" + expectedReason))
+				if cachedCheckFailure == "" {
+					Expect(warning).NotTo(ContainSubstring("new container"))
+				} else {
+					Expect(warning).To(ContainSubstring(" Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in " + filepath.Join(runRoot, cachedCheckFailure) + " and"))
+				}
+			},
+			Entry("the storage was used with fuse-overlayfs before", true, "", rememberedReason),
+			Entry("previous usage is reported before a cached check", true, "overlay-false", rememberedReason),
+			Entry("a failed check cached by werf", false, "overlay-false", cachedCheckReason),
+			Entry("a failed check cached by the driver", false, "overlay/overlay-false", cachedCheckReason),
+			Entry("no known reason", false, "", unsupportedReason),
+		)
+
+		DescribeTable("findCachedOverlayCheckFailure",
+			func(cacheFiles, unreadableCacheFiles []string, expected string) {
+				for _, cacheFile := range append(cacheFiles, unreadableCacheFiles...) {
+					Expect(os.MkdirAll(filepath.Dir(filepath.Join(runRoot, cacheFile)), 0o700)).To(Succeed())
+				}
+				for _, cacheFile := range cacheFiles {
+					Expect(os.WriteFile(filepath.Join(runRoot, cacheFile), nil, 0o600)).To(Succeed())
+				}
+				for _, cacheFile := range unreadableCacheFiles {
+					// A dangling symlink exists but cannot be read, by root as well.
+					Expect(os.Symlink(filepath.Join(runRoot, "missing"), filepath.Join(runRoot, cacheFile))).To(Succeed())
+				}
+				if expected != "" {
+					expected = filepath.Join(runRoot, expected)
+				}
+
+				Expect(findCachedOverlayCheckFailure(runRoot)).To(Equal(expected))
+			},
+			Entry("no cached results", nil, nil, ""),
+			Entry("only successful checks", []string{"overlay-true", "overlay/overlay-true"}, nil, ""),
+			Entry("a successful check overrides a failed one in the same directory", []string{"overlay-true", "overlay-false"}, nil, ""),
+			Entry("a successful check of the driver overrides its failed one", []string{"overlay/overlay-true", "overlay/overlay-false"}, nil, ""),
+			Entry("a successful check of werf does not override a failed one of the driver", []string{"overlay-true", "overlay/overlay-false"}, nil, "overlay/overlay-false"),
+			Entry("a successful check of the driver does not override a failed one of werf", []string{"overlay-false", "overlay/overlay-true"}, nil, "overlay-false"),
+			Entry("an unreadable successful check does not override a failed one", []string{"overlay-false"}, []string{"overlay-true"}, "overlay-false"),
+			Entry("an unreadable failed check is not reported", nil, []string{"overlay-false", "overlay/overlay-false"}, ""),
+		)
+
+		It("statFSMagic should report the filesystem of the directory itself, not of its parent", func() {
+			fsMagic, err := statFSMagic("/proc")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fsMagic).To(Equal(graphdriver.FsMagic(unix.PROC_SUPER_MAGIC)))
+		})
+
+		Describe("findStorageDirOnFilesystem", func() {
+			It("should report the graph root first", func() {
+				actual, err := findStorageDirOnFilesystem(fsMagicOf(graphRoot), graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(Equal(graphRoot))
+			})
+
+			It("should report the driver directory located on another filesystem than the graph root", func() {
+				if _, err := os.Stat("/dev/shm"); os.IsNotExist(err) {
+					Skip("cross-filesystem fixture needs /dev/shm")
+				} else {
+					Expect(err).NotTo(HaveOccurred())
+				}
+				driverDir, err := os.MkdirTemp("/dev/shm", "werf-buildah-test-")
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { Expect(os.RemoveAll(driverDir)).To(Succeed()) })
+				if fsMagicOf(driverDir) == fsMagicOf(graphRoot) {
+					Skip("temporary directories share a filesystem type")
+				}
+				// statfs follows the symlink, which stands for a separate mount in the driver directory.
+				Expect(os.Remove(driverHome)).To(Succeed())
+				Expect(os.Symlink(driverDir, driverHome)).To(Succeed())
+
+				actual, err := findStorageDirOnFilesystem(fsMagicOf(driverDir), graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(Equal(driverHome))
+			})
+
+			It("should report nothing when neither directory is on the filesystem", func() {
+				actual, err := findStorageDirOnFilesystem(graphdriver.FsMagic(unix.PROC_SUPER_MAGIC), graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(actual).To(BeEmpty())
+			})
+		})
+
+		DescribeTable("formatFuseOverlayfsWarning",
+			func(usage fuseOverlayfsUsage, expectedReason string) {
+				usage.GraphRoot = "/storage"
+
+				Expect(formatFuseOverlayfsWarning(usage)).To(Equal(warningHeader + expectedReason))
+			},
+			Entry("storage on overlayfs", fuseOverlayfsUsage{DirOnOverlayfs: "/storage"}, "/storage"+onOverlayfsReason+newStorageAdvice+keepStorageAdvice+dockerfileAdvice),
+			Entry("driver home on overlayfs wins over the other reasons",
+				fuseOverlayfsUsage{DirOnOverlayfs: "/storage/overlay", MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"},
+				"/storage/overlay"+onOverlayfsReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice+dockerfileAdvice),
+			Entry("storage used with fuse-overlayfs before needs only a new storage", fuseOverlayfsUsage{MountProgramRemembered: true}, rememberedReason+newStorageAdvice+keepStorageAdvice),
+			Entry("storage used with fuse-overlayfs before and a cached failed check",
+				fuseOverlayfsUsage{MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"},
+				rememberedReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice),
+			Entry("failed check is cached", fuseOverlayfsUsage{CachedCheckFailure: "/run-root/overlay-false"}, cachedCheckReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice),
+			Entry("no known reason", fuseOverlayfsUsage{}, unsupportedReason),
+		)
+
+		Describe("openStorage", func() {
+			overlayStoreOptions := func() *thirdparty.StoreOptions {
+				return &thirdparty.StoreOptions{
+					RunRoot:         runRoot,
+					GraphRoot:       graphRoot,
+					GraphDriverName: "overlay",
+					// Making the driver home a private mount needs privileges the test may not have.
+					GraphDriverOptions: []string{"overlay.mount_program=" + installFuseOverlayfs(), "overlay.skip_mount_home=true"},
+				}
+			}
+
+			It("should warn about fuse-overlayfs and name previous usage only for a storage used with it before the open", func() {
+				storeOpts := overlayStoreOptions()
+				open := func() string {
+					ctx, output := captureLog()
+					_, err := openStorage(ctx, storeOpts)
+					Expect(err).NotTo(HaveOccurred())
+					return output.String()
+				}
+
+				firstOutput := open()
+				Expect(firstOutput).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
+				Expect(firstOutput).NotTo(ContainSubstring(rememberedReason))
+
+				secondOutput := open()
+				Expect(secondOutput).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
+				// A temp dir on overlayfs is a reason by itself, and the one reported first.
+				if !isOnOverlayfs(graphRoot) {
+					Expect(secondOutput).To(ContainSubstring(rememberedReason))
+				}
+			})
+
+			It("should open the storage and stay silent when its flag cannot be understood before the open", func() {
+				writeFlag(graphRoot, "")
+				ctx, output := captureLog()
+
+				_, err := openStorage(ctx, overlayStoreOptions())
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(output.String()).To(BeEmpty())
+			})
+
+			It("should stay silent for a storage which uses another driver", func() {
+				writeFlag(driverHome, "true")
+				installFuseOverlayfs()
+				ctx, output := captureLog()
+
+				store, err := openStorage(ctx, &thirdparty.StoreOptions{RunRoot: runRoot, GraphRoot: graphRoot, GraphDriverName: "vfs"})
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() {
+					_, err := store.Shutdown(false)
+					Expect(err).NotTo(HaveOccurred())
+				})
+
+				Expect(output.String()).To(BeEmpty())
+			})
+		})
+
+		Describe("warnAboutFuseOverlayfs", func() {
+			It("should stay silent when the flag of the driver cannot be understood", func() {
+				writeFlag(driverHome, "")
+				installFuseOverlayfs()
+				ctx, output := captureLog()
+
+				warnAboutFuseOverlayfs(ctx, graphRoot, runRoot, false)
+
+				Expect(output.String()).To(BeEmpty())
+			})
 		})
 	})
 })
