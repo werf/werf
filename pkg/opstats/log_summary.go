@@ -112,6 +112,10 @@ func logStagesAndRecoveryLines(ctx context.Context, events []EventSummary) {
 	if broken > 0 || restarts > 0 {
 		logboek.Context(ctx).LogFHighlight("Recovery: %d broken stage detections, %d conveyor restarts\n", broken, restarts)
 	}
+
+	if observed || broken > 0 || restarts > 0 {
+		logboek.Context(ctx).LogOptionalLn()
+	}
 }
 
 func hitRate(s CacheSummary) string {

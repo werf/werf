@@ -1,11 +1,14 @@
 package opstats
 
 import (
+	"bytes"
 	"context"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/werf/logboek"
 )
 
 var _ = ginkgo.Describe("LogSummary", func() {
@@ -206,6 +209,20 @@ var _ = ginkgo.Describe("LogSummary", func() {
 			[]string{`Stages:`, `Recovery:`},
 		),
 	)
+
+	ginkgo.It("separates the stages line from the output that follows with an empty line", func() {
+		collector := NewCollector()
+		CountEvent(NewContext(context.Background(), collector), EventStageBuilt)
+
+		var out bytes.Buffer
+		logger := logboek.NewLogger(&out, &out)
+		logger.Streams().DisableStyle()
+		ctx := logboek.NewContext(context.Background(), logger)
+		LogSummary(ctx, collector, "build time", time.Second)
+		logboek.Context(ctx).LogF("Running time\n")
+
+		gomega.Expect(out.String()).To(gomega.HaveSuffix("included in reused\n\nRunning time\n"))
+	})
 
 	ginkgo.It("prints nothing for an empty collector", func() {
 		gomega.Expect(logSummaryOutput(NewCollector())).To(gomega.BeEmpty())

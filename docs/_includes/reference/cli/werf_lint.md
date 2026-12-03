@@ -40,10 +40,10 @@ werf lint [IMAGE_NAME...] [options]
             Allow use includes latest versions (default $WERF_ALLOW_INCLUDES_UPDATE or false)
       --backend-network=""
             Network mode for the build containers ($WERF_BACKEND_NETWORK or nothing by default)
-      --build-report-operations=false
+      --build-report-operations=true
             Collect low-level operations statistics for the whole command run: add Operations,      
             StageCache and RegistryCache sections to the build report and print operations summary  
-            before the command exits (by default $WERF_BUILD_REPORT_OPERATIONS or false). Also      
+            before the command exits (by default $WERF_BUILD_REPORT_OPERATIONS or true). Also       
             enabled by --log-debug
       --build-report-path=""
             Change build report path and format (by default $WERF_BUILD_REPORT_PATH or              
@@ -323,7 +323,7 @@ werf lint [IMAGE_NAME...] [options]
             How long local schema cache will be valid. Also can be defined by                       
             $WERF_RESOURCE_VALIDATION_CACHE_LIFETIME
       --resource-validation-extra-schema=[]
-            Extra json schema sources to validate resources (preferred over ebedded sources). Must  
+            Extra json schema sources to validate resources (preferred over embedded sources). Must 
             be a valid go template defining a http(s) URL, or an absolute path on local file        
             system. Also, can be defined with $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA or             
             $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA_* (eg.                                           
