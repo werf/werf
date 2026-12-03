@@ -13,6 +13,7 @@ import (
 	"io/ioutil"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -42,23 +43,34 @@ import (
 	"go.podman.io/image/v5/types"
 	imgtypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
+	graphdriver "go.podman.io/storage/drivers"
 	"go.podman.io/storage/drivers/overlay"
 	"go.podman.io/storage/pkg/homedir"
 	"go.podman.io/storage/pkg/reexec"
 	"go.podman.io/storage/pkg/unshare"
+	"golang.org/x/sys/unix"
 
 	"github.com/werf/common-go/pkg/util"
+	"github.com/werf/logboek"
 	"github.com/werf/werf/v3/pkg/buildah/thirdparty"
 	"github.com/werf/werf/v3/pkg/container_backend/filter"
 	"github.com/werf/werf/v3/pkg/container_backend/info"
 	"github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/opstats"
 	"github.com/werf/werf/v3/pkg/ssh_agent"
+	"github.com/werf/werf/v3/pkg/werf/global_warnings"
 )
 
 const (
 	MaxPullPushRetries = 10
 	PullPushRetryDelay = 5 * time.Second
+
+	// The overlay driver keeps its choice of a mount program in this file and does not expose it otherwise.
+	mountProgramFlagFileName = ".has-mount-program"
+	// The overlay driver caches a failed native OverlayFS check in this file of the run root and never repeats it there.
+	overlayCheckFailureFileName = "overlay-false"
+	// The driver reads this file first: next to it a cached failure has no effect.
+	overlayCheckSuccessFileName = "overlay-true"
 )
 
 var DefaultShell = []string{"/bin/sh", "-c"}
@@ -103,7 +115,7 @@ func (b *NativeBuildah) Info(ctx context.Context) (info.Info, error) {
 	}, nil
 }
 
-func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*NativeBuildah, error) {
+func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts NativeModeOpts) (*NativeBuildah, error) {
 	b := &NativeBuildah{
 		Isolation:          *commonOpts.Isolation,
 		TmpDir:             commonOpts.TmpDir,
@@ -161,7 +173,7 @@ func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*Nativ
 		return nil, fmt.Errorf("unable to create dir %q: %w", b.RegistriesConfigDirPath, err)
 	}
 
-	b.Store, err = storage.GetStore(storage.StoreOptions(*storeOpts))
+	b.Store, err = openStorage(ctx, storeOpts)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get storage: %w", err)
 	}
@@ -1398,6 +1410,173 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 		GraphDriverName:    string(driver),
 		GraphDriverOptions: graphDriverOptions,
 	}, nil
+}
+
+func overlayDriverHome(graphRoot string) string {
+	return filepath.Join(graphRoot, string(StorageDriverOverlay))
+}
+
+func openStorage(ctx context.Context, storeOpts *thirdparty.StoreOptions) (storage.Store, error) {
+	// A failed check only costs the warning: it must not refuse a storage which works.
+	checkFuseOverlayfs := storeOpts.GraphDriverName == string(StorageDriverOverlay)
+
+	var mountProgramRemembered bool
+	if checkFuseOverlayfs {
+		var flagErr error
+		mountProgramRemembered, flagErr = hasMountProgramFlag(storeOpts.GraphRoot, overlayDriverHome(storeOpts.GraphRoot))
+		if flagErr != nil {
+			logboek.Context(ctx).Debug().LogF("Unable to check Buildah storage for previous fuse-overlayfs usage: %s\n", flagErr)
+			checkFuseOverlayfs = false
+		}
+	}
+
+	store, err := storage.GetStore(storage.StoreOptions(*storeOpts))
+	if err != nil {
+		return nil, fmt.Errorf("open %s store in %q: %w", storeOpts.GraphDriverName, storeOpts.GraphRoot, err)
+	}
+
+	if checkFuseOverlayfs {
+		warnAboutFuseOverlayfs(ctx, storeOpts.GraphRoot, storeOpts.RunRoot, mountProgramRemembered)
+	}
+
+	return store, nil
+}
+
+func hasMountProgramFlag(dirs ...string) (bool, error) {
+	for _, dir := range dirs {
+		flag, err := os.ReadFile(filepath.Join(dir, mountProgramFlagFileName))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("read mount program flag: %w", err)
+		}
+
+		switch content := strings.TrimSpace(string(flag)); content {
+		case "true":
+			return true, nil
+		case "false":
+		default:
+			// The driver rewrites the file in place, so a concurrent process can see it empty.
+			return false, fmt.Errorf("unexpected content %q of mount program flag in %q", content, dir)
+		}
+	}
+
+	return false, nil
+}
+
+func warnAboutFuseOverlayfs(ctx context.Context, graphRoot, runRoot string, mountProgramRemembered bool) {
+	warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, mountProgramRemembered)
+	switch {
+	case err != nil:
+		logboek.Context(ctx).Debug().LogF("Unable to check Buildah storage for fuse-overlayfs usage: %s\n", err)
+	case warning != "":
+		global_warnings.GlobalWarningLn(ctx, warning)
+	}
+}
+
+// Call it after the storage is opened: the overlay driver may pick fuse-overlayfs on its own.
+func getFuseOverlayfsWarning(graphRoot, runRoot string, mountProgramRemembered bool) (string, error) {
+	driverHome := overlayDriverHome(graphRoot)
+
+	hasFlag, err := hasMountProgramFlag(driverHome)
+	if err != nil {
+		return "", err
+	}
+
+	// The driver ignores the flag left by previous runs when there is no fuse-overlayfs to run.
+	_, lookPathErr := exec.LookPath("fuse-overlayfs")
+	if !hasFlag || lookPathErr != nil {
+		return "", nil
+	}
+
+	dirOnOverlayfs, err := findStorageDirOnFilesystem(graphdriver.FsMagicOverlay, graphRoot)
+	if err != nil {
+		return "", fmt.Errorf("detect storage filesystem: %w", err)
+	}
+
+	return formatFuseOverlayfsWarning(fuseOverlayfsUsage{
+		GraphRoot:              graphRoot,
+		DirOnOverlayfs:         dirOnOverlayfs,
+		MountProgramRemembered: mountProgramRemembered,
+		CachedCheckFailure:     findCachedOverlayCheckFailure(runRoot),
+	}), nil
+}
+
+// Native OverlayFS is probed in both directories: by werf in the graph root, by the driver in its home.
+func findStorageDirOnFilesystem(fsMagic graphdriver.FsMagic, graphRoot string) (string, error) {
+	for _, dir := range []string{graphRoot, overlayDriverHome(graphRoot)} {
+		dirFSMagic, err := statFSMagic(dir)
+		if err != nil {
+			return "", err
+		}
+
+		if dirFSMagic == fsMagic {
+			return dir, nil
+		}
+	}
+
+	return "", nil
+}
+
+// Unlike graphdriver.GetFSMagic, reports the filesystem of dir itself, not of its parent.
+func statFSMagic(dir string) (graphdriver.FsMagic, error) {
+	var stat unix.Statfs_t
+	if err := unix.Statfs(dir, &stat); err != nil {
+		return 0, fmt.Errorf("statfs %q: %w", dir, err)
+	}
+
+	return graphdriver.FsMagic(stat.Type), nil
+}
+
+// Both werf and the driver run the check, each caching the result in its own place of the run root.
+// As for the driver, a cached result counts only when its file can be read.
+func findCachedOverlayCheckFailure(runRoot string) string {
+	for _, dir := range []string{runRoot, filepath.Join(runRoot, string(StorageDriverOverlay))} {
+		if _, err := os.ReadFile(filepath.Join(dir, overlayCheckSuccessFileName)); err == nil {
+			continue
+		}
+
+		failurePath := filepath.Join(dir, overlayCheckFailureFileName)
+		if _, err := os.ReadFile(failurePath); err == nil {
+			return failurePath
+		}
+	}
+
+	return ""
+}
+
+type fuseOverlayfsUsage struct {
+	GraphRoot string
+	// Empty when neither of the checked directories is on overlayfs.
+	DirOnOverlayfs         string
+	MountProgramRemembered bool
+	// Path of the cache file, empty when there is none.
+	CachedCheckFailure string
+}
+
+func formatFuseOverlayfsWarning(usage fuseOverlayfsUsage) string {
+	warning := fmt.Sprintf("Buildah storage %s uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n", usage.GraphRoot)
+
+	switch {
+	case usage.DirOnOverlayfs != "":
+		warning += fmt.Sprintf("%s is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work.", usage.DirOnOverlayfs)
+	case usage.MountProgramRemembered:
+		warning += "The storage was used with fuse-overlayfs before and keeps using it."
+	case usage.CachedCheckFailure != "":
+		warning += "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
+	default:
+		return warning + "Native OverlayFS is not supported for the storage directory."
+	}
+
+	// Layer metadata lives next to the driver directory, so only the whole storage can be replaced safely.
+	warning += fmt.Sprintf(" To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to %s itself, not to its subdirectories.", usage.GraphRoot)
+	if usage.CachedCheckFailure != "" {
+		warning += fmt.Sprintf(" Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in %s and is not repeated until then.", usage.CachedCheckFailure)
+	}
+	warning += " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
+
+	return warning
 }
 
 func currentRlimits() (map[int]*syscall.Rlimit, error) {

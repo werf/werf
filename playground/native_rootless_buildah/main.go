@@ -34,7 +34,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	b, err := buildah.NewBuildah(buildah.ModeNative, buildah.BuildahOpts{})
+	b, err := buildah.NewBuildah(ctx, buildah.ModeNative, buildah.BuildahOpts{})
 	if err != nil {
 		log.Fatal(err)
 	}

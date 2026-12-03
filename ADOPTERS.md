@@ -25,6 +25,7 @@ who expressed interest in sharing these details on GitHub.
 | [Innowise Group](https://innowise.com/) | - | An international full-cycle software development company [mentions](https://innowise.com/hire-developers/devops/) werf in the core DevOps technologies it works with. |
 | [Seznam](https://www.seznam.cz/) | @hamskerpir | A Czech Internet company uses werf for CI/CD in staging and production, with more details provided in [this article](https://dev.to/laplacedaemon/how-werf-streamlined-the-transition-to-kubernetes-and-accelerated-our-cicd-4f19). |
 | [Raiffeisenbank Russia](https://www.raiffeisen.ru/) | - | A bank uses werf internally as part of its "builder for creating pipelines in GitLab", according to publicly available configurations in [The way of CI/CD project repo](https://github.com/Raiffeisen-DGTL/The-Way-of-CICD-Open-Source-Edition). |
+| [Rebase](https://rebase.agency/) | @dmolim | Rebase is a software engineering studio that uses werf to build and deliver applications across its own and client environments. Rebase also lists werf in its [DevOps stack](https://rebase.agency/#tech-stack). |
 
 ## Add your use case
 

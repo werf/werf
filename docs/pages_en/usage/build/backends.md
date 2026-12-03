@@ -76,6 +76,17 @@ werf can use either the `overlay` or `vfs` storage driver:
 
 In general, the default driver (`overlay`) should suffice. The storage driver can be specified using the environment variable `WERF_BUILDAH_STORAGE_DRIVER`.
 
+With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integrated OverlayFS is not available for the storage directory. The most common reason is a storage directory located on overlayfs, for example on the root filesystem of a container. fuse-overlayfs makes builds noticeably slower and requires the `/dev/fuse` device. When it is in use, werf prints a warning with the reason.
+
+To use kernel-integrated OverlayFS when running werf in a container:
+
+* Mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. The werf images declare a volume only for `~/.local/share/containers` of their default non-root users, so mount it explicitly when running werf as root.
+* For Dockerfile builds with the `overlay` driver, Buildah temporary files are kept in the storage, see [Temporary files](#temporary-files).
+
+The storage remembers that it was used with fuse-overlayfs and keeps using it even where kernel-integrated OverlayFS is available, for example on a persistent volume. To switch to kernel-integrated OverlayFS, start with a new empty storage, for example mount a new empty volume. Images and containers of the old storage, including those shared with Podman or Buildah, are not carried over, so keep the old storage until they are no longer needed.
+
+If the check of kernel-integrated OverlayFS has already failed in the current container, the new storage also has to come with a new container: the failed check is cached in the run root (`/run/containers/storage` for root) and is not repeated for another storage directory until the container is recreated or, on a host, until a reboot. The warning says when this is the case.
+
 ### Ulimits
 
 By default, Buildah mode in werf inherits the system ulimits when launching build containers. Users can override these parameters using the `WERF_BUILDAH_ULIMIT` environment variable.
@@ -100,7 +111,7 @@ Format: `WERF_BUILDAH_ULIMIT=type:softlimit[:hardlimit][,type:softlimit[:hardlim
 
 ### Temporary files
 
-With the `overlay` storage driver, werf keeps Buildah temporary files in the `tmp` directory of the storage: `/var/lib/containers/storage/tmp` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage/tmp` for other users. The default `/var/tmp` is located on overlayfs in a container, where Buildah cannot prepare the build context of a Dockerfile build. With the `vfs` storage driver the default `/var/tmp` is kept.
+With the `overlay` storage driver, werf keeps Buildah temporary files in the `tmp` directory of the storage: `/var/lib/containers/storage/tmp` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage/tmp` for other users. The default `/var/tmp` is located on overlayfs in a container, where Buildah cannot prepare the build context of a Dockerfile build. With the `vfs` storage driver the default `/var/tmp` is kept. In a container it is located on overlayfs, so Dockerfile builds with the `vfs` driver require `/var/tmp` to be a volume or tmpfs, or `TMPDIR` to point to a directory outside overlayfs.
 
 Two settings take precedence in both cases: the `TMPDIR` environment variable and, after it, `image_copy_tmp_dir` in the `[engine]` section of the file named by the `CONTAINERS_CONF_OVERRIDE` environment variable. Dockerfile builds may fail if the directory they point to is located on overlayfs.
 
