@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.87.0](https://github.com/werf/werf/compare/v2.86.0...v2.87.0) (2026-12-02)
+
+
+### Features
+
+* **build:** print operations statistics by default ([a090d0a](https://github.com/werf/werf/commit/a090d0a65760aa6c8c97ef7eba2fbcf4d27fcbad))
+* **build:** separate operations summary from the running time line ([a59bcfd](https://github.com/werf/werf/commit/a59bcfd9293b8ebd09f8b73590015a679e8a9d03))
+
 ## [2.86.0](https://github.com/werf/werf/compare/v2.85.2...v2.86.0) (2026-12-02)
 
 
