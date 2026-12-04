@@ -71,6 +71,9 @@ const (
 	overlayCheckFailureFileName = "overlay-false"
 	// The driver reads this file first: next to it a cached failure has no effect.
 	overlayCheckSuccessFileName = "overlay-true"
+
+	mountProgramFlagReadAttempts = 5
+	mountProgramFlagRereadDelay  = 10 * time.Millisecond
 )
 
 var DefaultShell = []string{"/bin/sh", "-c"}
@@ -1359,6 +1362,15 @@ func formatPathWithDockerArchiveTransport(fileName string) string {
 }
 
 func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.StoreOptions, error) {
+	return newNativeStoreOptions(rootlessUID, driver, overlay.SupportsNativeOverlay, time.Sleep)
+}
+
+func newNativeStoreOptions(
+	rootlessUID int,
+	driver StorageDriver,
+	supportsNativeOverlay func(home, runhome string) (bool, error),
+	waitBeforeFlagReread func(time.Duration),
+) (*thirdparty.StoreOptions, error) {
 	var (
 		runRoot string
 		err     error
@@ -1393,10 +1405,19 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 			return nil, fmt.Errorf("create storage dir %q: %w", graphRoot, err)
 		}
 
-		// The probe records its result only in an existing directory; later runs scan the storage for fuse traces.
-		supportsNative, err := overlay.SupportsNativeOverlay(graphRoot, runRoot)
+		// The driver flag decides first: the graph root flag may say native while the driver still runs fuse-overlayfs.
+		driverFlagged, err := readOverlayDriverMountProgramFlag(overlayDriverHome(graphRoot), waitBeforeFlagReread)
 		if err != nil {
-			return nil, fmt.Errorf("unable to check native overlayfs support: %w", err)
+			return nil, fmt.Errorf("read overlay driver mount program flag: %w", err)
+		}
+
+		// The probe records its result only in an existing directory; later runs scan the storage for fuse traces.
+		supportsNative := false
+		if !driverFlagged {
+			supportsNative, err = supportsNativeOverlay(graphRoot, runRoot)
+			if err != nil {
+				return nil, fmt.Errorf("unable to check native overlayfs support: %w", err)
+			}
 		}
 
 		if !supportsNative {
@@ -1468,6 +1489,34 @@ func hasMountProgramFlag(dirs ...string) (bool, error) {
 	}
 
 	return false, nil
+}
+
+func readOverlayDriverMountProgramFlag(driverHome string, waitBeforeFlagReread func(time.Duration)) (bool, error) {
+	path := filepath.Join(driverHome, mountProgramFlagFileName)
+	for attempt := 1; ; attempt++ {
+		content, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("read mount program flag: %w", err)
+		}
+
+		switch value := strings.TrimSpace(string(content)); value {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		case "":
+			// The driver rewrites the flag in place, so an empty read is usually transient.
+			if attempt == mountProgramFlagReadAttempts {
+				return false, fmt.Errorf("mount program flag %q stays empty after %d reads", path, attempt)
+			}
+			waitBeforeFlagReread(mountProgramFlagRereadDelay)
+		default:
+			return false, fmt.Errorf("unexpected content %q of mount program flag in %q", value, path)
+		}
+	}
 }
 
 func warnAboutFuseOverlayfs(ctx context.Context, graphRoot, runRoot string, mountProgramRemembered bool) {
