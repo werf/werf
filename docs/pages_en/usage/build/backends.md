@@ -81,7 +81,7 @@ With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integra
 To use kernel-integrated OverlayFS when running werf in a container:
 
 * Mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. The werf images declare a volume only for `~/.local/share/containers` of their default non-root users, so mount it explicitly when running werf as root.
-* For Dockerfile builds, also mount a volume or tmpfs to the Buildah temporary directory (`$TMPDIR`, `/var/tmp` by default). With kernel-integrated OverlayFS the build context is mounted there as an overlay, which fails if the directory is located on overlayfs.
+* For Dockerfile builds with the `overlay` driver, Buildah temporary files are kept in the storage, see [Temporary files](#temporary-files).
 
 The storage remembers that it was used with fuse-overlayfs and keeps using it even where kernel-integrated OverlayFS is available, for example on a persistent volume. To switch to kernel-integrated OverlayFS, start with a new empty storage, for example mount a new empty volume. Images and containers of the old storage, including those shared with Podman or Buildah, are not carried over, so keep the old storage until they are no longer needed.
 
@@ -108,3 +108,11 @@ Format: `WERF_BUILDAH_ULIMIT=type:softlimit[:hardlimit][,type:softlimit[:hardlim
 * `rttime`: maximum real-time execution between blocking syscalls.
 * `sigpending`: maximum number of pending signals (ulimit -i).
 * `stack`: maximum stack size (ulimit -s).
+
+### Temporary files
+
+With the `overlay` storage driver, werf keeps Buildah temporary files in the `tmp` directory of the storage: `/var/lib/containers/storage/tmp` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage/tmp` for other users. The default `/var/tmp` is located on overlayfs in a container, where Buildah cannot prepare the build context of a Dockerfile build. With the `vfs` storage driver the default `/var/tmp` is kept. In a container it is located on overlayfs, so Dockerfile builds with the `vfs` driver require `/var/tmp` to be a volume or tmpfs, or `TMPDIR` to point to a directory outside overlayfs.
+
+Two settings take precedence in both cases: the `TMPDIR` environment variable and, after it, `image_copy_tmp_dir` in the `[engine]` section of the file named by the `CONTAINERS_CONF_OVERRIDE` environment variable. Dockerfile builds may fail if the directory they point to is located on overlayfs.
+
+The cache directories of `RUN --mount=type=cache` are temporary files too, so with the `overlay` driver they are kept as long as the storage is, for example on a persistent volume. Builds which use the same storage, run as the same user and mount a cache with the same `id` (or the same target path when no `id` is set) share its contents.

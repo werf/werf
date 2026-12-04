@@ -7,15 +7,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/samber/lo"
 	"go.podman.io/buildah/define"
 	"go.podman.io/common/libimage"
+	containersconfig "go.podman.io/common/pkg/config"
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
 	graphdriver "go.podman.io/storage/drivers"
@@ -832,6 +836,123 @@ location = "dropin-mirror.example.com"
 		})
 	})
 
+	Describe("buildah temporary directory", func() {
+		var graphRoot, storageTmpDir string
+
+		// A new process per case: the containers config is loaded once per process, and loading it exports TMPDIR set in the config.
+		prepareTmpDir := func(driver StorageDriver, tmpdir, overrideConfig string) (string, error) {
+			executable, err := os.Executable()
+			Expect(err).NotTo(HaveOccurred())
+			configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
+
+			cmd := exec.Command(executable, string(driver), graphRoot, configPath)
+			cmd.Env = lo.Reject(os.Environ(), func(entry string, _ int) bool {
+				name, _, _ := strings.Cut(entry, "=")
+				return name == "TMPDIR" || name == "CONTAINERS_CONF" || name == "CONTAINERS_CONF_OVERRIDE"
+			})
+			cmd.Env = append(cmd.Env, imageCopyTmpDirWorkerEnv+"=1")
+			if tmpdir != "" {
+				cmd.Env = append(cmd.Env, "TMPDIR="+tmpdir)
+			}
+			if overrideConfig != "" {
+				overridePath := filepath.Join(GinkgoT().TempDir(), "override.conf")
+				Expect(os.WriteFile(overridePath, []byte(overrideConfig), 0o600)).To(Succeed())
+				cmd.Env = append(cmd.Env, "CONTAINERS_CONF_OVERRIDE="+overridePath)
+			}
+
+			output, err := cmd.CombinedOutput()
+
+			return string(output), err
+		}
+
+		occupy := func(path string) {
+			Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
+			Expect(os.WriteFile(path, nil, 0o600)).To(Succeed())
+		}
+
+		BeforeEach(func() {
+			graphRoot = filepath.Join(GinkgoT().TempDir(), `storage "of" a user`)
+			storageTmpDir = filepath.Join(graphRoot, "tmp")
+		})
+
+		DescribeTable("writeContainersConfig",
+			func(driver StorageDriver, expectStorageTmpDir bool) {
+				configPath := filepath.Join(GinkgoT().TempDir(), "containers.conf")
+
+				imageCopyTmpDir, err := writeContainersConfig(configPath, driver, graphRoot)
+				Expect(err).NotTo(HaveOccurred())
+
+				GinkgoT().Setenv("CONTAINERS_CONF", configPath)
+				GinkgoT().Setenv("CONTAINERS_CONF_OVERRIDE", "")
+				// Setenv is what restores the variable afterwards.
+				GinkgoT().Setenv("TMPDIR", "")
+				Expect(os.Unsetenv("TMPDIR")).To(Succeed())
+				config, err := containersconfig.New(nil)
+				Expect(err).NotTo(HaveOccurred())
+
+				actual, err := config.ImageCopyTmpDir()
+				Expect(err).NotTo(HaveOccurred())
+				if expectStorageTmpDir {
+					Expect(imageCopyTmpDir).To(Equal(storageTmpDir))
+					Expect(actual).To(Equal(imageCopyTmpDir))
+				} else {
+					Expect(imageCopyTmpDir).To(BeEmpty())
+					Expect(actual).To(Equal("/var/tmp"))
+				}
+				Expect(config.Engine.OCIRuntime).To(Equal("runc"))
+				Expect(config.Network.NetworkBackend).To(Equal("netavark"))
+				Expect(config.Network.DefaultRootlessNetworkCmd).To(Equal("pasta"))
+			},
+			Entry("overlay driver: the tmp directory of the storage", StorageDriverOverlay, true),
+			Entry("vfs driver: the default directory", StorageDriverVFS, false),
+		)
+
+		Describe("createImageCopyTmpDir in a new werf process", func() {
+			DescribeTable("should create the tmp directory of the storage when buildah is going to use it",
+				func(overrideConfig string) {
+					output, err := prepareTmpDir(StorageDriverOverlay, "", overrideConfig)
+					Expect(err).NotTo(HaveOccurred(), output)
+					Expect(storageTmpDir).To(BeADirectory())
+				},
+				Entry("no override config", ""),
+				Entry("the override config changes only the network", "[network]\ndefault_rootless_network_cmd=\"slirp4netns\"\n"),
+			)
+
+			It("should fail when the directory buildah is going to use cannot be created", func() {
+				occupy(storageTmpDir)
+
+				output, err := prepareTmpDir(StorageDriverOverlay, "", "")
+				Expect(err).To(HaveOccurred())
+				Expect(output).To(ContainSubstring("create dir"))
+			})
+
+			DescribeTable("should not touch the storage when buildah is going to use another directory",
+				func(tmpdirSet bool, overrideConfig string) {
+					var tmpdir string
+					if tmpdirSet {
+						tmpdir = GinkgoT().TempDir()
+					}
+					occupy(storageTmpDir)
+
+					output, err := prepareTmpDir(StorageDriverOverlay, tmpdir, overrideConfig)
+					Expect(err).NotTo(HaveOccurred(), output)
+					Expect(storageTmpDir).To(BeARegularFile())
+				},
+				Entry("TMPDIR is set", true, ""),
+				Entry("the override config sets image_copy_tmp_dir", false, "[engine]\nimage_copy_tmp_dir=\"/another/tmp\"\n"),
+				Entry("the override config sets image_copy_tmp_dir to a value buildah rejects", false, "[engine]\nimage_copy_tmp_dir=\"another/tmp\"\n"),
+				Entry("the override config sets TMPDIR", false, "[engine]\nenv=[\"TMPDIR=/another/tmp\"]\n"),
+				Entry("the override config cannot be loaded", false, "[engine\n"),
+			)
+
+			It("should do nothing when buildah keeps its default directory", func() {
+				output, err := prepareTmpDir(StorageDriverVFS, "", "")
+				Expect(err).NotTo(HaveOccurred(), output)
+				Expect(graphRoot).NotTo(BeAnExistingFile())
+			})
+		})
+	})
+
 	Describe("fuse-overlayfs warning", func() {
 		const (
 			warningHeader      = "Buildah storage /storage uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n"
@@ -842,7 +963,6 @@ location = "dropin-mirror.example.com"
 			newStorageAdvice   = " To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to /storage itself, not to its subdirectories."
 			newContainerAdvice = " Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in /run-root/overlay-false and is not repeated until then."
 			keepStorageAdvice  = " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
-			dockerfileAdvice   = " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
 		)
 
 		var graphRoot, driverHome, runRoot string
@@ -1041,10 +1161,10 @@ location = "dropin-mirror.example.com"
 
 				Expect(formatFuseOverlayfsWarning(usage)).To(Equal(warningHeader + expectedReason))
 			},
-			Entry("storage on overlayfs", fuseOverlayfsUsage{DirOnOverlayfs: "/storage"}, "/storage"+onOverlayfsReason+newStorageAdvice+keepStorageAdvice+dockerfileAdvice),
+			Entry("storage on overlayfs", fuseOverlayfsUsage{DirOnOverlayfs: "/storage"}, "/storage"+onOverlayfsReason+newStorageAdvice+keepStorageAdvice),
 			Entry("driver home on overlayfs wins over the other reasons",
 				fuseOverlayfsUsage{DirOnOverlayfs: "/storage/overlay", MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"},
-				"/storage/overlay"+onOverlayfsReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice+dockerfileAdvice),
+				"/storage/overlay"+onOverlayfsReason+newStorageAdvice+newContainerAdvice+keepStorageAdvice),
 			Entry("storage used with fuse-overlayfs before needs only a new storage", fuseOverlayfsUsage{MountProgramRemembered: true}, rememberedReason+newStorageAdvice+keepStorageAdvice),
 			Entry("storage used with fuse-overlayfs before and a cached failed check",
 				fuseOverlayfsUsage{MountProgramRemembered: true, CachedCheckFailure: "/run-root/overlay-false"},
@@ -1121,6 +1241,146 @@ location = "dropin-mirror.example.com"
 
 				Expect(output.String()).To(BeEmpty())
 			})
+		})
+	})
+
+	Describe("NewNativeStoreOptions", func() {
+		var (
+			dataHome    string
+			graphRoot   string
+			driverHome  string
+			fuseBinPath string
+			probeCalls  int
+			probeResult bool
+			rereadWaits int
+			probe       func(string, string) (bool, error)
+			wait        func(time.Duration)
+		)
+
+		writeFlag := func(dir, value string) {
+			Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, ".has-mount-program"), []byte(value), 0o600)).To(Succeed())
+		}
+
+		openOverlay := func() (*thirdparty.StoreOptions, error) {
+			return newNativeStoreOptions(1000, StorageDriverOverlay, probe, wait)
+		}
+
+		BeforeEach(func() {
+			dataHome = GinkgoT().TempDir()
+			GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
+			GinkgoT().Setenv("XDG_RUNTIME_DIR", GinkgoT().TempDir())
+			graphRoot = filepath.Join(dataHome, "containers", "storage")
+			driverHome = filepath.Join(graphRoot, "overlay")
+
+			fuseOverlayfsDir := GinkgoT().TempDir()
+			fuseBinPath = filepath.Join(fuseOverlayfsDir, "fuse-overlayfs")
+			Expect(os.Symlink("/bin/sh", fuseBinPath)).To(Succeed())
+			GinkgoT().Setenv("PATH", fuseOverlayfsDir)
+
+			probeCalls, probeResult, rereadWaits = 0, true, 0
+			probe = func(string, string) (bool, error) {
+				probeCalls++
+				return probeResult, nil
+			}
+			wait = func(time.Duration) { rereadWaits++ }
+		})
+
+		It("should keep the mount program flag false on a fresh overlay storage under UID 0", func() {
+			if os.Geteuid() != 0 {
+				Skip("the storage flag is written only under UID 0")
+			}
+
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphRoot).To(Equal(graphRoot))
+			Expect(graphRoot).To(BeADirectory())
+
+			flag, err := os.ReadFile(filepath.Join(graphRoot, ".has-mount-program"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(flag)).To(Equal("false"))
+		})
+
+		It("should use native overlay when both flags are false and the probe succeeds", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "false")
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probeCalls).To(Equal(1))
+		})
+
+		It("should use fuse-overlayfs when the driver flag is false and the native probe fails", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "false")
+			probeResult = false
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(probeCalls).To(Equal(1))
+		})
+
+		It("should use fuse-overlayfs when only the driver flag is true", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "true")
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(probeCalls).To(BeZero())
+		})
+
+		It("should fail naming fuse-overlayfs when only the driver flag is true and the binary is missing", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "true")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(probeCalls).To(BeZero())
+		})
+
+		It("should use fuse-overlayfs when the driver flag becomes true after an empty read", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+			wait = func(time.Duration) {
+				rereadWaits++
+				writeFlag(driverHome, "true")
+			}
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(rereadWaits).To(Equal(1))
+			Expect(probeCalls).To(BeZero())
+		})
+
+		It("should fail with the driver flag path when the flag stays empty", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
+			Expect(rereadWaits).To(Equal(mountProgramFlagReadAttempts - 1))
+			Expect(probeCalls).To(BeZero())
+		})
+
+		It("should create the storage directory before the overlay driver checks native OverlayFS", func() {
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(storeOpts.GraphRoot).To(Equal(graphRoot))
+			Expect(graphRoot).To(BeADirectory())
+		})
+
+		It("should not create the storage directory for the vfs driver", func() {
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverVFS)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = os.Stat(storeOpts.GraphRoot)
+			Expect(os.IsNotExist(err)).To(BeTrue())
 		})
 	})
 })
