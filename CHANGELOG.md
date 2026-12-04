@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.15.0](https://github.com/werf/werf/compare/v3.14.0...v3.15.0) (2026-12-04)
+
+
+### Features
+
+* **build, buildah:** warn when builds fall back to slow fuse-overlayfs ([#8212](https://github.com/werf/werf/issues/8212)) ([26dc61f](https://github.com/werf/werf/commit/26dc61f73739a5beda9180abfbd24eafc5f0ee6f))
+* **build:** print operations statistics by default ([89163e1](https://github.com/werf/werf/commit/89163e1a5b9818c02f095df9843bfde4deed8031))
+* **build:** separate operations summary from the running time line ([d6bcb91](https://github.com/werf/werf/commit/d6bcb91dfb69ab57215bb5ef052030be6efb7817))
+
+
+### Bug Fixes
+
+* **build:** stop parallel builds failing on a shared remote git mirror ([#8200](https://github.com/werf/werf/issues/8200)) ([eb61927](https://github.com/werf/werf/commit/eb61927dbbd761b6a5cc605496bf68fc6dffb94d))
+* **deploy:** failed converge with --no-final-tracking panics on a hook-failed hook ([#8213](https://github.com/werf/werf/issues/8213)) ([f82d8a1](https://github.com/werf/werf/commit/f82d8a1f821d4612d4e569d0610b0eccae14b031))
+* **deploy:** values schema validation with service values misses violations and reports wrong ones ([#8214](https://github.com/werf/werf/issues/8214)) ([1479c52](https://github.com/werf/werf/commit/1479c52e5d8447acce1d8a47b049702ea0fc2382))
+
 ## [3.14.0](https://github.com/werf/werf/compare/v3.13.1...v3.14.0) (2026-11-29)
 
 
