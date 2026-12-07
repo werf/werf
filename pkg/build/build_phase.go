@@ -727,7 +727,7 @@ func (phase *BuildPhase) publishMultiplatformImageMetadata(ctx context.Context, 
 	container_backend.LogMultiplatformImageInfo(ctx, platforms)
 
 	if !phase.ShouldBeBuiltMode {
-		if err := primaryStagesStorage.PostMultiplatformImage(ctx, phase.Conveyor.ProjectName(), img.GetStageID().String(), img.GetImagesInfoList(), platforms, img.GetManifestAnnotations()); err != nil {
+		if err := primaryStagesStorage.PostMultiplatformImage(ctx, phase.Conveyor.ProjectName(), img.GetStageID().String(), img.GetImagesInfoList(), platforms, storage.PostMultiplatformImageOptions{ManifestAnnotations: img.GetManifestAnnotations()}); err != nil {
 			return fmt.Errorf("unable to post multiplatform image %s %s: %w", name, img.GetStageID(), err)
 		}
 	}

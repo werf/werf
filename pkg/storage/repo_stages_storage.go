@@ -966,15 +966,15 @@ func (storage *RepoStagesStorage) PostClientIDRecord(ctx context.Context, projec
 	return nil
 }
 
-func (storage *RepoStagesStorage) PostMultiplatformImage(ctx context.Context, projectName, tag string, allPlatformsImages []*image.Info, platforms []string, manifestAnnotations map[string]string) error {
+func (storage *RepoStagesStorage) PostMultiplatformImage(ctx context.Context, projectName, tag string, allPlatformsImages []*image.Info, platforms []string, opts PostMultiplatformImageOptions) error {
 	if debugStagesStorage() {
 		logboek.Context(ctx).Debug().LogF("-- RepoStagesStorage.PostMultiplatformImage by tag %s for project %s\n", tag, projectName)
 	}
 
 	fullImageName := fmt.Sprintf("%s:%s", storage.RepoAddress, tag)
 
-	opts := docker_registry.ManifestListOptions{Manifests: allPlatformsImages, Platforms: platforms, Annotations: manifestAnnotations}
-	if err := storage.DockerRegistry.PushManifestList(ctx, fullImageName, opts); err != nil {
+	listOpts := docker_registry.ManifestListOptions{Manifests: allPlatformsImages, Platforms: platforms, Annotations: opts.ManifestAnnotations}
+	if err := storage.DockerRegistry.PushManifestList(ctx, fullImageName, listOpts); err != nil {
 		return fmt.Errorf("unable to push image %s: %w", fullImageName, err)
 	}
 
@@ -1206,7 +1206,7 @@ func (storage *RepoStagesStorage) PostManifest(ctx context.Context, ref string, 
 	return nil
 }
 
-func (storage *RepoStagesStorage) MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, manifestAnnotations map[string]string, stageImage container_backend.LegacyImageInterface) error {
+func (storage *RepoStagesStorage) MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface, opts MutateAndPushImageOptions) error {
 	mutateOptions := []api.MutateOption{api.WithConfigFileMutation(func(ctx context.Context, config *v1.ConfigFile) (*v1.ConfigFile, error) {
 		if targetPlatform := stageImage.GetTargetPlatform(); targetPlatform != "" {
 			platformSpec, err := platforms.Parse(targetPlatform)
@@ -1223,9 +1223,9 @@ func (storage *RepoStagesStorage) MutateAndPushImage(ctx context.Context, src, d
 
 		return config, nil
 	})}
-	if len(manifestAnnotations) > 0 {
+	if len(opts.ManifestAnnotations) > 0 {
 		mutateOptions = append(mutateOptions, api.WithManifestAnnotationsFunc(func(_ context.Context, _ *v1.Manifest) (map[string]string, error) {
-			return manifestAnnotations, nil
+			return opts.ManifestAnnotations, nil
 		}))
 	}
 

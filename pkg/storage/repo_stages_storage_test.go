@@ -7,6 +7,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -16,6 +18,56 @@ import (
 	"github.com/werf/werf/v3/pkg/docker_registry/container_registry_extensions"
 	"github.com/werf/werf/v3/pkg/image"
 )
+
+var _ = Describe("RepoStagesStorage.MutateAndPushImage manifest annotations", func() {
+	var (
+		storage *RepoStagesStorage
+		src     string
+		dest    string
+	)
+
+	BeforeEach(func(ctx SpecContext) {
+		storage, _ = newTagCacheRepoStagesStorage(ctx, nil)
+		src = storage.RepoAddress + ":src"
+		dest = storage.RepoAddress + ":dest"
+		pushRandomImage(src)
+	})
+
+	fetchManifest := func(ctx SpecContext, reference string) *v1.Manifest {
+		ref, err := name.ParseReference(reference, name.Insecure)
+		Expect(err).NotTo(HaveOccurred())
+		img, err := remote.Image(ref, remote.WithContext(ctx))
+		Expect(err).NotTo(HaveOccurred())
+		manifest, err := img.Manifest()
+		Expect(err).NotTo(HaveOccurred())
+		return manifest
+	}
+
+	It("publishes the annotations on an OCI manifest", func(ctx SpecContext) {
+		stageImage := container_backend.NewLegacyStageImage(nil, dest, nil, "")
+		opts := MutateAndPushImageOptions{ManifestAnnotations: map[string]string{"com.example.channel": "pilot"}}
+
+		Expect(storage.MutateAndPushImage(ctx, src, dest, image.SpecConfig{}, stageImage, opts)).To(Succeed())
+
+		manifest := fetchManifest(ctx, dest)
+		Expect(manifest.MediaType).To(Equal(types.OCIManifestSchema1))
+		Expect(manifest.Annotations).To(Equal(map[string]string{"com.example.channel": "pilot"}))
+	})
+
+	DescribeTable("publishes a Docker manifest without annotations when the map is empty",
+		func(ctx SpecContext, annotations map[string]string) {
+			stageImage := container_backend.NewLegacyStageImage(nil, dest, nil, "")
+
+			Expect(storage.MutateAndPushImage(ctx, src, dest, image.SpecConfig{}, stageImage, MutateAndPushImageOptions{ManifestAnnotations: annotations})).To(Succeed())
+
+			manifest := fetchManifest(ctx, dest)
+			Expect(manifest.MediaType).To(Equal(types.DockerManifestSchema2))
+			Expect(manifest.Annotations).To(BeEmpty())
+		},
+		Entry("nil map", map[string]string(nil)),
+		Entry("empty map", map[string]string{}),
+	)
+})
 
 type pushImageRegistryStub struct {
 	docker_registry.Interface
@@ -169,7 +221,7 @@ var _ = Describe("RepoStagesStorage", func() {
 		storage := &RepoStagesStorage{DockerRegistry: registry}
 		stageImage := container_backend.NewLegacyStageImage(nil, "registry.example/project:tag", nil, "linux/amd64")
 
-		err := storage.MutateAndPushImage(ctx, "registry.example/project:src", "registry.example/project:dest", image.SpecConfig{}, nil, stageImage)
+		err := storage.MutateAndPushImage(ctx, "registry.example/project:src", "registry.example/project:dest", image.SpecConfig{}, stageImage, MutateAndPushImageOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(registry.mutatedCF).NotTo(BeNil())
 		Expect(registry.mutatedCF.OS).To(Equal("linux"))

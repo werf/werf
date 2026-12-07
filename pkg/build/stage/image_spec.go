@@ -22,6 +22,7 @@ import (
 	"github.com/werf/werf/v3/pkg/container_backend"
 	"github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/ssh_agent"
+	"github.com/werf/werf/v3/pkg/storage"
 	"github.com/werf/werf/v3/pkg/werf/global_warnings"
 )
 
@@ -203,13 +204,13 @@ func (s *ImageSpecStage) GetContentDependencies(ctx context.Context, c Conveyor,
 }
 
 type ImageMutatorPusher interface {
-	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, manifestAnnotations map[string]string, stageImage container_backend.LegacyImageInterface) error
+	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface, opts storage.MutateAndPushImageOptions) error
 }
 
-func (s *ImageSpecStage) MutateImage(ctx context.Context, storage ImageMutatorPusher, prevBuiltImage, stageImage *StageImage) error {
+func (s *ImageSpecStage) MutateImage(ctx context.Context, mutator ImageMutatorPusher, prevBuiltImage, stageImage *StageImage) error {
 	src := prevBuiltImage.Image.Name()
 	dest := stageImage.Image.Name()
-	return storage.MutateAndPushImage(ctx, src, dest, s.newConfig, s.imageSpec.ManifestAnnotations, stageImage.Image)
+	return mutator.MutateAndPushImage(ctx, src, dest, s.newConfig, stageImage.Image, storage.MutateAndPushImageOptions{ManifestAnnotations: s.imageSpec.ManifestAnnotations})
 }
 
 func (s *ImageSpecStage) baseConfig() image.SpecConfig {

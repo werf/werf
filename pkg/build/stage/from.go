@@ -12,6 +12,7 @@ import (
 	"github.com/werf/werf/v3/pkg/container_backend"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/stapel"
+	"github.com/werf/werf/v3/pkg/storage"
 )
 
 func GenerateFromStage(imageBaseConfig *config.StapelImageBase, baseImageRepoId, imageCacheVersion string, baseStageOptions *BaseStageOptions) *FromStage {
@@ -170,12 +171,12 @@ type ScratchImageStageStorage interface {
 	PostManifest(ctx context.Context, ref string, opts container_backend.PostManifestOpts) error
 }
 
-func (s *FromStage) MutateImage(ctx context.Context, storage ImageMutatorPusher, prevBuiltImage, stageImage *StageImage) error {
+func (s *FromStage) MutateImage(ctx context.Context, mutator ImageMutatorPusher, prevBuiltImage, stageImage *StageImage) error {
 	if !s.fromScratch {
-		return s.BaseStage.MutateImage(ctx, storage, prevBuiltImage, stageImage)
+		return s.BaseStage.MutateImage(ctx, mutator, prevBuiltImage, stageImage)
 	}
 
-	scratchStorage, ok := storage.(ScratchImageStageStorage)
+	scratchStorage, ok := mutator.(ScratchImageStageStorage)
 	if !ok {
 		return fmt.Errorf("scratch from stage storage does not support manifest creation")
 	}
@@ -192,5 +193,5 @@ func (s *FromStage) MutateImage(ctx context.Context, storage ImageMutatorPusher,
 		return fmt.Errorf("create scratch stage image: %w", err)
 	}
 
-	return scratchStorage.MutateAndPushImage(ctx, stageImage.Image.Name(), stageImage.Image.Name(), imagePkg.SpecConfig{Labels: serviceLabels}, nil, stageImage.Image)
+	return scratchStorage.MutateAndPushImage(ctx, stageImage.Image.Name(), stageImage.Image.Name(), imagePkg.SpecConfig{Labels: serviceLabels}, stageImage.Image, storage.MutateAndPushImageOptions{})
 }
