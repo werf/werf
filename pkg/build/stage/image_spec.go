@@ -3,6 +3,7 @@ package stage
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"maps"
@@ -186,6 +187,14 @@ func (s *ImageSpecStage) GetDependencies(_ context.Context, _ Conveyor, _ contai
 	args = append(args, fmt.Sprint(s.imageSpec.ClearUser))
 	args = append(args, fmt.Sprint(s.imageSpec.ClearWorkingDir))
 
+	if len(s.imageSpec.ManifestAnnotations) > 0 {
+		annotationsJSON, err := json.Marshal(s.imageSpec.ManifestAnnotations)
+		if err != nil {
+			return "", fmt.Errorf("marshal manifest annotations: %w", err)
+		}
+		args = append(args, "manifestAnnotations", string(annotationsJSON))
+	}
+
 	return util.Sha256Hash(args...), nil
 }
 
@@ -194,13 +203,13 @@ func (s *ImageSpecStage) GetContentDependencies(ctx context.Context, c Conveyor,
 }
 
 type ImageMutatorPusher interface {
-	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface) error
+	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, manifestAnnotations map[string]string, stageImage container_backend.LegacyImageInterface) error
 }
 
 func (s *ImageSpecStage) MutateImage(ctx context.Context, storage ImageMutatorPusher, prevBuiltImage, stageImage *StageImage) error {
 	src := prevBuiltImage.Image.Name()
 	dest := stageImage.Image.Name()
-	return storage.MutateAndPushImage(ctx, src, dest, s.newConfig, stageImage.Image)
+	return storage.MutateAndPushImage(ctx, src, dest, s.newConfig, s.imageSpec.ManifestAnnotations, stageImage.Image)
 }
 
 func (s *ImageSpecStage) baseConfig() image.SpecConfig {

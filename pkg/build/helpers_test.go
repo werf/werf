@@ -529,7 +529,7 @@ func (s *checkModeStorage) PutImageMetadata(_ context.Context, _, _, _, _ string
 	return nil
 }
 
-func (s *checkModeStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*imagePkg.Info, _ []string) error {
+func (s *checkModeStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*imagePkg.Info, _ []string, _ map[string]string) error {
 	s.writes = append(s.writes, "PostMultiplatformImage")
 	return nil
 }

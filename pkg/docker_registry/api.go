@@ -746,7 +746,12 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 
 	var ii v1.ImageIndex
 	ii = empty.Index
-	ii = mutate.IndexMediaType(ii, types.DockerManifestList)
+	if len(opts.Annotations) > 0 {
+		ii = mutate.IndexMediaType(ii, types.OCIImageIndex)
+		ii = mutate.Annotations(ii, opts.Annotations).(v1.ImageIndex)
+	} else {
+		ii = mutate.IndexMediaType(ii, types.DockerManifestList)
+	}
 
 	adds := make([]mutate.IndexAddendum, 0, len(opts.Manifests))
 

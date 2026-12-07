@@ -169,7 +169,7 @@ var _ = Describe("RepoStagesStorage", func() {
 		storage := &RepoStagesStorage{DockerRegistry: registry}
 		stageImage := container_backend.NewLegacyStageImage(nil, "registry.example/project:tag", nil, "linux/amd64")
 
-		err := storage.MutateAndPushImage(ctx, "registry.example/project:src", "registry.example/project:dest", image.SpecConfig{}, stageImage)
+		err := storage.MutateAndPushImage(ctx, "registry.example/project:src", "registry.example/project:dest", image.SpecConfig{}, nil, stageImage)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(registry.mutatedCF).NotTo(BeNil())
 		Expect(registry.mutatedCF.OS).To(Equal("linux"))

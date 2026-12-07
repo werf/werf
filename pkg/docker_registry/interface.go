@@ -48,8 +48,9 @@ type ArchiveOpener interface {
 }
 
 type ManifestListOptions struct {
-	Manifests []*image.Info
-	Platforms []string
+	Manifests   []*image.Info
+	Platforms   []string
+	Annotations map[string]string
 }
 
 type GetRepoImageOptions struct {

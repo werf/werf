@@ -117,7 +117,7 @@ var _ = Describe("LocalStagesStorage", func() {
 		storage := NewLocalStagesStorage(backend)
 		stageImage := container_backend.NewLegacyStageImage(nil, "tmp-scratch-compare:stage", backend, "")
 
-		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", image.SpecConfig{Labels: map[string]string{"werf-stage-content-digest": "digest"}}, stageImage)
+		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", image.SpecConfig{Labels: map[string]string{"werf-stage-content-digest": "digest"}}, nil, stageImage)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(backend.savedImageName).To(Equal("tmp-scratch-compare:stage"))
 		Expect(backend.loaded).To(BeTrue())
@@ -132,7 +132,7 @@ var _ = Describe("LocalStagesStorage", func() {
 		stageImage := container_backend.NewLegacyStageImage(nil, "tmp-scratch-compare:stage", backend, "linux/amd64")
 
 		newConfig := image.SpecConfig{Labels: map[string]string{"werf-stage-content-digest": "digest"}}
-		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", newConfig, stageImage)
+		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", newConfig, nil, stageImage)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(backend.nativeCalls).To(Equal(1))
@@ -146,6 +146,18 @@ var _ = Describe("LocalStagesStorage", func() {
 		Expect(backend.tagCalls).To(BeEmpty())
 	})
 
+	It("rejects manifest annotations on the local stages storage", func(ctx SpecContext) {
+		logCtx := logboek.NewContext(ctx, logboek.NewLogger(io.Discard, io.Discard))
+
+		backend := &localMutationBackendStub{}
+		storage := NewLocalStagesStorage(backend)
+		stageImage := container_backend.NewLegacyStageImage(nil, "tmp-scratch-compare:stage", backend, "")
+
+		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", image.SpecConfig{}, map[string]string{"com.example.channel": "pilot"}, stageImage)
+		Expect(err).To(MatchError(ContainSubstring("--repo")))
+		Expect(backend.tagCalls).To(BeEmpty())
+	})
+
 	It("falls back to save/load when the native mutator declines the config", func(ctx SpecContext) {
 		logCtx := logboek.NewContext(ctx, logboek.NewLogger(io.Discard, io.Discard))
 
@@ -153,7 +165,7 @@ var _ = Describe("LocalStagesStorage", func() {
 		storage := NewLocalStagesStorage(backend)
 		stageImage := container_backend.NewLegacyStageImage(nil, "tmp-scratch-compare:stage", backend, "")
 
-		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", image.SpecConfig{}, stageImage)
+		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", image.SpecConfig{}, nil, stageImage)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(backend.nativeCalls).To(Equal(1))
@@ -169,7 +181,7 @@ var _ = Describe("LocalStagesStorage", func() {
 		storage := NewLocalStagesStorage(backend)
 		stageImage := container_backend.NewLegacyStageImage(nil, "tmp-scratch-compare:stage", backend, "")
 
-		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", image.SpecConfig{}, stageImage)
+		err := storage.MutateAndPushImage(logCtx, "tmp-scratch-compare:stage", "tmp-scratch-compare:content-tag", image.SpecConfig{}, nil, stageImage)
 		Expect(err).To(MatchError(ContainSubstring("boom")))
 
 		Expect(backend.nativeCalls).To(Equal(1))

@@ -148,6 +148,8 @@ type Image struct {
 
 	stagedDockerfileBaseEnv map[string]string
 
+	manifestAnnotations map[string]string
+
 	logImageIndex  int
 	logTotalImages int
 
@@ -379,6 +381,10 @@ func (i *Image) SetStagedDockerfileBaseEnv(env map[string]string) {
 
 func (i *Image) GetStagedDockerfileBaseEnv() map[string]string {
 	return i.stagedDockerfileBaseEnv
+}
+
+func (i *Image) GetManifestAnnotations() map[string]string {
+	return i.manifestAnnotations
 }
 
 func (i *Image) SetRebuilt(rebuilt bool) {

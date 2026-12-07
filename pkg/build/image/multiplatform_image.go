@@ -15,10 +15,11 @@ type MultiplatformImage struct {
 	IsFinal bool
 	Images  []*Image
 
-	calculatedDigest string
-	stageID          common_image.StageID
-	stageDesc        *common_image.StageDesc
-	finalStageDesc   *common_image.StageDesc
+	calculatedDigest    string
+	stageID             common_image.StageID
+	stageDesc           *common_image.StageDesc
+	finalStageDesc      *common_image.StageDesc
+	manifestAnnotations map[string]string
 
 	logImageIndex int
 	logImageTotal int
@@ -32,12 +33,13 @@ func NewMultiplatformImage(name string, images []*Image, logImageIndex, logImage
 	}
 
 	img := &MultiplatformImage{
-		Name:          name,
-		IsFinal:       images[0].IsFinal,
-		useCustomTag:  images[0].useCustomTag,
-		Images:        images,
-		logImageIndex: logImageIndex,
-		logImageTotal: logImageTotal,
+		Name:                name,
+		IsFinal:             images[0].IsFinal,
+		useCustomTag:        images[0].useCustomTag,
+		Images:              images,
+		logImageIndex:       logImageIndex,
+		logImageTotal:       logImageTotal,
+		manifestAnnotations: images[0].GetManifestAnnotations(),
 	}
 
 	sortedImages := make([]*Image, len(images))
@@ -65,6 +67,10 @@ func (img *MultiplatformImage) GetPlatforms() []string {
 
 func (img *MultiplatformImage) GetDigest() string {
 	return img.calculatedDigest
+}
+
+func (img *MultiplatformImage) GetManifestAnnotations() map[string]string {
+	return img.manifestAnnotations
 }
 
 func (img *MultiplatformImage) GetStageID() common_image.StageID {

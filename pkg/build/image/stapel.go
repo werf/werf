@@ -126,6 +126,7 @@ func initStages(ctx context.Context, image *Image, metaConfig *config.Meta, stap
 
 	if imageBaseConfig.ImageSpec != nil {
 		stages = appendIfExist(stages, stage.GenerateImageSpecStage(imageBaseConfig.ImageSpec, baseStageOptions))
+		image.manifestAnnotations = imageBaseConfig.ImageSpec.ManifestAnnotations
 	}
 
 	if len(gitMappings) != 0 {

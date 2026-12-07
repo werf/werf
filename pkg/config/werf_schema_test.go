@@ -103,6 +103,23 @@ deploy:
   helmChartConfig:
     appVersion: 1.2
 `),
+		Entry("manifest annotations with quoted values and an empty value", `
+image: app
+dockerfile: Dockerfile
+imageSpec:
+  manifest:
+    annotations:
+      org.opencontainers.image.title: "Example application"
+      com.example.channel: "pilot"
+      com.example.empty: ""
+`),
+		Entry("empty manifest annotations", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    annotations: {}
+`),
 	)
 
 	DescribeTable("accepts a document with every directive",
@@ -638,6 +655,38 @@ build:
   imageSpec:
     config:
       cmd: [run]
+`),
+		Entry("global imageSpec with manifest annotations", `
+configVersion: 1
+project: app
+build:
+  imageSpec:
+    manifest:
+      annotations:
+        com.example.channel: "pilot"
+`),
+		Entry("manifest annotation with an unquoted number", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    annotations:
+      com.example.count: 3
+`),
+		Entry("manifest annotation with an unquoted boolean", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    annotations:
+      com.example.enabled: true
+`),
+		Entry("manifest with unknown directive", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    labels: {a: b}
 `),
 	)
 
