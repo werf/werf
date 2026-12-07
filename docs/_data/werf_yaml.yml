@@ -511,6 +511,18 @@ sections:
                 description:
                   en: Remove WORKDIR
                   ru: Очистить WORKDIR
+          - name: manifest
+            description:
+              en: OCI image manifest settings
+              ru: Настройки OCI-манифеста образа
+            collapsible: true
+            isCollapsedByDefault: false
+            directives:
+              - name: annotations
+                value: "{ name string: value string, ... }"
+                description:
+                  en: OCI annotations of the published image manifest. For multi-platform images they are also set on the image index. Values must be quoted strings. Not supported by the local stages storage, use --repo.
+                  ru: OCI-аннотации опубликованного манифеста образа. Для мультиплатформенных образов также задаются в индексе образа. Значения должны быть строками в кавычках. Не поддерживаются локальным хранилищем стадий, используйте --repo.
   - id: stapel-section
     description:
       en: "Stapel image section: optional, define as many image sections as you need"
