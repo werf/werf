@@ -499,7 +499,8 @@ imageSpec:
 - Existing annotations of the image are kept. A key set in `werf.yaml` overrides the same key.
 - For a single platform, the annotations are set on the [OCI Image Manifest](https://github.com/opencontainers/image-spec/blob/v1.1.1/manifest.md). The manifest is published with OCI media types.
 - For multiple platforms, the annotations are set on each platform manifest and on the top-level [OCI Image Index](https://github.com/opencontainers/image-spec/blob/v1.1.1/image-index.md). The index receives only the annotations from `werf.yaml`, not the platform metadata of the first platform.
-- Changing annotations changes the image digest but does not rebuild image layers.
+- Changing annotations changes the image tag and digest, because annotations are part of the image stage dependencies. Image layers are not rebuilt. Redeploying the image is needed after such a change.
+- Avoid values that change on every commit, such as a revision or a build date: each commit then produces a new tag and republishes the image.
 - The local stages storage (without `--repo`) cannot store manifest annotations, so the build fails with an error. Set a container registry with `--repo` to use this directive.
 - The directive is supported only for a specific image. The global `build.imageSpec` does not accept `manifest`.
 
