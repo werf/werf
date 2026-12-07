@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/werf/werf/v3/pkg/build/stage"
 	"github.com/werf/werf/v3/pkg/config"
 )
 
@@ -109,6 +110,36 @@ var _ = Describe("resolved dependency input mapping", func() {
 		Expect(images).NotTo(BeEmpty())
 		for _, img := range images {
 			Expect(img.RequiresResolvedDependencyInputs).To(BeTrue())
+		}
+	})
+
+	It("appends the imageSpec stage only to the target image of a staged Dockerfile", func() {
+		data := []byte("FROM scratch AS base\nRUN env\nFROM base\n")
+		dockerfileConfig := &config.ImageFromDockerfile{
+			Name:      "app",
+			Staged:    true,
+			ImageSpec: &config.ImageSpec{Labels: map[string]string{"com.example.channel": "pilot"}},
+		}
+
+		images, err := mapStagedDockerfileDataToImages(context.Background(), data, "Dockerfile", &config.Meta{}, dockerfileConfig, "linux/amd64", false, CommonImageOptions{})
+		Expect(err).To(Succeed())
+		Expect(images).To(HaveLen(2))
+
+		for _, img := range images {
+			stages := img.GetStages()
+			hasImageSpec := false
+			for _, s := range stages {
+				if _, ok := s.(*stage.ImageSpecStage); ok {
+					hasImageSpec = true
+				}
+			}
+
+			if img.Name != "app" {
+				Expect(hasImageSpec).To(BeFalse())
+				continue
+			}
+			Expect(hasImageSpec).To(BeTrue())
+			Expect(stages[len(stages)-1]).To(BeAssignableToTypeOf(&stage.ImageSpecStage{}))
 		}
 	})
 
