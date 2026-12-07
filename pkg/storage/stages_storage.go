@@ -79,7 +79,7 @@ type StagesStorage interface {
 	StoreImage(ctx context.Context, img container_backend.LegacyImageInterface) error
 	ShouldFetchImage(ctx context.Context, img container_backend.LegacyImageInterface) (bool, error)
 	CopyFromStorage(ctx context.Context, src StagesStorage, projectName string, stageID image.StageID, opts CopyFromStorageOptions) (*image.StageDesc, error)
-	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, manifestAnnotations map[string]string, stageImage container_backend.LegacyImageInterface) error
+	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface, opts MutateAndPushImageOptions) error
 	PostManifest(ctx context.Context, ref string, opts container_backend.PostManifestOpts) error
 
 	CreateRepo(ctx context.Context) error
@@ -105,7 +105,7 @@ type StagesStorage interface {
 	PostClientIDRecord(ctx context.Context, projectName string, rec *ClientIDRecord) error
 	GetSyncServerRecords(ctx context.Context, projectName string, opts ...Option) ([]*SyncServerRecord, error)
 	PostSyncServerRecord(ctx context.Context, projectName string, rec *SyncServerRecord) error
-	PostMultiplatformImage(ctx context.Context, projectName, tag string, allPlatformsImages []*image.Info, platforms []string, manifestAnnotations map[string]string) error
+	PostMultiplatformImage(ctx context.Context, projectName, tag string, allPlatformsImages []*image.Info, platforms []string, opts PostMultiplatformImageOptions) error
 	FilterStageDescSetAndProcessRelatedData(ctx context.Context, stageDescSet image.StageDescSet, options FilterStagesAndProcessRelatedDataOptions) (image.StageDescSet, error)
 	GetLastCleanupRecord(ctx context.Context, projectName string, opts ...Option) (*CleanupRecord, error)
 	PostLastCleanupRecord(ctx context.Context, projectName string) error
@@ -125,6 +125,14 @@ func (rec *ClientIDRecord) String() string {
 
 type ImageMetadata struct {
 	ContentDigest string
+}
+
+type MutateAndPushImageOptions struct {
+	ManifestAnnotations map[string]string
+}
+
+type PostMultiplatformImageOptions struct {
+	ManifestAnnotations map[string]string
 }
 
 type CopyFromStorageOptions struct {

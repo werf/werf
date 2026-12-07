@@ -301,20 +301,20 @@ var _ = ginkgo.Describe("Local stage lookup cache maintenance", func() {
 			return storage.StoreImage(ctx, &localStageImageStub{name: "project:" + cachedTagA})
 		}, nil),
 		ginkgo.Entry("a natively mutated stage image", func(ctx ginkgo.SpecContext, storage *LocalStagesStorage, _ *localPublishBackendStub) error {
-			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, nil, &localStageImageStub{name: "project:" + cachedTagB})
+			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, &localStageImageStub{name: "project:" + cachedTagB}, MutateAndPushImageOptions{})
 		}, []string{cachedTagA}),
 		ginkgo.Entry("a stage image mutated through the save/load fallback", func(ctx ginkgo.SpecContext, storage *LocalStagesStorage, backend *localPublishBackendStub) error {
 			backend.nativeErr = container_backend.ErrNativeMutationUnsupported
-			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, nil, &localStageImageStub{name: "project:" + cachedTagB})
+			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, &localStageImageStub{name: "project:" + cachedTagB}, MutateAndPushImageOptions{})
 		}, []string{cachedTagA}),
 		ginkgo.Entry("a stage image whose native mutation failed", func(ctx ginkgo.SpecContext, storage *LocalStagesStorage, backend *localPublishBackendStub) error {
 			backend.nativeErr = errors.New("mutation failed")
-			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, nil, &localStageImageStub{name: "project:" + cachedTagB})
+			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, &localStageImageStub{name: "project:" + cachedTagB}, MutateAndPushImageOptions{})
 		}, nil),
 		ginkgo.Entry("a stage image whose fallback tag failed", func(ctx ginkgo.SpecContext, storage *LocalStagesStorage, backend *localPublishBackendStub) error {
 			backend.nativeErr = container_backend.ErrNativeMutationUnsupported
 			backend.tagErr = errors.New("tag failed")
-			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, nil, &localStageImageStub{name: "project:" + cachedTagB})
+			return storage.MutateAndPushImage(ctx, "project:"+cachedTagB, "project:"+cachedTagA, image.SpecConfig{}, &localStageImageStub{name: "project:" + cachedTagB}, MutateAndPushImageOptions{})
 		}, nil),
 		ginkgo.Entry("a Buildah stage image", func(ctx ginkgo.SpecContext, storage *LocalStagesStorage, _ *localPublishBackendStub) error {
 			return storage.StoreImage(ctx, &localStageImageStub{name: "localhost/project:" + cachedTagA})

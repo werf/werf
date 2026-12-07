@@ -489,9 +489,10 @@ var _ storage.PrimaryStagesStorage = (*checkModeStorage)(nil)
 
 type checkModeStorage struct {
 	storage.PrimaryStagesStorage
-	desc         *imagePkg.StageDesc
-	writes       []string
-	customTagErr error
+	desc                  *imagePkg.StageDesc
+	writes                []string
+	customTagErr          error
+	postMultiplatformOpts storage.PostMultiplatformImageOptions
 }
 
 func (s *checkModeStorage) String() string { return "check-mode-test" }
@@ -529,8 +530,9 @@ func (s *checkModeStorage) PutImageMetadata(_ context.Context, _, _, _, _ string
 	return nil
 }
 
-func (s *checkModeStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*imagePkg.Info, _ []string, _ map[string]string) error {
+func (s *checkModeStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*imagePkg.Info, _ []string, opts storage.PostMultiplatformImageOptions) error {
 	s.writes = append(s.writes, "PostMultiplatformImage")
+	s.postMultiplatformOpts = opts
 	return nil
 }
 
