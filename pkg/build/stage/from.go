@@ -192,5 +192,5 @@ func (s *FromStage) MutateImage(ctx context.Context, storage ImageMutatorPusher,
 		return fmt.Errorf("create scratch stage image: %w", err)
 	}
 
-	return scratchStorage.MutateAndPushImage(ctx, stageImage.Image.Name(), stageImage.Image.Name(), imagePkg.SpecConfig{Labels: serviceLabels}, stageImage.Image)
+	return scratchStorage.MutateAndPushImage(ctx, stageImage.Image.Name(), stageImage.Image.Name(), imagePkg.SpecConfig{Labels: serviceLabels}, nil, stageImage.Image)
 }

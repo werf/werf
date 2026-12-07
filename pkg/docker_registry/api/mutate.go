@@ -134,7 +134,12 @@ func mutateImage(ctx context.Context, image v1.Image, dest name.Reference, isDes
 			return nil, nil, fmt.Errorf("error mutating manifest annotations: %w", err)
 		}
 
-		image = mutate.Annotations(image, manifestAnnotations).(v1.Image)
+		if len(manifestAnnotations) > 0 {
+			// Docker schema2 manifests have no annotations field, so annotated images must be OCI.
+			image = mutate.MediaType(image, types.OCIManifestSchema1)
+			image = mutate.ConfigMediaType(image, types.OCIConfigJSON)
+			image = mutate.Annotations(image, manifestAnnotations).(v1.Image)
+		}
 	}
 
 	digest, err := image.Digest()
@@ -153,7 +158,13 @@ func mutateIndex(ctx context.Context, index v1.ImageIndex, dest name.Reference, 
 		return nil, nil, fmt.Errorf("getting image index manifest: %w", err)
 	}
 
-	newIndex := mutate.IndexMediaType(empty.Index, types.DockerManifestList)
+	indexMediaType, err := index.MediaType()
+	if err != nil {
+		return nil, nil, fmt.Errorf("getting image index media type: %w", err)
+	}
+
+	newIndex := mutate.IndexMediaType(empty.Index, indexMediaType)
+	newIndex = mutate.Annotations(newIndex, indexManifest.Annotations).(v1.ImageIndex)
 	addenda := make([]mutate.IndexAddendum, 0, len(indexManifest.Manifests))
 
 	for _, desc := range indexManifest.Manifests {

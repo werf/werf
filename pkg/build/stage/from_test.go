@@ -213,7 +213,7 @@ type testDataFrom struct {
 
 type scratchManifestUnsupportedStorageStub struct{}
 
-func (scratchManifestUnsupportedStorageStub) MutateAndPushImage(context.Context, string, string, imagePkg.SpecConfig, container_backend.LegacyImageInterface) error {
+func (scratchManifestUnsupportedStorageStub) MutateAndPushImage(context.Context, string, string, imagePkg.SpecConfig, map[string]string, container_backend.LegacyImageInterface) error {
 	return nil
 }
 
@@ -232,7 +232,7 @@ func (s *scratchManifestStorageStub) PostManifest(_ context.Context, ref string,
 	return nil
 }
 
-func (s *scratchManifestStorageStub) MutateAndPushImage(_ context.Context, src, dest string, newConfig imagePkg.SpecConfig, stageImage container_backend.LegacyImageInterface) error {
+func (s *scratchManifestStorageStub) MutateAndPushImage(_ context.Context, src, dest string, newConfig imagePkg.SpecConfig, _ map[string]string, stageImage container_backend.LegacyImageInterface) error {
 	s.mutateSrc = src
 	s.mutateDest = dest
 	s.mutateConfig = newConfig

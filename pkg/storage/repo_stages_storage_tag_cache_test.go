@@ -54,7 +54,7 @@ var _ = ginkgo.Describe("RepoStagesStorage published stage tags", func() {
 
 		destinationReference := storage.ConstructStageImageName("", stageID.Digest, stageID.CreationTs)
 		stageImage := container_backend.NewLegacyStageImage(nil, destinationReference, storage.ContainerBackend, "")
-		gomega.Expect(storage.MutateAndPushImage(ctx, sourceReference, destinationReference, image.SpecConfig{}, stageImage)).To(gomega.Succeed())
+		gomega.Expect(storage.MutateAndPushImage(ctx, sourceReference, destinationReference, image.SpecConfig{}, nil, stageImage)).To(gomega.Succeed())
 
 		gomega.Expect(cachedStageIDs(ctx, storage)).To(gomega.Equal([]string{stageID.String()}))
 		gomega.Expect(tagsListRequests.Load()).To(gomega.Equal(int32(1)))
@@ -86,7 +86,7 @@ var _ = ginkgo.Describe("RepoStagesStorage published stage tags", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		stageImage := container_backend.NewLegacyStageImage(nil, destinationReference, storage.ContainerBackend, "")
-		err = storage.MutateAndPushImage(ctx, fmt.Sprintf("%s:missing", storage.RepoAddress), destinationReference, image.SpecConfig{}, stageImage)
+		err = storage.MutateAndPushImage(ctx, fmt.Sprintf("%s:missing", storage.RepoAddress), destinationReference, image.SpecConfig{}, nil, stageImage)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 
 		gomega.Expect(cachedStageIDs(ctx, storage)).To(gomega.BeEmpty())
