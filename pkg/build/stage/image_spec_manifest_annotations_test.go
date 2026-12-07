@@ -17,7 +17,32 @@ var _ = Describe("ImageSpecStage dependencies with manifest annotations", func()
 		return hash
 	}
 
-	It("keeps the key of an image without annotations", func() {
+	It("keeps the dependency key of an image without annotations", func() {
+		stage := &ImageSpecStage{imageSpec: &config.ImageSpec{
+			Author:                  "golden-author",
+			ClearHistory:            true,
+			KeepEssentialWerfLabels: true,
+			RemoveLabels:            []string{"drop-me", "/^tmp-.*$/"},
+			RemoveVolumes:           []string{"/cache"},
+			RemoveEnv:               []string{"DEBUG"},
+			ClearCmd:                true,
+			ClearUser:               true,
+			Volumes:                 []string{"/data", "/logs"},
+			Labels:                  map[string]string{"app": "golden", "tier": "backend"},
+			Env:                     map[string]string{"PATH": "/usr/bin", "MODE": "prod"},
+			User:                    "app",
+			Cmd:                     []string{"serve", "--port", "8080"},
+			Entrypoint:              []string{"/entrypoint.sh"},
+			WorkingDir:              "/srv",
+			StopSignal:              "SIGTERM",
+			Expose:                  []string{"8080", "9090"},
+		}}
+		hash, err := stage.GetDependencies(context.Background(), nil, nil, nil, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hash).To(Equal("f52490db7374f492f490d6b47fb86c014dd4b490c32f3ee1e7dfc1093e66f153"))
+	})
+
+	It("keeps the dependency key when annotations are empty", func() {
 		Expect(dependencies(map[string]string{})).To(Equal(dependencies(nil)))
 	})
 

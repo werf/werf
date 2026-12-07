@@ -29,6 +29,25 @@ func TestNewMultiplatformImage_PanicsWhenContentTagDescMissing(t *testing.T) {
 	)
 }
 
+func TestNewMultiplatformImage_TakesManifestAnnotationsFromImages(t *testing.T) {
+	amd := newTestImage(t, "linux/amd64", "app")
+	amd.SetContentTagDesc(&common_image.StageDesc{
+		StageID: common_image.NewStageID("digest-amd", 1),
+		Info:    &common_image.Info{},
+	})
+	amd.SetManifestAnnotationsForTests(map[string]string{"com.example.channel": "pilot"})
+
+	arm := newTestImage(t, "linux/arm64", "app")
+	arm.SetContentTagDesc(&common_image.StageDesc{
+		StageID: common_image.NewStageID("digest-arm", 1),
+		Info:    &common_image.Info{},
+	})
+	arm.SetManifestAnnotationsForTests(map[string]string{"com.example.channel": "pilot"})
+
+	img := NewMultiplatformImage("app", []*Image{amd, arm}, 0, 1)
+	require.Equal(t, map[string]string{"com.example.channel": "pilot"}, img.GetManifestAnnotations())
+}
+
 func TestNewMultiplatformImage_DeterministicDigestRegardlessOfPlatformOrder(t *testing.T) {
 	amd := newTestImage(t, "linux/amd64", "app")
 	amd.SetContentTagDesc(&common_image.StageDesc{
