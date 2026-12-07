@@ -238,6 +238,10 @@ func mapDockerfileToImages(ctx context.Context, cfg *dockerfile.Dockerfile, meta
 			instrNum++
 		}
 
+		if item.IsTargetStage && dockerfileImageConfig.ImageSpec != nil {
+			img.stages = append(img.stages, stage.GenerateImageSpecStage(dockerfileImageConfig.ImageSpec, commonBaseStageOptions))
+		}
+
 		if len(img.stages) > 0 {
 			img.stages[len(img.stages)-1].SetContentAnchor(true)
 		}
