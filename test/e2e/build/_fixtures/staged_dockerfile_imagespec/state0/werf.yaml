@@ -1,0 +1,11 @@
+project: staged-dockerfile-imagespec
+configVersion: 1
+
+---
+image: app
+dockerfile: Dockerfile
+staged: true
+imageSpec:
+  config:
+    labels:
+      com.example.channel: "pilot"
