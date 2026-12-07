@@ -670,6 +670,10 @@ func (c *Conveyor) Build(ctx context.Context, opts BuildOptions) ([]*ImagesRepor
 		return nil, err
 	}
 
+	if err := c.checkManifestAnnotationsSupported(); err != nil {
+		return nil, err
+	}
+
 	buildCtx, buf := c.prepareBuildCtx(ctx)
 
 	phases := []Phase{
@@ -713,6 +717,20 @@ func (c *Conveyor) determineStages(ctx context.Context) error {
 func (c *Conveyor) doDetermineStages(ctx context.Context) error {
 	if err := c.imagesTree.Calculate(ctx); err != nil {
 		return fmt.Errorf("unable to calculate images tree: %w", err)
+	}
+
+	return nil
+}
+
+func (c *Conveyor) checkManifestAnnotationsSupported() error {
+	if _, isLocal := c.StorageManager.GetStagesStorage().(*storage.LocalStagesStorage); !isLocal {
+		return nil
+	}
+
+	for _, img := range c.imagesTree.GetImages() {
+		if len(img.GetManifestAnnotations()) > 0 {
+			return fmt.Errorf("image %q sets imageSpec.manifest.annotations, which the local stages storage cannot store: use --repo to set a container registry", img.Name)
+		}
 	}
 
 	return nil
