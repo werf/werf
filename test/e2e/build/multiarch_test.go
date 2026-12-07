@@ -7,7 +7,9 @@ import (
 
 	"github.com/containerd/containerd/platforms"
 	"github.com/google/go-containerregistry/pkg/name"
+	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
@@ -205,70 +207,124 @@ var _ = Describe("Multiarch build", Label("e2e", "build", "multiarch", "simple")
 	)
 })
 
+type manifestAnnotationsTestOptions struct {
+	setupEnvOptions
+
+	Fixture         string
+	Platforms       []string
+	AnnotatedImages []string
+	BuiltImages     []string
+}
+
+func (opts manifestAnnotationsTestOptions) env() setupEnvOptions {
+	return opts.setupEnvOptions
+}
+
 var _ = Describe("Multiarch build manifest annotations", Label("e2e", "build", "multiarch", "annotations"), func() {
-	DescribeTable("should publish imageSpec.manifest.annotations on the index and on every platform manifest",
-		func(ctx SpecContext, testOpts setupEnvOptions) {
-			setupEnv(testOpts)
+	DescribeTable("should publish imageSpec.manifest.annotations with OCI media types",
+		func(ctx SpecContext, testOpts manifestAnnotationsTestOptions) {
+			setupEnv(testOpts.setupEnvOptions)
 			if testOpts.WithLocalRepo {
 				SuiteData.WerfRepo = suite_init.TestRepo(SuiteData.ProjectName)
 			}
 			Expect(SuiteData.WerfRepo).NotTo(BeEmpty())
 
-			SuiteData.InitTestRepo(ctx, "repo0", "multiarch/state_manifest_annotations")
+			SuiteData.InitTestRepo(ctx, "repo0", "multiarch/"+testOpts.Fixture)
 
-			expectedPlatforms := []string{"linux/amd64", "linux/arm64"}
-			SuiteData.Stubs.SetEnv("WERF_PLATFORM", strings.Join(expectedPlatforms, ","))
+			SuiteData.Stubs.SetEnv("WERF_PLATFORM", strings.Join(testOpts.Platforms, ","))
 			SuiteData.Stubs.SetEnv("WERF_ENABLE_REPORT_BY_PLATFORM", "1")
+
+			manifestAnnotations := map[string]string{
+				"org.opencontainers.image.title": "Multiarch example",
+				"com.example.channel":            "pilot",
+			}
+
+			expectManifest := func(img gcrv1.Image, platform string) {
+				manifest, err := img.Manifest()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(manifest.MediaType).To(Equal(types.OCIManifestSchema1))
+				Expect(manifest.Config.MediaType).To(Equal(types.OCIConfigJSON))
+				Expect(manifest.Annotations).To(Equal(manifestAnnotations))
+				for _, layer := range manifest.Layers {
+					Expect(layer.MediaType).To(BeElementOf(types.OCILayer, types.OCIUncompressedLayer, types.OCIRestrictedLayer))
+				}
+
+				configFile, err := img.ConfigFile()
+				Expect(err).NotTo(HaveOccurred())
+				osArch := strings.Split(platform, "/")
+				Expect(configFile.OS).To(Equal(osArch[0]))
+				Expect(configFile.Architecture).To(Equal(osArch[1]))
+			}
 
 			By("building images")
 			reportProject := report.NewProjectWithReport(newWerfProject("repo0"))
 			_, buildReport := reportProject.BuildWithReport(ctx, SuiteData.GetBuildReportPath("report-manifest-annotations.json"), nil)
 
-			expectedAnnotations := map[string]string{
-				"org.opencontainers.image.title": "Multiarch example",
-				"com.example.channel":            "pilot",
+			for _, imageName := range testOpts.BuiltImages {
+				Expect(buildReport.Images[imageName].DockerTag).NotTo(BeEmpty())
 			}
 
-			for _, imageName := range []string{"orange", "apple", "potato"} {
-				By(fmt.Sprintf("checking the index and platform manifests of %s", imageName))
+			for _, imageName := range testOpts.AnnotatedImages {
+				By(fmt.Sprintf("checking published manifests of %s", imageName))
 
-				indexRef, err := name.NewTag(fmt.Sprintf("%s:%s", SuiteData.WerfRepo, buildReport.Images[imageName].DockerTag), name.Insecure)
+				ref, err := name.NewTag(fmt.Sprintf("%s:%s", SuiteData.WerfRepo, buildReport.Images[imageName].DockerTag), name.Insecure)
 				Expect(err).NotTo(HaveOccurred())
-				index, err := remote.Index(indexRef, remote.WithContext(ctx))
+				desc, err := remote.Get(ref, remote.WithContext(ctx))
+				Expect(err).NotTo(HaveOccurred())
+
+				if len(testOpts.Platforms) == 1 {
+					Expect(desc.MediaType).To(Equal(types.OCIManifestSchema1))
+					img, err := desc.Image()
+					Expect(err).NotTo(HaveOccurred())
+					expectManifest(img, testOpts.Platforms[0])
+					continue
+				}
+
+				Expect(desc.MediaType).To(Equal(types.OCIImageIndex))
+				index, err := desc.ImageIndex()
 				Expect(err).NotTo(HaveOccurred())
 				indexManifest, err := index.IndexManifest()
 				Expect(err).NotTo(HaveOccurred())
-
-				Expect(indexManifest.Annotations).To(Equal(expectedAnnotations))
+				Expect(indexManifest.Annotations).To(Equal(manifestAnnotations))
 
 				var actualPlatforms []string
-				for _, desc := range indexManifest.Manifests {
-					Expect(desc.Platform).NotTo(BeNil())
-					Expect(desc.Annotations).To(BeEmpty())
-					actualPlatforms = append(actualPlatforms, desc.Platform.OS+"/"+desc.Platform.Architecture)
+				for _, childDesc := range indexManifest.Manifests {
+					Expect(childDesc.Platform).NotTo(BeNil())
+					Expect(childDesc.Annotations).To(BeEmpty())
+					actualPlatforms = append(actualPlatforms, childDesc.Platform.OS+"/"+childDesc.Platform.Architecture)
 
-					childRef, err := name.NewDigest(fmt.Sprintf("%s@%s", SuiteData.WerfRepo, desc.Digest.String()), name.Insecure)
+					childRef, err := name.NewDigest(fmt.Sprintf("%s@%s", SuiteData.WerfRepo, childDesc.Digest.String()), name.Insecure)
 					Expect(err).NotTo(HaveOccurred())
 					child, err := remote.Image(childRef, remote.WithContext(ctx))
 					Expect(err).NotTo(HaveOccurred())
-
-					childManifest, err := child.Manifest()
-					Expect(err).NotTo(HaveOccurred())
-					Expect(childManifest.Annotations).To(Equal(expectedAnnotations))
-
-					configFile, err := child.ConfigFile()
-					Expect(err).NotTo(HaveOccurred())
-					Expect(configFile.OS).To(Equal(desc.Platform.OS))
-					Expect(configFile.Architecture).To(Equal(desc.Platform.Architecture))
+					expectManifest(child, childDesc.Platform.OS+"/"+childDesc.Platform.Architecture)
 				}
 
+				expectedPlatforms := append([]string{}, testOpts.Platforms...)
+				sort.Strings(expectedPlatforms)
 				sort.Strings(actualPlatforms)
 				Expect(actualPlatforms).To(Equal(expectedPlatforms))
 			}
 		},
-		backendEntry("Buildah backend, multiarch manifest annotations", setupEnvOptions{
-			ContainerBackendMode: "native-chroot",
-			WithLocalRepo:        true,
+		backendEntry("Buildah backend, multiarch manifest annotations on the index and each platform", manifestAnnotationsTestOptions{
+			setupEnvOptions: setupEnvOptions{
+				ContainerBackendMode: "native-chroot",
+				WithLocalRepo:        true,
+			},
+			Fixture:         "state_manifest_annotations",
+			Platforms:       []string{"linux/amd64", "linux/arm64"},
+			AnnotatedImages: []string{"orange", "apple", "potato"},
+			BuiltImages:     []string{"orange", "apple", "potato", "derived"},
+		}),
+		backendEntry("Docker backend, single platform stapel image manifest annotations", manifestAnnotationsTestOptions{
+			setupEnvOptions: setupEnvOptions{
+				ContainerBackendMode: "docker",
+				WithLocalRepo:        true,
+			},
+			Fixture:         "state_manifest_annotations_derived",
+			Platforms:       []string{"linux/amd64"},
+			AnnotatedImages: []string{"orange"},
+			BuiltImages:     []string{"orange", "derived"},
 		}),
 	)
 })
