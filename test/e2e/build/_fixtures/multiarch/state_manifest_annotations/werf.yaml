@@ -2,7 +2,7 @@ project: multiarch
 configVersion: 1
 ---
 image: orange
-from: registry.werf.io/base/alpine:3.21
+from: registry.werf.io/base/alpine:3.18
 shell:
   install:
     - echo install
@@ -28,3 +28,9 @@ imageSpec:
     annotations:
       org.opencontainers.image.title: "Multiarch example"
       com.example.channel: "pilot"
+---
+image: derived
+from: orange
+shell:
+  install:
+    - echo derived
