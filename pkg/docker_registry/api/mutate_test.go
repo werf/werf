@@ -77,12 +77,17 @@ var _ = DescribeTable("mutateIndex keeps the media type and annotations of the i
 	Entry("docker", types.DockerManifestList),
 )
 
-var _ = It("mutateImage merges manifest annotations and switches the image to OCI media types", func() {
+var _ = It("mutateImage merges manifest annotations and switches the image and its layers to OCI media types", func() {
 	source, err := random.Image(64, 1)
 	Expect(err).NotTo(HaveOccurred())
 	source = mutate.MediaType(source, types.DockerManifestSchema2)
 	source = mutate.ConfigMediaType(source, types.DockerConfigJSON)
 	source = mutate.Annotations(source, map[string]string{"keep": "me", "override": "old"}).(v1.Image)
+
+	sourceManifest, err := source.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(sourceManifest.Layers).NotTo(BeEmpty())
+	Expect(sourceManifest.Layers[0].MediaType).To(Equal(types.DockerLayer))
 
 	dest, err := name.NewTag("registry.example.com/repo:tag")
 	Expect(err).NotTo(HaveOccurred())
@@ -99,4 +104,35 @@ var _ = It("mutateImage merges manifest annotations and switches the image to OC
 	Expect(manifest.MediaType).To(Equal(types.OCIManifestSchema1))
 	Expect(manifest.Config.MediaType).To(Equal(types.OCIConfigJSON))
 	Expect(manifest.Annotations).To(Equal(map[string]string{"keep": "me", "override": "new", "add": "value"}))
+
+	Expect(manifest.Layers).To(HaveLen(len(sourceManifest.Layers)))
+	for i, layer := range manifest.Layers {
+		Expect(layer.MediaType).To(Equal(types.OCILayer))
+		Expect(layer.Digest).To(Equal(sourceManifest.Layers[i].Digest))
+		Expect(layer.Size).To(Equal(sourceManifest.Layers[i].Size))
+	}
+})
+
+var _ = It("mutateImage does not rebuild an image that is already OCI", func() {
+	source, err := random.Image(64, 1)
+	Expect(err).NotTo(HaveOccurred())
+	source = mutate.MediaType(source, types.OCIManifestSchema1)
+	source = mutate.ConfigMediaType(source, types.OCIConfigJSON)
+
+	sourceManifest, err := source.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+
+	dest, err := name.NewTag("registry.example.com/repo:tag")
+	Expect(err).NotTo(HaveOccurred())
+
+	mutated, _, err := mutateImage(context.Background(), source, dest, false,
+		WithManifestAnnotationsFunc(func(_ context.Context, _ *v1.Manifest) (map[string]string, error) {
+			return map[string]string{"add": "value"}, nil
+		}),
+	)
+	Expect(err).NotTo(HaveOccurred())
+
+	manifest, err := mutated.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(manifest.Layers).To(Equal(sourceManifest.Layers))
 })

@@ -136,8 +136,10 @@ func mutateImage(ctx context.Context, image v1.Image, dest name.Reference, isDes
 
 		if len(manifestAnnotations) > 0 {
 			// Docker schema2 manifests have no annotations field, so annotated images must be OCI.
-			image = mutate.MediaType(image, types.OCIManifestSchema1)
-			image = mutate.ConfigMediaType(image, types.OCIConfigJSON)
+			image, err = convertImageToOCI(image)
+			if err != nil {
+				return nil, nil, fmt.Errorf("convert image to OCI: %w", err)
+			}
 			image = mutate.Annotations(image, manifestAnnotations).(v1.Image)
 		}
 	}
@@ -227,6 +229,61 @@ func mutateManifestEntry(ctx context.Context, index v1.ImageIndex, desc v1.Descr
 
 	default:
 		return nil, fmt.Errorf("unsupported media type %q", desc.MediaType)
+	}
+}
+
+func convertImageToOCI(image v1.Image) (v1.Image, error) {
+	manifest, err := image.Manifest()
+	if err != nil {
+		return nil, fmt.Errorf("read image manifest: %w", err)
+	}
+	if manifest.MediaType == types.OCIManifestSchema1 {
+		return image, nil
+	}
+
+	layers, err := image.Layers()
+	if err != nil {
+		return nil, fmt.Errorf("read image layers: %w", err)
+	}
+
+	addenda := make([]mutate.Addendum, 0, len(layers))
+	for _, layer := range layers {
+		mediaType, err := layer.MediaType()
+		if err != nil {
+			return nil, fmt.Errorf("read layer media type: %w", err)
+		}
+		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: ociLayerMediaType(mediaType)})
+	}
+
+	cf, err := image.ConfigFile()
+	if err != nil {
+		return nil, fmt.Errorf("read config file: %w", err)
+	}
+
+	ociImage, err := mutate.Append(empty.Image, addenda...)
+	if err != nil {
+		return nil, fmt.Errorf("append layers: %w", err)
+	}
+	ociImage, err = mutate.ConfigFile(ociImage, cf)
+	if err != nil {
+		return nil, fmt.Errorf("set config file: %w", err)
+	}
+	ociImage = mutate.MediaType(ociImage, types.OCIManifestSchema1)
+	ociImage = mutate.ConfigMediaType(ociImage, types.OCIConfigJSON)
+
+	return mutate.Annotations(ociImage, manifest.Annotations).(v1.Image), nil
+}
+
+func ociLayerMediaType(mediaType types.MediaType) types.MediaType {
+	switch mediaType {
+	case types.DockerLayer:
+		return types.OCILayer
+	case types.DockerUncompressedLayer:
+		return types.OCIUncompressedLayer
+	case types.DockerForeignLayer:
+		return types.OCIRestrictedLayer
+	default:
+		return mediaType
 	}
 }
 
