@@ -1,0 +1,30 @@
+project: multiarch
+configVersion: 1
+---
+image: orange
+from: registry.werf.io/base/alpine:3.21
+shell:
+  install:
+    - echo install
+imageSpec:
+  manifest:
+    annotations:
+      org.opencontainers.image.title: "Multiarch example"
+      com.example.channel: "pilot"
+---
+image: apple
+dockerfile: Dockerfile.apple
+staged: true
+imageSpec:
+  manifest:
+    annotations:
+      org.opencontainers.image.title: "Multiarch example"
+      com.example.channel: "pilot"
+---
+image: potato
+dockerfile: Dockerfile.potato
+imageSpec:
+  manifest:
+    annotations:
+      org.opencontainers.image.title: "Multiarch example"
+      com.example.channel: "pilot"

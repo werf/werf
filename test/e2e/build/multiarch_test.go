@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/containerd/containerd/platforms"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
@@ -199,6 +201,74 @@ var _ = Describe("Multiarch build", Label("e2e", "build", "multiarch", "simple")
 					"linux/amd64": "30bd7a840fcb35eb283d9940f58d1dd02a576a6967e416d9c13deaf2",
 				},
 			},
+		}),
+	)
+})
+
+var _ = Describe("Multiarch build manifest annotations", Label("e2e", "build", "multiarch", "annotations"), func() {
+	DescribeTable("should publish imageSpec.manifest.annotations on the index and on every platform manifest",
+		func(ctx SpecContext, testOpts setupEnvOptions) {
+			setupEnv(testOpts)
+			if testOpts.WithLocalRepo {
+				SuiteData.WerfRepo = suite_init.TestRepo(SuiteData.ProjectName)
+			}
+			Expect(SuiteData.WerfRepo).NotTo(BeEmpty())
+
+			SuiteData.InitTestRepo(ctx, "repo0", "multiarch/state_manifest_annotations")
+
+			expectedPlatforms := []string{"linux/amd64", "linux/arm64"}
+			SuiteData.Stubs.SetEnv("WERF_PLATFORM", strings.Join(expectedPlatforms, ","))
+			SuiteData.Stubs.SetEnv("WERF_ENABLE_REPORT_BY_PLATFORM", "1")
+
+			By("building images")
+			reportProject := report.NewProjectWithReport(newWerfProject("repo0"))
+			_, buildReport := reportProject.BuildWithReport(ctx, SuiteData.GetBuildReportPath("report-manifest-annotations.json"), nil)
+
+			expectedAnnotations := map[string]string{
+				"org.opencontainers.image.title": "Multiarch example",
+				"com.example.channel":            "pilot",
+			}
+
+			for _, imageName := range []string{"orange", "apple", "potato"} {
+				By(fmt.Sprintf("checking the index and platform manifests of %s", imageName))
+
+				indexRef, err := name.NewTag(fmt.Sprintf("%s:%s", SuiteData.WerfRepo, buildReport.Images[imageName].DockerTag), name.Insecure)
+				Expect(err).NotTo(HaveOccurred())
+				index, err := remote.Index(indexRef, remote.WithContext(ctx))
+				Expect(err).NotTo(HaveOccurred())
+				indexManifest, err := index.IndexManifest()
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(indexManifest.Annotations).To(Equal(expectedAnnotations))
+
+				var actualPlatforms []string
+				for _, desc := range indexManifest.Manifests {
+					Expect(desc.Platform).NotTo(BeNil())
+					Expect(desc.Annotations).To(BeEmpty())
+					actualPlatforms = append(actualPlatforms, desc.Platform.OS+"/"+desc.Platform.Architecture)
+
+					childRef, err := name.NewDigest(fmt.Sprintf("%s@%s", SuiteData.WerfRepo, desc.Digest.String()), name.Insecure)
+					Expect(err).NotTo(HaveOccurred())
+					child, err := remote.Image(childRef, remote.WithContext(ctx))
+					Expect(err).NotTo(HaveOccurred())
+
+					childManifest, err := child.Manifest()
+					Expect(err).NotTo(HaveOccurred())
+					Expect(childManifest.Annotations).To(Equal(expectedAnnotations))
+
+					configFile, err := child.ConfigFile()
+					Expect(err).NotTo(HaveOccurred())
+					Expect(configFile.OS).To(Equal(desc.Platform.OS))
+					Expect(configFile.Architecture).To(Equal(desc.Platform.Architecture))
+				}
+
+				sort.Strings(actualPlatforms)
+				Expect(actualPlatforms).To(Equal(expectedPlatforms))
+			}
+		},
+		backendEntry("Buildah backend, multiarch manifest annotations", setupEnvOptions{
+			ContainerBackendMode: "native-chroot",
+			WithLocalRepo:        true,
 		}),
 	)
 })
