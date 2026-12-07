@@ -1,6 +1,7 @@
 package build
 
 import (
+	"context"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -9,7 +10,53 @@ import (
 	"github.com/werf/werf/v3/pkg/build/image"
 	"github.com/werf/werf/v3/pkg/build/stage"
 	"github.com/werf/werf/v3/pkg/container_backend"
+	"github.com/werf/werf/v3/pkg/storage"
+	"github.com/werf/werf/v3/pkg/storage/manager"
 )
+
+type manifestAnnotationsStorageManager struct {
+	manager.StorageManagerInterface
+	stagesStorage storage.PrimaryStagesStorage
+}
+
+func (m *manifestAnnotationsStorageManager) GetStagesStorage() storage.PrimaryStagesStorage {
+	return m.stagesStorage
+}
+
+var _ = Describe("checkManifestAnnotationsSupported", func() {
+	newConveyor := func(stagesStorage storage.PrimaryStagesStorage, images ...*image.Image) *Conveyor {
+		tree := &image.ImagesTree{}
+		for _, img := range images {
+			tree.AppendImageForTests(img)
+		}
+		return &Conveyor{
+			StorageManager: &manifestAnnotationsStorageManager{stagesStorage: stagesStorage},
+			imagesTree:     tree,
+		}
+	}
+
+	newImage := func(annotations map[string]string) *image.Image {
+		img, err := image.NewImage(context.Background(), "linux/amd64", "app", image.NoBaseImage, image.ImageOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		img.SetManifestAnnotationsForTests(annotations)
+		return img
+	}
+
+	It("rejects an annotated image on the local stages storage, naming the image and --repo", func() {
+		conveyor := newConveyor(storage.NewLocalStagesStorage(nil), newImage(map[string]string{"com.example.channel": "pilot"}))
+		Expect(conveyor.checkManifestAnnotationsSupported()).To(MatchError(And(ContainSubstring(`"app"`), ContainSubstring("--repo"))))
+	})
+
+	It("accepts images without annotations on the local stages storage", func() {
+		conveyor := newConveyor(storage.NewLocalStagesStorage(nil), newImage(nil))
+		Expect(conveyor.checkManifestAnnotationsSupported()).To(Succeed())
+	})
+
+	It("accepts annotated images on a repo stages storage", func() {
+		conveyor := newConveyor(&checkModeStorage{}, newImage(map[string]string{"com.example.channel": "pilot"}))
+		Expect(conveyor.checkManifestAnnotationsSupported()).To(Succeed())
+	})
+})
 
 var _ = Describe("FindImage", func() {
 	var conveyor *Conveyor

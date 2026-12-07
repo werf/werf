@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	gcrv1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -15,7 +16,7 @@ import (
 )
 
 var _ = ginkgo.Describe("PushManifestList", func() {
-	ginkgo.DescribeTable("publishes the index with the requested media type and annotations", func(ctx ginkgo.SpecContext, annotations map[string]string, expectedMediaType types.MediaType) {
+	ginkgo.DescribeTable("publishes the index with the requested media type and annotations", func(ctx ginkgo.SpecContext, annotations, childAnnotations map[string]string, expectedMediaType types.MediaType) {
 		fixture := newWritableBearerRegistryFixture()
 		ginkgo.DeferCleanup(fixture.server.Close)
 		host := strings.TrimPrefix(fixture.server.URL, "http://")
@@ -35,6 +36,11 @@ var _ = ginkgo.Describe("PushManifestList", func() {
 			cf.Architecture = architecture
 			img, err = mutate.ConfigFile(img, cf)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			if childAnnotations != nil {
+				img = mutate.MediaType(img, types.OCIManifestSchema1)
+				img = mutate.ConfigMediaType(img, types.OCIConfigJSON)
+				img = mutate.Annotations(img, childAnnotations).(gcrv1.Image)
+			}
 			gomega.Expect(remote.Write(ref, img)).To(gomega.Succeed())
 		}
 
@@ -60,7 +66,7 @@ var _ = ginkgo.Describe("PushManifestList", func() {
 			gomega.Expect(desc.Annotations).To(gomega.BeEmpty())
 		}
 	},
-		ginkgo.Entry("with annotations as an OCI image index", map[string]string{"com.example.channel": "pilot"}, types.OCIImageIndex),
-		ginkgo.Entry("without annotations as a Docker manifest list", map[string]string(nil), types.DockerManifestList),
+		ginkgo.Entry("with annotations as an OCI image index and OCI child manifests annotated", map[string]string{"com.example.channel": "pilot"}, map[string]string{"com.example.child": "stage"}, types.OCIImageIndex),
+		ginkgo.Entry("without annotations as a Docker manifest list", map[string]string(nil), map[string]string(nil), types.DockerManifestList),
 	)
 })
