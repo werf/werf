@@ -113,8 +113,20 @@ var _ = It("mutateImage merges manifest annotations and switches the image and i
 	}
 })
 
-var _ = It("mutateImage does not rebuild an image that is already OCI", func() {
-	source, err := random.Image(64, 1)
+var _ = It("mutateImage does not rebuild an image whose manifest and layers are already OCI", func() {
+	dockerSource, err := random.Image(64, 1)
+	Expect(err).NotTo(HaveOccurred())
+	layers, err := dockerSource.Layers()
+	Expect(err).NotTo(HaveOccurred())
+	addenda := make([]mutate.Addendum, 0, len(layers))
+	for _, layer := range layers {
+		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: types.OCILayer})
+	}
+	source, err := mutate.Append(empty.Image, addenda...)
+	Expect(err).NotTo(HaveOccurred())
+	cf, err := dockerSource.ConfigFile()
+	Expect(err).NotTo(HaveOccurred())
+	source, err = mutate.ConfigFile(source, cf)
 	Expect(err).NotTo(HaveOccurred())
 	source = mutate.MediaType(source, types.OCIManifestSchema1)
 	source = mutate.ConfigMediaType(source, types.OCIConfigJSON)
@@ -135,4 +147,42 @@ var _ = It("mutateImage does not rebuild an image that is already OCI", func() {
 	manifest, err := mutated.Manifest()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(manifest.Layers).To(Equal(sourceManifest.Layers))
+})
+
+var _ = It("mutateImage converts Docker layers of an OCI manifest to OCI layers", func() {
+	dockerSource, err := random.Image(64, 1)
+	Expect(err).NotTo(HaveOccurred())
+	cf, err := dockerSource.ConfigFile()
+	Expect(err).NotTo(HaveOccurred())
+	source, err := mutate.ConfigFile(empty.Image, cf)
+	Expect(err).NotTo(HaveOccurred())
+	layers, err := dockerSource.Layers()
+	Expect(err).NotTo(HaveOccurred())
+	source, err = mutate.Append(source, mutate.Addendum{Layer: layers[0], MediaType: types.DockerLayer})
+	Expect(err).NotTo(HaveOccurred())
+	source = mutate.MediaType(source, types.OCIManifestSchema1)
+	source = mutate.ConfigMediaType(source, types.OCIConfigJSON)
+
+	sourceManifest, err := source.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(sourceManifest.Layers[0].MediaType).To(Equal(types.DockerLayer))
+
+	dest, err := name.NewTag("registry.example.com/repo:tag")
+	Expect(err).NotTo(HaveOccurred())
+
+	mutated, _, err := mutateImage(context.Background(), source, dest, false,
+		WithManifestAnnotationsFunc(func(_ context.Context, _ *v1.Manifest) (map[string]string, error) {
+			return map[string]string{"add": "value"}, nil
+		}),
+	)
+	Expect(err).NotTo(HaveOccurred())
+
+	manifest, err := mutated.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(manifest.MediaType).To(Equal(types.OCIManifestSchema1))
+	Expect(manifest.Layers).To(HaveLen(1))
+	Expect(manifest.Layers[0].MediaType).To(Equal(types.OCILayer))
+	Expect(manifest.Layers[0].Digest).To(Equal(sourceManifest.Layers[0].Digest))
+	Expect(manifest.Layers[0].Size).To(Equal(sourceManifest.Layers[0].Size))
+	Expect(manifest.Annotations).To(Equal(map[string]string{"add": "value"}))
 })

@@ -237,9 +237,6 @@ func convertImageToOCI(image v1.Image) (v1.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read image manifest: %w", err)
 	}
-	if manifest.MediaType == types.OCIManifestSchema1 {
-		return image, nil
-	}
 
 	layers, err := image.Layers()
 	if err != nil {
@@ -247,12 +244,19 @@ func convertImageToOCI(image v1.Image) (v1.Image, error) {
 	}
 
 	addenda := make([]mutate.Addendum, 0, len(layers))
+	layersChanged := false
 	for _, layer := range layers {
 		mediaType, err := layer.MediaType()
 		if err != nil {
 			return nil, fmt.Errorf("read layer media type: %w", err)
 		}
-		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: ociLayerMediaType(mediaType)})
+		ociMediaType := ociLayerMediaType(mediaType)
+		layersChanged = layersChanged || ociMediaType != mediaType
+		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: ociMediaType})
+	}
+
+	if manifest.MediaType == types.OCIManifestSchema1 && !layersChanged {
+		return image, nil
 	}
 
 	cf, err := image.ConfigFile()
