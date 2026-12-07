@@ -19,6 +19,7 @@ import (
 	"github.com/werf/werf/v3/test/pkg/contback"
 	"github.com/werf/werf/v3/test/pkg/report"
 	"github.com/werf/werf/v3/test/pkg/suite_init"
+	"github.com/werf/werf/v3/test/pkg/werf"
 )
 
 type multiarchTestOptions struct {
@@ -219,6 +220,26 @@ type manifestAnnotationsTestOptions struct {
 func (opts manifestAnnotationsTestOptions) env() setupEnvOptions {
 	return opts.setupEnvOptions
 }
+
+var _ = Describe("Multiarch build manifest annotations on local storage", Label("e2e", "build", "multiarch", "annotations"), func() {
+	DescribeTable("should fail before building stages when no --repo is set",
+		func(ctx SpecContext, testOpts setupEnvOptions) {
+			setupEnv(testOpts)
+			SuiteData.InitTestRepo(ctx, "repo0", "multiarch/state_manifest_annotations_derived")
+			SuiteData.Stubs.SetEnv("WERF_PLATFORM", "linux/amd64")
+
+			output := newWerfProject("repo0").Build(ctx, &werf.BuildOptions{CommonOptions: werf.CommonOptions{
+				ShouldFail: true,
+			}})
+			Expect(output).To(ContainSubstring(`"orange"`))
+			Expect(output).To(ContainSubstring("--repo"))
+			Expect(output).NotTo(ContainSubstring("Building stage"))
+		},
+		backendEntry("Docker backend, local stages storage with manifest annotations", setupEnvOptions{
+			ContainerBackendMode: "docker",
+		}),
+	)
+})
 
 var _ = Describe("Multiarch build manifest annotations", Label("e2e", "build", "multiarch", "annotations"), func() {
 	DescribeTable("should publish imageSpec.manifest.annotations with OCI media types",
