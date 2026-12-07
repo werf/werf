@@ -24,7 +24,8 @@ var _ = Describe("Staged Dockerfile build with imageSpec", Label("e2e", "build",
 			SuiteData.InitTestRepo(ctx, "repo0", "staged_dockerfile_imagespec/state0")
 
 			By("building the staged Dockerfile image")
-			reportProject := report.NewProjectWithReport(newWerfProject("repo0"))
+			werfProject := newWerfProject("repo0")
+			reportProject := report.NewProjectWithReport(werfProject)
 			_, buildReport := reportProject.BuildWithReport(ctx, SuiteData.GetBuildReportPath("report-staged-imagespec.json"), nil)
 
 			By("checking the labels of the published image")
@@ -35,6 +36,11 @@ var _ = Describe("Staged Dockerfile build with imageSpec", Label("e2e", "build",
 			configFile, err := img.ConfigFile()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(configFile.Config.Labels).To(HaveKeyWithValue("com.example.channel", "pilot"))
+
+			By("rebuilding without changes")
+			rebuildOut := werfProject.Build(ctx, nil)
+			Expect(rebuildOut).To(ContainSubstring("Use previously built image"))
+			Expect(rebuildOut).NotTo(ContainSubstring("Building stage"))
 		},
 		backendEntry("with local repo using Native Buildah with rootless isolation", setupEnvOptions{
 			ContainerBackendMode: "native-rootless",
