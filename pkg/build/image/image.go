@@ -387,6 +387,10 @@ func (i *Image) GetManifestAnnotations() map[string]string {
 	return i.manifestAnnotations
 }
 
+func (i *Image) SetManifestAnnotationsForTests(annotations map[string]string) {
+	i.manifestAnnotations = annotations
+}
+
 func (i *Image) SetRebuilt(rebuilt bool) {
 	i.rebuilt = rebuilt
 }
