@@ -113,7 +113,7 @@ var _ = It("mutateImage merges manifest annotations and switches the image and i
 	}
 })
 
-var _ = It("mutateImage does not rebuild an image whose manifest and layers are already OCI", func() {
+var _ = It("mutateImage keeps the manifest of an OCI image with OCI layers unchanged", func() {
 	dockerSource, err := random.Image(64, 1)
 	Expect(err).NotTo(HaveOccurred())
 	layers, err := dockerSource.Layers()
@@ -122,17 +122,21 @@ var _ = It("mutateImage does not rebuild an image whose manifest and layers are 
 	for _, layer := range layers {
 		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: types.OCILayer})
 	}
-	source, err := mutate.Append(empty.Image, addenda...)
+	ociImage, err := mutate.Append(empty.Image, addenda...)
 	Expect(err).NotTo(HaveOccurred())
 	cf, err := dockerSource.ConfigFile()
 	Expect(err).NotTo(HaveOccurred())
-	source, err = mutate.ConfigFile(source, cf)
+	ociImage, err = mutate.ConfigFile(ociImage, cf)
 	Expect(err).NotTo(HaveOccurred())
-	source = mutate.MediaType(source, types.OCIManifestSchema1)
-	source = mutate.ConfigMediaType(source, types.OCIConfigJSON)
+	ociImage = mutate.MediaType(ociImage, types.OCIManifestSchema1)
+	ociImage = mutate.ConfigMediaType(ociImage, types.OCIConfigJSON)
+
+	const artifactType = "application/vnd.example.artifact.v1"
+	source := artifactTypeImage{Image: ociImage, artifactType: artifactType}
 
 	sourceManifest, err := source.Manifest()
 	Expect(err).NotTo(HaveOccurred())
+	Expect(sourceManifest.ArtifactType).To(Equal(artifactType))
 
 	dest, err := name.NewTag("registry.example.com/repo:tag")
 	Expect(err).NotTo(HaveOccurred())
@@ -147,7 +151,23 @@ var _ = It("mutateImage does not rebuild an image whose manifest and layers are 
 	manifest, err := mutated.Manifest()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(manifest.Layers).To(Equal(sourceManifest.Layers))
+	Expect(manifest.ArtifactType).To(Equal(artifactType))
 })
+
+// artifactTypeImage sets the artifactType of the manifest, which a rebuilt image does not keep.
+type artifactTypeImage struct {
+	v1.Image
+	artifactType string
+}
+
+func (i artifactTypeImage) Manifest() (*v1.Manifest, error) {
+	manifest, err := i.Image.Manifest()
+	if err != nil {
+		return nil, err
+	}
+	manifest.ArtifactType = i.artifactType
+	return manifest, nil
+}
 
 var _ = It("mutateImage converts Docker layers of an OCI manifest to OCI layers", func() {
 	dockerSource, err := random.Image(64, 1)

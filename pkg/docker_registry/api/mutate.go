@@ -242,14 +242,14 @@ func convertImageToOCI(image v1.Image) (v1.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read image layers: %w", err)
 	}
+	if len(layers) != len(manifest.Layers) {
+		return nil, fmt.Errorf("image has %d layers, but its manifest lists %d", len(layers), len(manifest.Layers))
+	}
 
 	addenda := make([]mutate.Addendum, 0, len(layers))
 	layersChanged := false
-	for _, layer := range layers {
-		mediaType, err := layer.MediaType()
-		if err != nil {
-			return nil, fmt.Errorf("read layer media type: %w", err)
-		}
+	for i, layer := range layers {
+		mediaType := manifest.Layers[i].MediaType
 		ociMediaType := ociLayerMediaType(mediaType)
 		layersChanged = layersChanged || ociMediaType != mediaType
 		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: ociMediaType})
