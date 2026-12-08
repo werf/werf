@@ -1,5 +1,10 @@
 project: staged-dockerfile-imagespec
 configVersion: 1
+build:
+  imageSpec:
+    config:
+      labels:
+        com.example.global: "fixture"
 
 ---
 image: app
@@ -7,7 +12,6 @@ dockerfile: Dockerfile
 staged: true
 imageSpec:
   author: "Frontend Maintainer <frontend@example.com>"
-  clearHistory: true
   config:
     labels:
       com.example.channel: "pilot"

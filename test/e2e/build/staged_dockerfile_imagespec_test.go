@@ -36,6 +36,7 @@ var _ = Describe("Staged Dockerfile build with imageSpec", Label("e2e", "build",
 			configFile, err := img.ConfigFile()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(configFile.Config.Labels).To(HaveKeyWithValue("com.example.channel", "pilot"))
+			Expect(configFile.Config.Labels).To(HaveKeyWithValue("com.example.global", "fixture"))
 			Expect(configFile.Config.Env).To(ContainElement("EXAMPLE_ENV=from-spec"))
 			Expect(configFile.Config.Cmd).To(Equal([]string{"--serve"}))
 			Expect(configFile.Config.Entrypoint).To(Equal([]string{"/bin/sh", "-c"}))
