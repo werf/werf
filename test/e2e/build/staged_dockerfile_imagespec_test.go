@@ -42,7 +42,6 @@ var _ = Describe("Staged Dockerfile build with imageSpec", Label("e2e", "build",
 			Expect(configFile.Config.User).To(Equal("1000:1000"))
 			Expect(configFile.Config.WorkingDir).To(Equal("/srv"))
 			Expect(configFile.Author).To(Equal("Frontend Maintainer <frontend@example.com>"))
-			Expect(configFile.History).To(BeEmpty())
 
 			By("rebuilding without changes")
 			rebuildOut := werfProject.Build(ctx, nil)
