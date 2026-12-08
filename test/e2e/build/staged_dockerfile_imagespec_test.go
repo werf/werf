@@ -13,7 +13,7 @@ import (
 )
 
 var _ = Describe("Staged Dockerfile build with imageSpec", Label("e2e", "build", "staged_dockerfile_imagespec"), func() {
-	DescribeTable("should apply imageSpec.config.labels to the published target image",
+	DescribeTable("should apply imageSpec to the published target image",
 		func(ctx SpecContext, testOpts setupEnvOptions) {
 			setupEnv(testOpts)
 			if testOpts.WithLocalRepo {
@@ -36,6 +36,13 @@ var _ = Describe("Staged Dockerfile build with imageSpec", Label("e2e", "build",
 			configFile, err := img.ConfigFile()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(configFile.Config.Labels).To(HaveKeyWithValue("com.example.channel", "pilot"))
+			Expect(configFile.Config.Env).To(ContainElement("EXAMPLE_ENV=from-spec"))
+			Expect(configFile.Config.Cmd).To(Equal([]string{"--serve"}))
+			Expect(configFile.Config.Entrypoint).To(Equal([]string{"/bin/sh", "-c"}))
+			Expect(configFile.Config.User).To(Equal("1000:1000"))
+			Expect(configFile.Config.WorkingDir).To(Equal("/srv"))
+			Expect(configFile.Author).To(Equal("Frontend Maintainer <frontend@example.com>"))
+			Expect(configFile.History).To(BeEmpty())
 
 			By("rebuilding without changes")
 			rebuildOut := werfProject.Build(ctx, nil)

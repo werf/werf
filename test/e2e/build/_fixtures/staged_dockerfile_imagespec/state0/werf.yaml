@@ -6,6 +6,14 @@ image: app
 dockerfile: Dockerfile
 staged: true
 imageSpec:
+  author: "Frontend Maintainer <frontend@example.com>"
+  clearHistory: true
   config:
     labels:
       com.example.channel: "pilot"
+    env:
+      EXAMPLE_ENV: "from-spec"
+    cmd: ["--serve"]
+    entrypoint: ["/bin/sh", "-c"]
+    user: "1000:1000"
+    workingDir: "/srv"
