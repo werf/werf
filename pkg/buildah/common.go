@@ -228,7 +228,7 @@ type BuildahOpts struct {
 	NativeModeOpts
 }
 
-func NewBuildah(mode Mode, opts BuildahOpts) (b Buildah, err error) {
+func NewBuildah(ctx context.Context, mode Mode, opts BuildahOpts) (b Buildah, err error) {
 	if opts.CommonBuildahOpts.Isolation == nil {
 		defIsolation, err := GetDefaultIsolation()
 		if err != nil {
@@ -250,7 +250,7 @@ func NewBuildah(mode Mode, opts BuildahOpts) (b Buildah, err error) {
 	case ModeNative, ModeAuto:
 		switch runtime.GOOS {
 		case "linux":
-			b, err = NewNativeBuildah(opts.CommonBuildahOpts, opts.NativeModeOpts)
+			b, err = NewNativeBuildah(ctx, opts.CommonBuildahOpts, opts.NativeModeOpts)
 			if err != nil {
 				return nil, fmt.Errorf("unable to create new Buildah instance with mode %q: %w", mode, err)
 			}

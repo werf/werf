@@ -120,7 +120,7 @@ func InitProcessContainerBackend(ctx context.Context, cmdData *CmdData, registry
 			}
 		}
 
-		b, err := buildah.NewBuildah(*buildahMode, buildah.BuildahOpts{
+		b, err := buildah.NewBuildah(ctx, *buildahMode, buildah.BuildahOpts{
 			CommonBuildahOpts: buildah.CommonBuildahOpts{
 				TmpDir:                       filepath.Join(werf.GetServiceDir(), "tmp", "buildah"),
 				Insecure:                     insecure,
