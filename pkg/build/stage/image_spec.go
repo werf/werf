@@ -136,6 +136,8 @@ func (s *ImageSpecStage) PrepareImage(ctx context.Context, _ Conveyor, _ contain
 			}
 		}
 
+		newConfig.Platform = s.targetPlatform
+
 		// set config
 		s.newConfig = newConfig
 

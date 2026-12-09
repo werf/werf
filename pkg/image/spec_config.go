@@ -26,6 +26,8 @@ type SpecConfig struct {
 	ClearEntrypoint bool
 	ClearUser       bool
 	ClearWorkingDir bool
+	// Platform is the platform the resulting image config is labeled with.
+	Platform string `json:"-"`
 }
 
 type HealthConfig struct {

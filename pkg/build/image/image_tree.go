@@ -94,7 +94,7 @@ func (tree *ImagesTree) Calculate(ctx context.Context) error {
 
 		commonImageOpts.ForceTargetPlatformLogging = len(targetPlatforms) > 1
 
-		dependencyNames := tree.werfConfig.GetImageDependsOn(imageConfigI).RelatedImageNameList()
+		dependencyNames, platformDependencies := splitImageDependencies(tree.werfConfig.GetImageDependsOn(imageConfigI), imageConfigI)
 
 		for _, targetPlatform := range targetPlatforms {
 			imageLogName := logging.ImageLogProcessName(imageConfigI.GetName(), imageConfigI.IsFinal(), targetPlatform)
@@ -130,6 +130,9 @@ func (tree *ImagesTree) Calculate(ctx context.Context) error {
 					for _, img := range newImages {
 						for _, depName := range dependencyNames {
 							img.AddDependencyName(depName)
+						}
+						for _, dep := range platformDependencies {
+							img.AddPlatformDependency(dep.Name, dep.Platform)
 						}
 					}
 
@@ -533,4 +536,32 @@ func stageDependenciesToMap(sd *config.StageDependencies) map[stage.StageName][]
 	}
 
 	return result
+}
+
+// splitImageDependencies separates imports taken for an explicit platform (import.platform) from
+// the dependencies that are resolved on the image's own target platform.
+func splitImageDependencies(dependsOn config.DependsOn, imageConfig config.ImageInterface) ([]string, []PlatformDependency) {
+	stapelConfig, ok := imageConfig.(config.StapelImageInterface)
+	if !ok {
+		return dependsOn.RelatedImageNameList(), nil
+	}
+
+	var names []string
+	if dependsOn.From != "" {
+		names = append(names, dependsOn.From)
+	}
+
+	var platformDependencies []PlatformDependency
+	for _, imp := range stapelConfig.ImageBaseConfig().Import {
+		if !slices.Contains(dependsOn.Imports, imp.From) {
+			continue
+		}
+		if imp.Platform == "" {
+			names = append(names, imp.From)
+			continue
+		}
+		platformDependencies = append(platformDependencies, PlatformDependency{Name: imp.From, Platform: imp.Platform})
+	}
+
+	return append(names, dependsOn.Dependencies...), platformDependencies
 }

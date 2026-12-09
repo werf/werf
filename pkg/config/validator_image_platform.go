@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"runtime"
+	"slices"
 
 	"github.com/samber/lo"
 )
@@ -40,7 +41,15 @@ func (v *imagePlatformValidator) Validate(rawStapelImages []*rawStapelImage, raw
 				continue
 			}
 
-			_, rightDiff := lo.Difference(allImagesPlatforms, v.crossJoinImagesPlatforms([]string{dep.From}, img.Platform))
+			requiredPlatforms := img.Platform
+			if dep.Platform != "" {
+				if !v.hasExplicitPlatforms(rawStapelImages, rawImagesFromDockerfile, dep.From) {
+					continue
+				}
+				requiredPlatforms = []string{dep.Platform}
+			}
+
+			_, rightDiff := lo.Difference(allImagesPlatforms, v.crossJoinImagesPlatforms([]string{dep.From}, requiredPlatforms))
 
 			if len(rightDiff) > 0 {
 				return v.newImportError(img.Images[0], rightDiff[0].A, rightDiff[0].B)
@@ -66,6 +75,22 @@ func (v *imagePlatformValidator) crossJoinImagesPlatforms(names, platforms []str
 		platforms = []string{fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH)} // default platform
 	}
 	return lo.CrossJoin2(names, platforms)
+}
+
+// hasExplicitPlatforms reports whether the image declares its platforms in werf.yaml. Otherwise its
+// platforms come from build.platform or --platform, which are not known here.
+func (v *imagePlatformValidator) hasExplicitPlatforms(rawStapelImages []*rawStapelImage, rawImagesFromDockerfile []*rawImageFromDockerfile, imageName string) bool {
+	for _, img := range rawStapelImages {
+		if slices.Contains(img.Images, imageName) {
+			return len(img.Platform) > 0
+		}
+	}
+	for _, img := range rawImagesFromDockerfile {
+		if slices.Contains(img.Images, imageName) {
+			return len(img.Platform) > 0
+		}
+	}
+	return false
 }
 
 func (v *imagePlatformValidator) isExternalImage(images []lo.Tuple2[string, string], imageName string) bool {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,6 +161,28 @@ type Image struct {
 	// the werf-image-name of every other Dockerfile stage referenced via
 	// `FROM`/`COPY --from=`/`RUN --mount=from=`.
 	dependencyNames []string
+
+	// platformDependencies holds the images this image must be fully built after
+	// that are taken for an explicit platform (import.platform) instead of
+	// the image's own TargetPlatform.
+	platformDependencies []PlatformDependency
+}
+
+type PlatformDependency struct {
+	Name     string
+	Platform string
+}
+
+func (i *Image) AddPlatformDependency(name, platform string) {
+	dep := PlatformDependency{Name: name, Platform: platform}
+	if slices.Contains(i.platformDependencies, dep) {
+		return
+	}
+	i.platformDependencies = append(i.platformDependencies, dep)
+}
+
+func (i *Image) GetPlatformDependencies() []PlatformDependency {
+	return i.platformDependencies
 }
 
 // AddDependencyName registers another image (by name, same target platform)
@@ -176,6 +199,21 @@ func (i *Image) AddDependencyName(name string) {
 // GetDependencyNames returns the names of images this image directly depends on.
 func (i *Image) GetDependencyNames() []string {
 	return i.dependencyNames
+}
+
+// BuildsOnRuntimePlatform reports that the stapel image targets a non-linux OS, which cannot run build
+// containers. Such an image is assembled by the stapel toolchain on the runtime platform, and only its
+// last stage is labeled with TargetPlatform.
+func (i *Image) BuildsOnRuntimePlatform() bool {
+	return i.StapelImageConfig != nil && !stage.IsLinuxPlatform(i.TargetPlatform)
+}
+
+// StageImagePlatform returns the platform of the container images that the stages are built as.
+func (i *Image) StageImagePlatform() string {
+	if i.BuildsOnRuntimePlatform() {
+		return i.ContainerBackend.GetRuntimePlatform()
+	}
+	return i.TargetPlatform
 }
 
 func (i *Image) LogName() string {

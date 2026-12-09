@@ -28,7 +28,7 @@ type BuildStapelStageOptionsInterface interface {
 
 	AddDataArchive(archive io.ReadCloser, archiveType ArchiveType, to string, o AddDataArchiveOptions) BuildStapelStageOptionsInterface
 	RemoveData(removeType RemoveType, paths, keepParentDirs []string) BuildStapelStageOptionsInterface
-	AddDependencyImport(imageName, fromPath, toPath string, includePaths, excludePaths []string, owner, group string) BuildStapelStageOptionsInterface
+	AddDependencyImport(imageName, platform, fromPath, toPath string, includePaths, excludePaths []string, owner, group string) BuildStapelStageOptionsInterface
 }
 
 type BuildStapelStageOptions struct {
@@ -86,6 +86,7 @@ type RemoveDataSpec struct {
 
 type DependencyImportSpec struct {
 	ImageName    string
+	Platform     string
 	FromPath     string
 	ToPath       string
 	IncludePaths []string
@@ -195,9 +196,10 @@ func (opts *BuildStapelStageOptions) RemoveData(removeType RemoveType, paths, ke
 	return opts
 }
 
-func (opts *BuildStapelStageOptions) AddDependencyImport(imageName, fromPath, toPath string, includePaths, excludePaths []string, owner, group string) BuildStapelStageOptionsInterface {
+func (opts *BuildStapelStageOptions) AddDependencyImport(imageName, platform, fromPath, toPath string, includePaths, excludePaths []string, owner, group string) BuildStapelStageOptionsInterface {
 	opts.DependencyImportSpecs = append(opts.DependencyImportSpecs, DependencyImportSpec{
 		ImageName:    imageName,
+		Platform:     platform,
 		FromPath:     fromPath,
 		ToPath:       toPath,
 		IncludePaths: includePaths,

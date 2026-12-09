@@ -1273,7 +1273,7 @@ func (phase *BuildPhase) findAndFetchStageFromSecondaryStagesStorage(ctx context
 				return err
 			}
 			if stageDescCopy == nil {
-				stageDescCopy, err = storageManager.CopySuitableStageDescByDigest(ctx, secondaryStageDesc, secondaryStagesStorage, storageManager.GetStagesStorage(), phase.Conveyor.ContainerBackend, img.TargetPlatform)
+				stageDescCopy, err = storageManager.CopySuitableStageDescByDigest(ctx, secondaryStageDesc, secondaryStagesStorage, storageManager.GetStagesStorage(), phase.Conveyor.ContainerBackend, img.StageImagePlatform())
 			}
 			if err != nil {
 				return fmt.Errorf("unable to copy suitable stage %s from %s to %s: %w", secondaryStageDesc.StageID.String(), secondaryStagesStorage.String(), storageManager.GetStagesStorage().String(), err)
@@ -1638,7 +1638,7 @@ func (phase *BuildPhase) reusePublishedStageAfterFailure(ctx context.Context, im
 func (phase *BuildPhase) buildStage(ctx context.Context, img *image.Image, stg stage.Interface) (bool, error) {
 	if stg.IsBuildable() {
 		if !img.IsDockerfileImage && phase.Conveyor.UseLegacyStapelBuilder(phase.Conveyor.ContainerBackend) {
-			_, err := stapel.GetOrCreateContainer(ctx, img.TargetPlatform)
+			_, err := stapel.GetOrCreateContainer(ctx, img.StageImagePlatform())
 			if err != nil {
 				return false, fmt.Errorf("get or create stapel container failed: %w", err)
 			}
@@ -1687,7 +1687,7 @@ func (phase *BuildPhase) atomicBuildStageImage(ctx context.Context, img *image.I
 	if stg.IsBuildable() {
 		if err := logboek.Context(ctx).Streams().DoErrorWithTag(fmt.Sprintf("%s/%s", img.LogName(), stg.Name()), img.LogTagStyle(), func() error {
 			opts := phase.ImageBuildOptions
-			opts.TargetPlatform = img.TargetPlatform
+			opts.TargetPlatform = img.StageImagePlatform()
 			if err := stageImage.Builder.Build(ctx, opts); err != nil {
 				err = container_backend.SanitizeError(err)
 				return fmt.Errorf("error building stage %s: %w", stg.Name(), err)

@@ -814,16 +814,21 @@ sections:
             description:
               en: "The stage name after which to perform importing files. At present, only install and setup stages are supported"
               ru: "Выбор стадии импортирования файлов при сборке, после стадии install или setup"
+          - name: platform
+            value: "string"
+            description:
+              en: "The platform of the source image to copy from (e.g. `linux/amd64`). By default, the platform of the current image is used"
+              ru: "Платформа исходного образа, из которого копируются файлы (например, `linux/amd64`). По умолчанию используется платформа текущего образа"
           - name: add
             value: "string"
             description:
-              en: "The absolute file or folder path in source image for copying"
-              ru: "Абсолютный путь до файла или директории в выбранном образе"
+              en: "The absolute file or folder path in source image for copying. `${TARGETOS}`, `${TARGETARCH}`, `${TARGETVARIANT}` and `${TARGETPLATFORM}` are replaced with the platform of the current image"
+              ru: "Абсолютный путь до файла или директории в выбранном образе. `${TARGETOS}`, `${TARGETARCH}`, `${TARGETVARIANT}` и `${TARGETPLATFORM}` заменяются на платформу текущего образа"
           - name: to
             value: "string"
             description:
-              en: "The absolute path in destination image. In case of absence, destination path equals source path"
-              ru: "Абсолютный путь в конечном образе. По умолчанию соответствует пути add"
+              en: "The absolute path in destination image. In case of absence, destination path equals source path. Supports the same platform variables as `add`"
+              ru: "Абсолютный путь в конечном образе. По умолчанию соответствует пути add. Поддерживает те же переменные платформы, что и `add`"
           - name: owner
             value: "string"
             description:

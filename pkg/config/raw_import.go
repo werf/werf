@@ -7,10 +7,11 @@ import (
 )
 
 type rawImport struct {
-	From   string `yaml:"from,omitempty"`
-	Image  string `yaml:"image,omitempty"` // Deprecated: use `from` instead.
-	Before string `yaml:"before,omitempty"`
-	After  string `yaml:"after,omitempty"`
+	From     string `yaml:"from,omitempty"`
+	Image    string `yaml:"image,omitempty"` // Deprecated: use `from` instead.
+	Before   string `yaml:"before,omitempty"`
+	After    string `yaml:"after,omitempty"`
+	Platform string `yaml:"platform,omitempty"`
 
 	rawExport      `yaml:",inline"`
 	rawStapelImage *rawStapelImage `yaml:"-"` // parent
@@ -75,6 +76,7 @@ func (c *rawImport) toDirective() (imp *Import, err error) {
 
 	imp.Before = c.Before
 	imp.After = c.After
+	imp.Platform = c.Platform
 
 	imp.raw = c
 

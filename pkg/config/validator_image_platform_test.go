@@ -70,6 +70,56 @@ var _ = Describe("imagePlatformValidator", func() {
 				MatchError(`image="test-import" platform="linux/arm64" requires import image="app" platform="linux/arm64" which is not present in configuration`),
 			),
 
+			Entry("should validate successfully when import.platform selects a platform the source image is built for",
+				[]*rawStapelImage{
+					{
+						Images:   []string{"tool"},
+						Platform: []string{"linux/amd64"},
+					},
+					{
+						Images:   []string{"app"},
+						Platform: []string{"linux/amd64", "linux/arm64", "darwin/arm64"},
+						RawImport: []*rawImport{
+							{From: "tool", Platform: "linux/amd64"},
+						},
+					},
+				},
+				[]*rawImageFromDockerfile{},
+				BeNil(),
+			),
+			Entry("should return error when import.platform selects a platform the source image is not built for",
+				[]*rawStapelImage{
+					{
+						Images:   []string{"tool"},
+						Platform: []string{"linux/amd64"},
+					},
+					{
+						Images:   []string{"app"},
+						Platform: []string{"darwin/arm64"},
+						RawImport: []*rawImport{
+							{From: "tool", Platform: "linux/arm64"},
+						},
+					},
+				},
+				[]*rawImageFromDockerfile{},
+				MatchError(`image="app" platform="linux/arm64" requires import image="tool" platform="linux/arm64" which is not present in configuration`),
+			),
+			Entry("should skip import.platform check when the source image platforms are not declared in werf.yaml",
+				[]*rawStapelImage{
+					{
+						Images: []string{"tool"},
+					},
+					{
+						Images:   []string{"app"},
+						Platform: []string{"darwin/arm64"},
+						RawImport: []*rawImport{
+							{From: "tool", Platform: "linux/amd64"},
+						},
+					},
+				},
+				[]*rawImageFromDockerfile{},
+				BeNil(),
+			),
 			Entry("should validate successfully when import specified with import.from field and base image is external one",
 				[]*rawStapelImage{
 					{

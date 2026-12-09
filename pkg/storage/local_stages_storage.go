@@ -619,6 +619,10 @@ func (storage *LocalStagesStorage) MutateAndPushImage(ctx context.Context, src, 
 		}
 	}
 
+	if newConfig.Platform != "" && newConfig.Platform != stageImage.GetTargetPlatform() {
+		return fmt.Errorf("unable to label image %q with platform %q: the local stages storage keeps images of the %q platform only, use --repo", dest, newConfig.Platform, stageImage.GetTargetPlatform())
+	}
+
 	if mutator, ok := storage.ContainerBackend.(container_backend.NativeConfigMutator); ok {
 		err := mutator.MutateAndPushImageNative(ctx, src, dest, newConfig, stageImage.GetTargetPlatform())
 		if err == nil {

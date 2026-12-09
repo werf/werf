@@ -141,6 +141,11 @@ func (s *BaseStage) LogDetailedName() string {
 	return fmt.Sprintf("%s/%s", imageName, s.LogName())
 }
 
+// IsLinuxPlatform reports whether build containers can run for the platform.
+func IsLinuxPlatform(platform string) bool {
+	return strings.HasPrefix(platform, "linux/")
+}
+
 func (s *BaseStage) TargetPlatform() string {
 	return s.targetPlatform
 }

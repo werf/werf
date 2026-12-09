@@ -293,6 +293,9 @@ func (c *Conveyor) GetImportServer(ctx context.Context, targetPlatform, imageNam
 	if targetPlatform == "" {
 		panic("assertion: targetPlatform cannot be empty")
 	}
+	if !stage.IsLinuxPlatform(targetPlatform) {
+		return nil, fmt.Errorf("unable to import from image %q for the non-linux platform %q: its files cannot be read by a build container, set import platform to a linux platform", imageName, targetPlatform)
+	}
 	importServerName += fmt.Sprintf("[%s]", targetPlatform)
 
 	var pinnedSource string
@@ -1091,11 +1094,11 @@ func extractLegacyStageImage(stageImage *stage.StageImage) *container_backend.Le
 }
 
 func (c *Conveyor) GetOrCreateStageImage(name string, prevStageImage *stage.StageImage, stg stage.Interface, img *image.Image) *stage.StageImage {
-	if stageImage := c.GetStageImageByPlatform(name, img.TargetPlatform); stageImage != nil {
+	if stageImage := c.GetStageImageByPlatform(name, img.StageImagePlatform()); stageImage != nil {
 		return stageImage
 	}
 
-	i := container_backend.NewLegacyStageImage(extractLegacyStageImage(prevStageImage), name, c.ContainerBackend, img.TargetPlatform)
+	i := container_backend.NewLegacyStageImage(extractLegacyStageImage(prevStageImage), name, c.ContainerBackend, img.StageImagePlatform())
 
 	resolvePrevStageBaseImage := func(prevStageImage *stage.StageImage) string {
 		if prevStageImage == nil || prevStageImage.Image == nil {

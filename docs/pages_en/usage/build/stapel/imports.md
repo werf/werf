@@ -94,3 +94,30 @@ If `add` is a **file**, the outcome depends on the _destination image_:
 werf creates only the parent directory of `to`, so whether `to` itself exists is decided by the _destination image_ — pin the full file path when the difference matters.
 
 A trailing slash in `to` (anything other than `to: /`) is a configuration error and fails the build: write `to: /usr/sbin`, not `to: /usr/sbin/`.
+
+### Importing from another platform
+
+By default, each platform of a multi-platform image imports from the same platform of the _source image_. The `platform` parameter selects one platform of the _source image_ for all platforms of the _destination image_. In `add` and `to`, `${TARGETOS}`, `${TARGETARCH}`, `${TARGETVARIANT}` and `${TARGETPLATFORM}` are replaced with the platform of the _destination image_, so each platform picks its own file:
+
+```yaml
+image: opentofu
+from: golang:1.25
+platform: [linux/amd64]
+shell:
+  install:
+  - for p in linux/amd64 linux/arm64 darwin/arm64; do GOOS=${p%/*} GOARCH=${p#*/} go build -o /out/tofu-${p%/*}-${p#*/} ./cmd/tofu; done
+---
+image: base-opentofu
+from: scratch
+platform: [linux/amd64, linux/arm64, darwin/arm64]
+import:
+- from: opentofu
+  platform: linux/amd64
+  add: /out/tofu-${TARGETOS}-${TARGETARCH}
+  to: /opentofu
+  before: setup
+```
+
+werf publishes `base-opentofu` as one manifest list with all three platforms.
+
+An image for a non-linux platform, such as `darwin/arm64`, cannot run build containers. It must be built `from: scratch` without `shell` instructions: werf assembles it from imports and git on the platform of the build host and labels the result with the target platform. Such an image requires `--repo`, and other images cannot import from it.

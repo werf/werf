@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/containerd/containerd/platforms"
+	"github.com/samber/lo"
+
 	"github.com/werf/common-go/pkg/util"
 	"github.com/werf/werf/v3/pkg/config"
 	"github.com/werf/werf/v3/pkg/container_backend"
@@ -46,7 +49,7 @@ func getDependencies(imageBaseConfig *config.StapelImageBase, options *getImport
 
 func newDependenciesStage(imports []*config.Import, dependencies []*config.Dependency, name StageName, baseStageOptions *BaseStageOptions) *DependenciesStage {
 	s := &DependenciesStage{}
-	s.imports = imports
+	s.imports = resolveImportsTargetPlatformVars(imports, baseStageOptions.TargetPlatform)
 	s.dependencies = dependencies
 	s.BaseStage = NewBaseStage(name, baseStageOptions)
 	return s
@@ -61,7 +64,7 @@ type DependenciesStage struct {
 
 func (s *DependenciesStage) GetDependencies(ctx context.Context, c Conveyor, _ container_backend.ContainerBackend, _, _ *StageImage, _ container_backend.BuildContextArchiver) (string, error) {
 	return s.dependenciesDigest(func(importElm *config.Import) string {
-		return getSourceImageID(c, s.targetPlatform, importElm)
+		return getSourceImageID(c, importSourcePlatform(importElm, s.targetPlatform), importElm)
 	}, func(dep *config.Dependency) string {
 		return c.GetImageContentTagStageID(s.targetPlatform, dep.From)
 	}), nil
@@ -92,6 +95,9 @@ func (s *DependenciesStage) dependenciesDigest(importSourceID func(importElm *co
 		args = append(args, elm.Group, elm.Owner)
 		args = append(args, strings.Join(elm.IncludePaths, "///"))
 		args = append(args, strings.Join(elm.ExcludePaths, "///"))
+		if elm.Platform != "" {
+			args = append(args, "Platform", elm.Platform)
+		}
 	}
 
 	for _, dep := range s.dependencies {
@@ -112,7 +118,7 @@ func (s *DependenciesStage) prepareImageWithLegacyStapelBuilder(ctx context.Cont
 			var commands []string
 			for _, elm := range s.imports {
 				sourceImageName := getSourceImageName(elm)
-				srv, err := c.GetImportServer(ctx, s.targetPlatform, sourceImageName, elm.ExternalImage)
+				srv, err := c.GetImportServer(ctx, importSourcePlatform(elm, s.targetPlatform), sourceImageName, elm.ExternalImage)
 				if err != nil {
 					return nil, fmt.Errorf("get import server for image %q: %w", sourceImageName, err)
 				}
@@ -123,7 +129,7 @@ func (s *DependenciesStage) prepareImageWithLegacyStapelBuilder(ctx context.Cont
 	}
 	for _, elm := range s.imports {
 		sourceStageIDLabelKey := image.WerfImportSourceStageIDLabelPrefix + getImportID(elm)
-		sourceStageID := getSourceStageID(c, s.targetPlatform, elm)
+		sourceStageID := getSourceStageID(c, importSourcePlatform(elm, s.targetPlatform), elm)
 
 		imageServiceCommitChangeOptions.AddLabel(map[string]string{
 			sourceStageIDLabelKey: sourceStageID,
@@ -174,16 +180,16 @@ func (s *DependenciesStage) prepareImage(ctx context.Context, c Conveyor, cr con
 		if elm.ExternalImage {
 			sourceImageName = elm.From
 		} else {
-			sourceImageName = c.GetImageContentTagName(s.targetPlatform, getSourceImageName(elm))
+			sourceImageName = c.GetImageContentTagName(importSourcePlatform(elm, s.targetPlatform), getSourceImageName(elm))
 		}
 
 		sourceStageIDLabelKey := image.WerfImportSourceStageIDLabelPrefix + getImportID(elm)
-		sourceStageID := getSourceStageID(c, s.targetPlatform, elm)
+		sourceStageID := getSourceStageID(c, importSourcePlatform(elm, s.targetPlatform), elm)
 
 		stageImage.Builder.StapelStageBuilder().AddLabels(map[string]string{
 			sourceStageIDLabelKey: sourceStageID,
 		})
-		stageImage.Builder.StapelStageBuilder().AddDependencyImport(sourceImageName, elm.Add, elm.To, elm.IncludePaths, elm.ExcludePaths, elm.Owner, elm.Group)
+		stageImage.Builder.StapelStageBuilder().AddDependencyImport(sourceImageName, importSourcePlatform(elm, s.targetPlatform), elm.Add, elm.To, elm.IncludePaths, elm.ExcludePaths, elm.Owner, elm.Group)
 	}
 
 	for _, dep := range s.dependencies {
@@ -237,7 +243,7 @@ func getDependencyImportID(dependencyImport *config.DependencyImport) string {
 }
 
 func getImportID(importElm *config.Import) string {
-	return util.Sha256Hash(
+	args := []string{
 		"ImageName", importElm.From,
 		"After", importElm.After,
 		"Before", importElm.Before,
@@ -247,7 +253,56 @@ func getImportID(importElm *config.Import) string {
 		"Owner", importElm.Owner,
 		"IncludePaths", strings.Join(importElm.IncludePaths, "///"),
 		"ExcludePaths", strings.Join(importElm.ExcludePaths, "///"),
+	}
+	if importElm.Platform != "" {
+		args = append(args, "Platform", importElm.Platform)
+	}
+	return util.Sha256Hash(args...)
+}
+
+func importSourcePlatform(importElm *config.Import, targetPlatform string) string {
+	if importElm.Platform != "" {
+		return importElm.Platform
+	}
+	return targetPlatform
+}
+
+// resolveImportsTargetPlatformVars substitutes ${TARGETOS}, ${TARGETARCH}, ${TARGETVARIANT} and
+// ${TARGETPLATFORM} of the importing image in the add and to paths, so that one import selects a
+// per-platform file from a source image built for another platform.
+func resolveImportsTargetPlatformVars(imports []*config.Import, targetPlatform string) []*config.Import {
+	if !lo.SomeBy(imports, func(elm *config.Import) bool {
+		return strings.Contains(elm.Add, "${") || strings.Contains(elm.To, "${")
+	}) {
+		return imports
+	}
+
+	spec, err := platforms.Parse(targetPlatform)
+	if err != nil {
+		panic(fmt.Sprintf("assertion: target platform %q must be valid: %s", targetPlatform, err))
+	}
+
+	replacer := strings.NewReplacer(
+		"${TARGETOS}", spec.OS,
+		"${TARGETARCH}", spec.Architecture,
+		"${TARGETVARIANT}", spec.Variant,
+		"${TARGETPLATFORM}", targetPlatform,
 	)
+
+	return lo.Map(imports, func(elm *config.Import, _ int) *config.Import {
+		add, to := replacer.Replace(elm.Add), replacer.Replace(elm.To)
+		if add == elm.Add && to == elm.To {
+			return elm
+		}
+
+		exportBase := *elm.ExportBase
+		exportBase.Add, exportBase.To = add, to
+		export := *elm.Export
+		export.ExportBase = &exportBase
+		resolved := *elm
+		resolved.Export = &export
+		return &resolved
+	})
 }
 
 func getSourceStageID(c Conveyor, targetPlatform string, importElm *config.Import) string {

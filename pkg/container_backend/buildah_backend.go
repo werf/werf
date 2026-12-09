@@ -467,6 +467,31 @@ func (backend *BuildahBackend) applyRemoveData(ctx context.Context, container *c
 }
 
 func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, container *containerDesc, depImports []DependencyImportSpec, opts CommonOpts) error {
+	var platforms []string
+	importsByPlatform := map[string][]DependencyImportSpec{}
+	for _, imp := range depImports {
+		platform := imp.Platform
+		if platform == "" {
+			platform = opts.TargetPlatform
+		}
+		if _, ok := importsByPlatform[platform]; !ok {
+			platforms = append(platforms, platform)
+		}
+		importsByPlatform[platform] = append(importsByPlatform[platform], imp)
+	}
+
+	for _, platform := range platforms {
+		platformOpts := opts
+		platformOpts.TargetPlatform = platform
+		if err := backend.applyPlatformDependenciesImports(ctx, container, importsByPlatform[platform], platformOpts); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (backend *BuildahBackend) applyPlatformDependenciesImports(ctx context.Context, container *containerDesc, depImports []DependencyImportSpec, opts CommonOpts) error {
 	var depImages []string
 	for _, imp := range depImports {
 		if util.IsStringsContainValue(depImages, imp.ImageName) {

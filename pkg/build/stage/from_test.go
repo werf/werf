@@ -161,9 +161,9 @@ var _ = Describe("FromStage", func() {
 			Expect(err).To(MatchError("scratch from stage storage does not support manifest creation"))
 		})
 
-		It("creates manifest first and then mutates the same stage image reference", func(ctx SpecContext) {
-			stage := &FromStage{fromScratch: true, BaseStage: NewBaseStage(From, &BaseStageOptions{TargetPlatform: "linux/amd64"})}
-			stageImage := NewStageImage(NewContainerBackendStub(), "scratch-stage", newLegacyImageForFromScratchTests("scratch-stage"))
+		It("creates manifest of the stage image platform first and then mutates the same stage image reference", func(ctx SpecContext) {
+			stage := &FromStage{fromScratch: true, BaseStage: NewBaseStage(From, &BaseStageOptions{TargetPlatform: "darwin/arm64"})}
+			stageImage := NewStageImage(NewContainerBackendStub(), "scratch-stage", &legacyImageForFromScratchTests{name: "scratch-stage", targetPlatform: "linux/amd64"})
 			stageImage.Image.SetBuildServiceLabels(map[string]string{
 				"werf":                              "project",
 				"werf-stage-content-digest":         "digest",
@@ -242,6 +242,7 @@ func (s *scratchManifestStorageStub) MutateAndPushImage(_ context.Context, src, 
 
 type legacyImageForFromScratchTests struct {
 	name               string
+	targetPlatform     string
 	buildServiceLabels map[string]string
 	builtID            string
 }
@@ -252,7 +253,7 @@ func newLegacyImageForFromScratchTests(name string) *legacyImageForFromScratchTe
 
 func (i *legacyImageForFromScratchTests) Name() string               { return i.name }
 func (i *legacyImageForFromScratchTests) SetName(name string)        { i.name = name }
-func (i *legacyImageForFromScratchTests) GetTargetPlatform() string  { return "" }
+func (i *legacyImageForFromScratchTests) GetTargetPlatform() string  { return i.targetPlatform }
 func (i *legacyImageForFromScratchTests) Pull(context.Context) error { panic("unexpected call") }
 func (i *legacyImageForFromScratchTests) Push(context.Context) error { panic("unexpected call") }
 func (i *legacyImageForFromScratchTests) SetBuildServiceLabels(labels map[string]string) {

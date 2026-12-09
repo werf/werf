@@ -156,3 +156,26 @@ func TestImagesGraph_LevelsGroupsDiamondByLongestPath(t *testing.T) {
 	require.ElementsMatch(t, []*Image{left, right}, levels[1])
 	require.Equal(t, []*Image{top}, levels[2])
 }
+
+func TestBuildImagesGraph_ResolvesPlatformDependencyOnItsOwnPlatform(t *testing.T) {
+	tool := newTestImage(t, "linux/amd64", "tool")
+	appAmd := newTestImage(t, "linux/amd64", "app")
+	appDarwin := newTestImage(t, "darwin/arm64", "app")
+	appAmd.AddPlatformDependency("tool", "linux/amd64")
+	appDarwin.AddPlatformDependency("tool", "linux/amd64")
+
+	graph, err := BuildImagesGraph([]*Image{appDarwin, appAmd, tool})
+	require.NoError(t, err)
+	require.Equal(t, []*Image{tool}, graph.Dependencies(appAmd))
+	require.Equal(t, []*Image{tool}, graph.Dependencies(appDarwin))
+	require.ElementsMatch(t, []*Image{appAmd, appDarwin}, graph.Dependents(tool))
+}
+
+func TestBuildImagesGraph_ErrorsOnPlatformDependencyNotBuiltForThatPlatform(t *testing.T) {
+	tool := newTestImage(t, "linux/amd64", "tool")
+	app := newTestImage(t, "darwin/arm64", "app")
+	app.AddPlatformDependency("tool", "linux/arm64")
+
+	_, err := BuildImagesGraph([]*Image{tool, app})
+	require.ErrorContains(t, err, `image "app" (platform "darwin/arm64") imports image "tool" for platform "linux/arm64", which is not built for this platform (built for: linux/amd64)`)
+}

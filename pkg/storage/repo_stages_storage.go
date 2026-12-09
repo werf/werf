@@ -1208,7 +1208,11 @@ func (storage *RepoStagesStorage) PostManifest(ctx context.Context, ref string, 
 
 func (storage *RepoStagesStorage) MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface) error {
 	if err := storage.DockerRegistry.MutateAndPushImage(ctx, src, dest, api.WithConfigFileMutation(func(ctx context.Context, config *v1.ConfigFile) (*v1.ConfigFile, error) {
-		if targetPlatform := stageImage.GetTargetPlatform(); targetPlatform != "" {
+		targetPlatform := stageImage.GetTargetPlatform()
+		if newConfig.Platform != "" {
+			targetPlatform = newConfig.Platform
+		}
+		if targetPlatform != "" {
 			platformSpec, err := platforms.Parse(targetPlatform)
 			if err != nil {
 				return nil, fmt.Errorf("parse target platform %q: %w", targetPlatform, err)

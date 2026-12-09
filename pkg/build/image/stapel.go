@@ -55,6 +55,12 @@ func mapStapelConfigToImage(ctx context.Context, metaConfig *config.Meta, stapel
 		return nil, fmt.Errorf("unable to create image %q: %w", imageName, err)
 	}
 
+	if image.BuildsOnRuntimePlatform() {
+		if err := validateRuntimePlatformImage(imageBaseConfig, targetPlatform); err != nil {
+			return nil, fmt.Errorf("image %q: %w", imageName, err)
+		}
+	}
+
 	if err := initStages(ctx, image, metaConfig, stapelImageConfig, opts); err != nil {
 		return nil, err
 	}
@@ -124,8 +130,11 @@ func initStages(ctx context.Context, image *Image, metaConfig *config.Meta, stap
 		stages = append(stages, stage.NewGitLatestPatchStage(gitPatchStageOptions, baseStageOptions))
 	}
 
-	if imageBaseConfig.ImageSpec != nil {
+	switch {
+	case imageBaseConfig.ImageSpec != nil:
 		stages = appendIfExist(stages, stage.GenerateImageSpecStage(imageBaseConfig.ImageSpec, baseStageOptions))
+	case image.BuildsOnRuntimePlatform():
+		stages = appendIfExist(stages, stage.GenerateImageSpecStage(&config.ImageSpec{}, baseStageOptions))
 	}
 
 	if len(gitMappings) != 0 {
@@ -139,6 +148,20 @@ func initStages(ctx context.Context, image *Image, metaConfig *config.Meta, stap
 	}
 
 	image.SetStages(stages)
+
+	return nil
+}
+
+// validateRuntimePlatformImage rejects instructions that would have to run on the target platform: the
+// image is assembled on the runtime platform from imports and git only.
+func validateRuntimePlatformImage(imageBaseConfig *config.StapelImageBase, targetPlatform string) error {
+	if imageBaseConfig.From != "scratch" {
+		return fmt.Errorf("an image for the non-linux platform %q must be built `from: scratch`", targetPlatform)
+	}
+
+	if shell := imageBaseConfig.Shell; shell != nil && len(shell.BeforeInstall)+len(shell.Install)+len(shell.BeforeSetup)+len(shell.Setup) > 0 {
+		return fmt.Errorf("an image for the non-linux platform %q cannot have shell instructions: commands cannot run on this platform, build the files in an image for a linux platform and import them", targetPlatform)
+	}
 
 	return nil
 }

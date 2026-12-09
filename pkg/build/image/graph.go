@@ -72,6 +72,18 @@ func BuildImagesGraph(images []*Image) (*ImagesGraph, error) {
 			g.deps[img] = append(g.deps[img], depImg)
 			g.dependents[depImg] = append(g.dependents[depImg], img)
 		}
+
+		for _, dep := range img.GetPlatformDependencies() {
+			depImg, ok := byNameAndPlatform[imageGraphKey(dep.Name, dep.Platform)]
+			if !ok {
+				platforms := platformsByName[dep.Name]
+				sort.Strings(platforms)
+				return nil, fmt.Errorf("image %q (platform %q) imports image %q for platform %q, which is not built for this platform (built for: %s)", img.Name, img.TargetPlatform, dep.Name, dep.Platform, strings.Join(platforms, ", "))
+			}
+
+			g.deps[img] = append(g.deps[img], depImg)
+			g.dependents[depImg] = append(g.dependents[depImg], img)
+		}
 	}
 
 	nodes, err := topologicalSort(dedupedImages, g.deps)

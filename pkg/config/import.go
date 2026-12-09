@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+
+	"github.com/containerd/containerd/platforms"
 )
 
 type Import struct {
@@ -9,6 +11,7 @@ type Import struct {
 	From          string
 	Before        string
 	After         string
+	Platform      string
 	ExternalImage bool
 
 	raw *rawImport
@@ -34,6 +37,8 @@ func (c *Import) validate() error {
 		return newDetailedConfigError(fmt.Sprintf("invalid artifact stage `before: %s` for import: expected install or setup!", c.Before), c.raw, c.raw.rawStapelImage.doc)
 	case c.After != "" && checkInvalidRelation(c.After):
 		return newDetailedConfigError(fmt.Sprintf("invalid artifact stage `after: %s` for import: expected install or setup!", c.After), c.raw, c.raw.rawStapelImage.doc)
+	case c.Platform != "" && !isValidPlatform(c.Platform):
+		return newDetailedConfigError(fmt.Sprintf("invalid platform `platform: %s` for import: expected os/arch[/variant]!", c.Platform), c.raw, c.raw.rawStapelImage.doc)
 	case c.Add == "/" && len(c.IncludePaths) == 0:
 		return newDetailedConfigError("`add: '/'` requires not empty includePaths to interpret copy sources unambiguously", c.raw.rawOrigin.configSection(), c.raw.rawOrigin.doc())
 	default:
@@ -43,4 +48,9 @@ func (c *Import) validate() error {
 
 func checkInvalidRelation(rel string) bool {
 	return !(rel == "install" || rel == "setup")
+}
+
+func isValidPlatform(platform string) bool {
+	_, err := platforms.Parse(platform)
+	return err == nil
 }

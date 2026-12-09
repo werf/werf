@@ -94,3 +94,30 @@ import:
 werf создаёт только родительский каталог для `to`, поэтому существует ли сам `to`, определяет _образ назначения_ — когда разница важна, указывайте полный путь до файла.
 
 Завершающий слеш в `to` (всё, кроме `to: /`) — ошибка конфигурации, сборка падает: пишите `to: /usr/sbin`, а не `to: /usr/sbin/`.
+
+### Импорт из другой платформы
+
+По умолчанию каждая платформа мультиплатформенного образа импортирует из той же платформы _исходного образа_. Параметр `platform` выбирает одну платформу _исходного образа_ для всех платформ _образа назначения_. В `add` и `to` переменные `${TARGETOS}`, `${TARGETARCH}`, `${TARGETVARIANT}` и `${TARGETPLATFORM}` заменяются на платформу _образа назначения_, поэтому каждая платформа берёт свой файл:
+
+```yaml
+image: opentofu
+from: golang:1.25
+platform: [linux/amd64]
+shell:
+  install:
+  - for p in linux/amd64 linux/arm64 darwin/arm64; do GOOS=${p%/*} GOARCH=${p#*/} go build -o /out/tofu-${p%/*}-${p#*/} ./cmd/tofu; done
+---
+image: base-opentofu
+from: scratch
+platform: [linux/amd64, linux/arm64, darwin/arm64]
+import:
+- from: opentofu
+  platform: linux/amd64
+  add: /out/tofu-${TARGETOS}-${TARGETARCH}
+  to: /opentofu
+  before: setup
+```
+
+werf публикует `base-opentofu` одним manifest list со всеми тремя платформами.
+
+Образ для не-linux платформы, например `darwin/arm64`, не может запускать сборочные контейнеры. Он должен собираться `from: scratch` без инструкций `shell`: werf собирает его из импортов и git на платформе сборочного хоста и помечает результат целевой платформой. Такому образу нужен `--repo`, и другие образы не могут импортировать из него.
