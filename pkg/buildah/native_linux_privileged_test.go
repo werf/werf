@@ -54,11 +54,13 @@ var _ = Describe("buildah overlay storage reopen", func() {
 		Expect(os.WriteFile(filepath.Join(runRoot, overlayCheckFailureFileName), []byte("kernel does not support overlay fs"), 0o600)).To(Succeed())
 	})
 
-	installFuseOverlayfs := func() {
+	installFuseOverlayfs := func() string {
 		binDir := GinkgoT().TempDir()
+		path := filepath.Join(binDir, "fuse-overlayfs")
 		// A symlink, because a script is not executable on a noexec temp dir.
-		Expect(os.Symlink("/bin/sh", filepath.Join(binDir, "fuse-overlayfs"))).To(Succeed())
+		Expect(os.Symlink("/bin/sh", path)).To(Succeed())
 		GinkgoT().Setenv("PATH", binDir)
+		return path
 	}
 
 	captureLog := func() (context.Context, *bytes.Buffer) {
@@ -73,7 +75,7 @@ var _ = Describe("buildah overlay storage reopen", func() {
 	}
 
 	It("should reopen with a new store instance and name the configured mount program", func() {
-		installFuseOverlayfs()
+		binary := installFuseOverlayfs()
 
 		firstCtx, firstOutput := captureLog()
 		first, err := openNativeStorage(firstCtx, paths, StorageDriverOverlay)
@@ -87,6 +89,7 @@ var _ = Describe("buildah overlay storage reopen", func() {
 		second, err := openNativeStorage(secondCtx, paths, StorageDriverOverlay)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second).NotTo(BeIdenticalTo(first))
+		Expect(second.GraphOptions()).To(ContainElement("overlay.mount_program=" + binary))
 		closeStore(second)
 		Expect(secondOutput.String()).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
 		Expect(secondOutput.String()).To(ContainSubstring(rememberedReason))
