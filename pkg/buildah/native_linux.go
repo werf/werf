@@ -163,23 +163,12 @@ func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts Na
 		return nil, fmt.Errorf("unable to create dir %q: %w", b.RegistriesConfigDirPath, err)
 	}
 
-	rootlessUID := unshare.GetRootlessUID()
-	var mountProgramBefore mountProgramSnapshot
-	if *commonOpts.StorageDriver == StorageDriverOverlay {
-		// Taken before NewNativeStoreOptions, which probes and may write the flag.
-		storePaths, err := getNativeStorePaths(rootlessUID)
-		if err != nil {
-			return nil, fmt.Errorf("unable to initialize storage paths: %w", err)
-		}
-		mountProgramBefore = takeMountProgramSnapshot(storePaths.GraphRoot)
-	}
-
-	storeOpts, err := NewNativeStoreOptions(rootlessUID, *commonOpts.StorageDriver)
+	storePaths, err := getNativeStorePaths(unshare.GetRootlessUID())
 	if err != nil {
-		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
+		return nil, fmt.Errorf("unable to initialize storage paths: %w", err)
 	}
 
-	b.Store, err = openStorage(ctx, storeOpts, mountProgramBefore)
+	b.Store, err = openNativeStorage(ctx, storePaths, *commonOpts.StorageDriver)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get storage: %w", err)
 	}
@@ -1234,6 +1223,10 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 		return nil, err
 	}
 
+	return newNativeStoreOptions(paths, driver)
+}
+
+func newNativeStoreOptions(paths nativeStorePaths, driver StorageDriver) (*thirdparty.StoreOptions, error) {
 	var graphDriverOptions []string
 	if driver == StorageDriverOverlay {
 		supportsNative, err := overlay.SupportsNativeOverlay(paths.GraphRoot, paths.RunRoot)
@@ -1278,6 +1271,21 @@ func takeMountProgramSnapshot(graphRoot string) mountProgramSnapshot {
 
 func overlayDriverHome(graphRoot string) string {
 	return filepath.Join(graphRoot, string(StorageDriverOverlay))
+}
+
+func openNativeStorage(ctx context.Context, paths nativeStorePaths, driver StorageDriver) (storage.Store, error) {
+	var mountProgramBefore mountProgramSnapshot
+	if driver == StorageDriverOverlay {
+		// Taken before newNativeStoreOptions, which probes and may write the flag.
+		mountProgramBefore = takeMountProgramSnapshot(paths.GraphRoot)
+	}
+
+	storeOpts, err := newNativeStoreOptions(paths, driver)
+	if err != nil {
+		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
+	}
+
+	return openStorage(ctx, storeOpts, mountProgramBefore)
 }
 
 func openStorage(ctx context.Context, storeOpts *thirdparty.StoreOptions, mountProgramBefore mountProgramSnapshot) (storage.Store, error) {
@@ -1433,7 +1441,7 @@ func formatFuseOverlayfsWarning(usage fuseOverlayfsUsage) string {
 	case usage.CachedCheckFailure != "":
 		warning += "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
 	default:
-		return warning + "Native OverlayFS is not supported for the storage directory."
+		return strings.TrimSuffix(warning, "\n")
 	}
 
 	warning += fmt.Sprintf(" To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to %s itself, not to its subdirectories.", usage.GraphRoot)

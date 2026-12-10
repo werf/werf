@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/containers/storage"
 	graphdriver "github.com/containers/storage/drivers"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -17,14 +18,16 @@ import (
 	"github.com/werf/werf/v2/pkg/buildah/thirdparty"
 )
 
-// Needs CAP_SYS_ADMIN and root-owned directories. Run: ginkgo -tags=buildah_privileged ./pkg/buildah
+// Requires CAP_SYS_ADMIN: run in a container started with --privileged, as root:
+// TASK_X_REMOTE_TASKFILES=1 task test:unit paths=./pkg/buildah -- -tags="dfrunsecurity dfrunnetwork dfrunmount dfssh containers_image_openpgp osusergo exclude_graphdriver_devicemapper netgo no_devmapper static_build cni buildah_privileged"
 var _ = Describe("buildah overlay storage reopen", func() {
 	const (
-		rememberedReason  = "The storage was configured to use a mount program before and keeps using it."
-		unsupportedReason = "Native OverlayFS is not supported for the storage directory."
+		rememberedReason = "The storage was configured to use a mount program before and keeps using it."
+		cachedReason     = "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
 	)
 
-	var graphRoot, driverHome, runRoot string
+	var graphRoot, runRoot string
+	var paths nativeStorePaths
 
 	newNonOverlayfsDir := func() string {
 		if _, err := os.Stat("/dev/shm"); err != nil {
@@ -45,18 +48,17 @@ var _ = Describe("buildah overlay storage reopen", func() {
 
 	BeforeEach(func() {
 		graphRoot = newNonOverlayfsDir()
-		driverHome = overlayDriverHome(graphRoot)
-		Expect(os.MkdirAll(driverHome, 0o700)).To(Succeed())
 		runRoot = newNonOverlayfsDir()
+		paths = nativeStorePaths{RunRoot: runRoot, GraphRoot: graphRoot}
+		// A recorded failed check makes werf's own probe choose fuse-overlayfs on any host.
+		Expect(os.WriteFile(filepath.Join(runRoot, overlayCheckFailureFileName), []byte("kernel does not support overlay fs"), 0o600)).To(Succeed())
 	})
 
-	installFuseOverlayfs := func() string {
+	installFuseOverlayfs := func() {
 		binDir := GinkgoT().TempDir()
-		path := filepath.Join(binDir, "fuse-overlayfs")
 		// A symlink, because a script is not executable on a noexec temp dir.
-		Expect(os.Symlink("/bin/sh", path)).To(Succeed())
+		Expect(os.Symlink("/bin/sh", filepath.Join(binDir, "fuse-overlayfs"))).To(Succeed())
 		GinkgoT().Setenv("PATH", binDir)
-		return path
 	}
 
 	captureLog := func() (context.Context, *bytes.Buffer) {
@@ -64,40 +66,36 @@ var _ = Describe("buildah overlay storage reopen", func() {
 		return logboek.NewContext(context.Background(), logboek.NewLogger(output, output)), output
 	}
 
-	openWithMountProgram := func(ctx context.Context, before mountProgramSnapshot, binary string) {
-		store, err := openStorage(ctx, &thirdparty.StoreOptions{
-			RunRoot:         runRoot,
-			GraphRoot:       graphRoot,
-			GraphDriverName: string(StorageDriverOverlay),
-			GraphDriverOptions: []string{
-				"overlay.mount_program=" + binary,
-				"overlay.skip_mount_home=true",
-			},
-		}, before)
+	closeStore := func(store storage.Store) {
+		_, err := store.Shutdown(false)
 		Expect(err).NotTo(HaveOccurred())
-
-		_, err = store.Shutdown(false)
-		Expect(err).NotTo(HaveOccurred())
+		store.Free()
 	}
 
-	It("should warn on every open and name previous usage only from the second open", func() {
-		binary := installFuseOverlayfs()
+	It("should reopen with a new store instance and name the configured mount program", func() {
+		installFuseOverlayfs()
 
 		firstCtx, firstOutput := captureLog()
-		openWithMountProgram(firstCtx, takeMountProgramSnapshot(graphRoot), binary)
+		first, err := openNativeStorage(firstCtx, paths, StorageDriverOverlay)
+		Expect(err).NotTo(HaveOccurred())
+		closeStore(first)
 		Expect(firstOutput.String()).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
-		Expect(firstOutput.String()).To(ContainSubstring(unsupportedReason))
+		Expect(firstOutput.String()).To(ContainSubstring(cachedReason))
 		Expect(firstOutput.String()).NotTo(ContainSubstring(rememberedReason))
 
 		secondCtx, secondOutput := captureLog()
-		openWithMountProgram(secondCtx, takeMountProgramSnapshot(graphRoot), binary)
+		second, err := openNativeStorage(secondCtx, paths, StorageDriverOverlay)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second).NotTo(BeIdenticalTo(first))
+		closeStore(second)
 		Expect(secondOutput.String()).To(ContainSubstring("WARNING! Buildah storage " + graphRoot))
 		Expect(secondOutput.String()).To(ContainSubstring(rememberedReason))
 	})
 
 	It("should stay silent for the vfs driver", func() {
-		flagPath := filepath.Join(driverHome, mountProgramFlagFileName)
-		Expect(os.WriteFile(flagPath, []byte("true"), 0o600)).To(Succeed())
+		driverHome := overlayDriverHome(graphRoot)
+		Expect(os.MkdirAll(driverHome, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(driverHome, mountProgramFlagFileName), []byte("true"), 0o600)).To(Succeed())
 		installFuseOverlayfs()
 		ctx, output := captureLog()
 
@@ -107,18 +105,21 @@ var _ = Describe("buildah overlay storage reopen", func() {
 			GraphDriverName: string(StorageDriverVFS),
 		}, takeMountProgramSnapshot(graphRoot))
 		Expect(err).NotTo(HaveOccurred())
-		_, err = store.Shutdown(false)
-		Expect(err).NotTo(HaveOccurred())
+		closeStore(store)
 
 		Expect(output.String()).To(BeEmpty())
 	})
 
 	It("should open the storage and stay silent when the flag cannot be understood", func() {
+		driverHome := overlayDriverHome(graphRoot)
+		Expect(os.MkdirAll(driverHome, 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(driverHome, mountProgramFlagFileName), []byte("yes"), 0o600)).To(Succeed())
-		binary := installFuseOverlayfs()
+		installFuseOverlayfs()
 		ctx, output := captureLog()
 
-		openWithMountProgram(ctx, takeMountProgramSnapshot(graphRoot), binary)
+		store, err := openNativeStorage(ctx, paths, StorageDriverOverlay)
+		Expect(err).NotTo(HaveOccurred())
+		closeStore(store)
 
 		Expect(output.String()).To(BeEmpty())
 	})

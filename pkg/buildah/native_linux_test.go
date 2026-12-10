@@ -725,7 +725,6 @@ location = "dropin-mirror.example.com"
 			nonRootReason      = "The pinned version of Storage skips the native OverlayFS check when the effective UID is not 0 at the time of the check."
 			rememberedReason   = "The storage was configured to use a mount program before and keeps using it."
 			cachedReason       = "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
-			unsupportedReason  = "Native OverlayFS is not supported for the storage directory."
 			newStorageAdvice   = " To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to %s itself, not to its subdirectories."
 			newContainerAdvice = " Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in %s and is not repeated until then."
 			keepStorageAdvice  = " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
@@ -851,13 +850,13 @@ location = "dropin-mirror.example.com"
 					}
 					expected += keepStorageAdvice
 				}
-				Expect(warning).To(Equal(expected))
+				Expect(warning).To(Equal(strings.TrimSuffix(expected, "\n")))
 			},
 			Entry("the storage was configured to use a mount program before", mountProgramSnapshot{Remembered: true}, "", rememberedReason, true),
 			Entry("previous usage is named before a cached failure", mountProgramSnapshot{Remembered: true}, "overlay-false", rememberedReason, true),
 			Entry("a failed check cached by werf", mountProgramSnapshot{}, "overlay-false", cachedReason, true),
 			Entry("a failed check cached by the driver", mountProgramSnapshot{}, "overlay/overlay-false", cachedReason, true),
-			Entry("no known reason gets no advice", mountProgramSnapshot{}, "", unsupportedReason, false),
+			Entry("an unknown reason names only fuse-overlayfs", mountProgramSnapshot{}, "", "", false),
 			Entry("the non-root EUID reason is named without advice", mountProgramSnapshot{Remembered: true, NonRootEUID: true}, "overlay-false", nonRootReason, false),
 		)
 
