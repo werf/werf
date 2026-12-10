@@ -60,7 +60,7 @@ werf can use either the `overlay` or `vfs` storage driver:
 
 In general, the default driver (`overlay`) should suffice. The storage driver can be specified using the environment variable `WERF_BUILDAH_STORAGE_DRIVER`.
 
-With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integrated OverlayFS is not available for the storage directory. The most common reason is a storage directory located on overlayfs, for example on the root filesystem of a container. fuse-overlayfs makes builds noticeably slower and requires the `/dev/fuse` device. When it is in use, werf prints a warning with the reason.
+With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integrated OverlayFS is not available for the storage directory. The most common reason is a storage directory located on overlayfs, for example on the root filesystem of a container. fuse-overlayfs makes builds noticeably slower and requires the `/dev/fuse` device. When it is in use, werf prints a warning about choosing fuse-overlayfs and gives the reason only if it can be determined.
 
 To use kernel-integrated OverlayFS when running werf in a container, mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. If the effective UID is not 0 at the time of the check, the pinned version of Storage skips the native OverlayFS check, so a new volume does not change the driver. Inside a user namespace the effective UID can be 0, and the check runs.
 
