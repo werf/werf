@@ -65,6 +65,11 @@ werf bundle publish [IMAGE_NAME...] [options]
             Use specified path to the local backend (Docker or Buildah) storage to check backend    
             storage volume usage while performing garbage collection of local backend images        
             (detect local backend storage path by default or use $WERF_BACKEND_STORAGE_PATH)
+      --bake-service-values=false
+            Also merge the service values (images, repo, env, commit) into values.yaml of the       
+            published chart, for Helm, Argo CD, Flux and other tools that don`t read .werf-data,    
+            also when the chart is a dependency of another chart ($WERF_BAKE_SERVICE_VALUES or      
+            false by default)
       --build-report-operations=true
             Collect low-level operations statistics for the whole command run: add Operations,      
             StageCache and RegistryCache sections to the build report and print operations summary  
