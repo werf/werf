@@ -1261,18 +1261,18 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 }
 
 type mountProgramSnapshot struct {
-	Remembered bool
-	Err        error
-	Rootless   bool
+	Remembered  bool
+	Err         error
+	NonRootEUID bool
 }
 
 func takeMountProgramSnapshot(graphRoot string) mountProgramSnapshot {
 	remembered, err := hasMountProgramFlag(graphRoot, overlayDriverHome(graphRoot))
 
 	return mountProgramSnapshot{
-		Remembered: remembered,
-		Err:        err,
-		Rootless:   os.Geteuid() != 0,
+		Remembered:  remembered,
+		Err:         err,
+		NonRootEUID: os.Geteuid() != 0,
 	}
 }
 
@@ -1286,14 +1286,16 @@ func openStorage(ctx context.Context, storeOpts *thirdparty.StoreOptions, mountP
 		return nil, err
 	}
 
-	if storeOpts.GraphDriverName == string(StorageDriverOverlay) {
-		warnAboutFuseOverlayfs(ctx, store.GraphRoot(), store.RunRoot(), storeOpts.GraphDriverOptions, mountProgramBefore)
-	}
+	warnAboutFuseOverlayfs(ctx, storeOpts.GraphDriverName, store.GraphRoot(), store.RunRoot(), storeOpts.GraphDriverOptions, mountProgramBefore)
 
 	return store, nil
 }
 
-func warnAboutFuseOverlayfs(ctx context.Context, graphRoot, runRoot string, driverOpts []string, mountProgramBefore mountProgramSnapshot) {
+func warnAboutFuseOverlayfs(ctx context.Context, driverName, graphRoot, runRoot string, driverOpts []string, mountProgramBefore mountProgramSnapshot) {
+	if driverName != string(StorageDriverOverlay) {
+		return
+	}
+
 	warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, driverOpts, mountProgramBefore)
 	if err != nil {
 		logboek.Context(ctx).Debug().LogF("Unable to check Buildah storage for fuse-overlayfs usage: %s\n", err)
@@ -1329,7 +1331,7 @@ func getFuseOverlayfsWarning(graphRoot, runRoot string, driverOpts []string, mou
 		DirOnOverlayfs:         dirOnOverlayfs,
 		MountProgramRemembered: mountProgramBefore.Remembered,
 		CachedCheckFailure:     findCachedOverlayCheckFailure(runRoot),
-		Rootless:               mountProgramBefore.Rootless,
+		NonRootEUID:            mountProgramBefore.NonRootEUID,
 	}), nil
 }
 
@@ -1415,19 +1417,19 @@ type fuseOverlayfsUsage struct {
 	MountProgramRemembered bool
 	// Path of the cache file, empty when there is none.
 	CachedCheckFailure string
-	Rootless           bool
+	NonRootEUID        bool
 }
 
 func formatFuseOverlayfsWarning(usage fuseOverlayfsUsage) string {
 	warning := fmt.Sprintf("Buildah storage %s uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n", usage.GraphRoot)
 
 	switch {
-	case usage.Rootless:
-		return warning + "The pinned version of Storage skips the native OverlayFS check for a process without root privileges."
+	case usage.NonRootEUID:
+		return warning + "The pinned version of Storage skips the native OverlayFS check when the effective UID is not 0 at the time of the check."
 	case usage.DirOnOverlayfs != "":
 		warning += fmt.Sprintf("%s is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work.", usage.DirOnOverlayfs)
 	case usage.MountProgramRemembered:
-		warning += "The storage was used with fuse-overlayfs before and keeps using it."
+		warning += "The storage was configured to use a mount program before and keeps using it."
 	case usage.CachedCheckFailure != "":
 		warning += "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
 	default:
