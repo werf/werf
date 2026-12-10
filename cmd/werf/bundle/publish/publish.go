@@ -12,6 +12,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 
+	"github.com/werf/common-go/pkg/util"
 	"github.com/werf/logboek"
 	"github.com/werf/nelm/v2/pkg/action"
 	nelmcommon "github.com/werf/nelm/v2/pkg/common"
@@ -34,7 +35,8 @@ import (
 )
 
 var cmdData struct {
-	Tag string
+	BakeServiceValues bool
+	Tag               string
 }
 
 var commonCmdData common.CmdData
@@ -139,6 +141,8 @@ func NewCmd(ctx context.Context) *cobra.Command {
 	common.SetupAddAnnotations(&commonCmdData, cmd)
 	common.SetupAddLabels(&commonCmdData, cmd)
 	commonCmdData.SetupSkipDependenciesRepoRefresh(cmd)
+
+	cmd.Flags().BoolVarP(&cmdData.BakeServiceValues, "bake-service-values", "", util.GetBoolEnvironmentDefaultFalse("WERF_BAKE_SERVICE_VALUES"), "Also merge the service values (images, repo, env, commit) into values.yaml of the published chart, for Helm, Argo CD, Flux and other tools that don't read .werf-data, also when the chart is a dependency of another chart ($WERF_BAKE_SERVICE_VALUES or false by default)")
 
 	defaultTag := os.Getenv("WERF_TAG")
 	if defaultTag == "" {
@@ -412,6 +416,7 @@ func newChartPackOptions(ctx context.Context, werfConfig *config.WerfConfig, ser
 		ValuesOptions:              commonCmdData.ValuesOptions,
 
 		AppVersion:                 common.GetHelmChartConfigAppVersion(werfConfig),
+		BakeExtraValues:            cmdData.BakeServiceValues,
 		ChartRepoSkipUpdate:        commonCmdData.ChartRepoSkipUpdate,
 		ContentCache:               helm.Settings.ContentCache,
 		DefaultChartAPIVersion:     chart.APIVersionV2,
