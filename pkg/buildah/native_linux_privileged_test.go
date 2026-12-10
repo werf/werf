@@ -50,8 +50,11 @@ var _ = Describe("buildah overlay storage reopen", func() {
 		graphRoot = newNonOverlayfsDir()
 		runRoot = newNonOverlayfsDir()
 		paths = nativeStorePaths{RunRoot: runRoot, GraphRoot: graphRoot}
-		// A recorded failed check makes werf's own probe choose fuse-overlayfs on any host.
-		Expect(os.WriteFile(filepath.Join(runRoot, overlayCheckFailureFileName), []byte("kernel does not support overlay fs"), 0o600)).To(Succeed())
+		// Recorded in both run root directories, so the driver also falls back to fuse-overlayfs on its own.
+		for _, dir := range []string{runRoot, filepath.Join(runRoot, string(StorageDriverOverlay))} {
+			Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, overlayCheckFailureFileName), []byte("kernel does not support overlay fs"), 0o600)).To(Succeed())
+		}
 	})
 
 	installFuseOverlayfs := func() string {
