@@ -60,6 +60,14 @@ werf can use either the `overlay` or `vfs` storage driver:
 
 In general, the default driver (`overlay`) should suffice. The storage driver can be specified using the environment variable `WERF_BUILDAH_STORAGE_DRIVER`.
 
+With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integrated OverlayFS is not available for the storage directory. The most common reason is a storage directory located on overlayfs, for example on the root filesystem of a container. fuse-overlayfs makes builds noticeably slower and requires the `/dev/fuse` device. When it is in use, werf prints a warning about choosing fuse-overlayfs and gives the reason only if it can be determined.
+
+To use kernel-integrated OverlayFS when running werf in a container, mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. If the effective UID is not 0 at the time of the check, the pinned version of Storage skips the native OverlayFS check, so a new volume does not change the driver. Inside a user namespace the effective UID can be 0, and the check runs.
+
+The storage remembers that it was configured to use a mount program and keeps using it, even where kernel-integrated OverlayFS is available, for example on a persistent volume. To switch, start with a new empty storage: mount a new empty volume to the storage directory itself, not to its subdirectories. Images and containers of the old storage are not carried over, so keep the old storage until they are no longer needed.
+
+If the kernel-integrated OverlayFS check has already failed in the current container, the new storage must also come with a new container: the failed check is cached in the run root (`/run/containers/storage` for root) and is not repeated for another storage directory until the container is recreated or, on a host, until a reboot. The warning says when this is the case.
+
 ### Ulimits
 
 By default, Buildah mode in werf inherits the system ulimits when launching build containers. Users can override these parameters using the `WERF_BUILDAH_ULIMIT` environment variable.
