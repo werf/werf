@@ -44,7 +44,7 @@ You can publish the bundle to the OCI repository as follows:
 
 ## What the published chart contains
 
-The chart directory is published as is: werf does not merge anything into `values.yaml`, and `secret-values.yaml` and the `secret/` directory of the chart stay where they are, encrypted. werf changes only the following fields in `Chart.yaml`, keeping the rest of the file, comments and key order included:
+The chart directory is published as is: werf does not merge anything into `values.yaml` unless `--bake-service-values` is passed (see [Service values in values.yaml](#service-values-in-valuesyaml)), and `secret-values.yaml` and the `secret/` directory of the chart stay where they are, encrypted. werf changes only the following fields in `Chart.yaml`, keeping the rest of the file, comments and key order included:
 
 * `name` — the last path component of the repository (see [Chart name and version](#chart-name-and-version));
 * `version` — the version derived from the tag;
@@ -163,7 +163,7 @@ The `--secret-values` of `werf bundle publish` are decrypted at apply time and s
 
 `werf bundle publish` records the release name and Namespace resolved the same way as `werf converge` resolves them for the given `--env`. `werf bundle apply`, `werf bundle plan` and `werf bundle render` use them for `--release` and `--namespace` that are not passed, also when `--env` is not passed. If you pass a non-empty `--env` that differs from the one used at publish time, the recorded ones are not used and both `--release` and `--namespace` are required.
 
-The one known difference from `werf converge` is `.Chart.Name` and `.Chart.Version`: under `werf converge` templates get the project name and the version from `Chart.yaml` (`1.0.0` by default), under `werf bundle apply` they get the repository name and the version derived from the tag. A label such as {% raw %}`helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}`{% endraw %} therefore differs, and moving a release from `werf converge` to `werf bundle apply` restarts its Pods once.
+The one known difference from `werf converge` is `.Chart.Name` and `.Chart.Version`: under `werf converge` templates get the project name and the version from `Chart.yaml` (`1.0.0` by default), under `werf bundle apply` they get the repository name and the version derived from the tag. A label such as {% raw %}`helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}`{% endraw %} therefore differs, and moving a release from `werf converge` to `werf bundle apply` restarts its Pods once. A chart published with `--bake-service-values` differs also in deploy-time options that remove service values, see [Service values in values.yaml](#service-values-in-valuesyaml).
 
 `werf converge`, `werf plan`, `werf render` and `werf lint` also use `.werf-data/` if they find it in the chart directory (for example, when `.helm` contains an unpacked published chart): its values, annotations and labels are applied below the options of the command.
 
@@ -197,7 +197,7 @@ A published chart can be downloaded, changed and published again without the app
    nelm chart upload mybundle-1.0.0.tgz oci://example.org/bundles
    ```
 
-`nelm chart pack` keeps the version from `Chart.yaml` unless `--chart-version` is passed, and saves the archive to the current directory unless `--destination` is passed. The `--values`, `--secret-values`, `--set*`, `--set-root-json` and `--patches` options of `nelm chart pack` are added on top of the ones stored in `.werf-data/`, as if they were appended to the original `werf bundle publish` command line: the values files are merged over the stored ones, and the `--set*`, `--set-root-json` and `--patches` options are appended to the stored ones. The `--no-default-values`, `--no-default-secret-values` and `--no-default-patches` options set the stored switches, but can't clear them. The `--reset-values` option drops everything stored in `.werf-data/` before applying the options of this pack. To remove a single stored option, edit `.werf-data/` and pack the chart. When removing a stored values file (`.werf-data/values.yaml`, `.werf-data/secret-values.yaml` or `.werf-data/extra-values.yaml`), also remove its flag from the `values` section of `.werf-data/metadata.yaml` (`values: true`, `secretValues: true` or `extraValues: true`), otherwise packing and deploying the chart fail with an error such as `.werf-data/metadata.yaml: values: true does not match the presence of values.yaml`. `nelm chart pack` does not need the secret key.
+`nelm chart pack` keeps the version from `Chart.yaml` unless `--chart-version` is passed, and saves the archive to the current directory unless `--destination` is passed. The `--values`, `--secret-values`, `--set*`, `--set-root-json` and `--patches` options of `nelm chart pack` are added on top of the ones stored in `.werf-data/`, as if they were appended to the original `werf bundle publish` command line: the values files are merged over the stored ones, and the `--set*`, `--set-root-json` and `--patches` options are appended to the stored ones. The `--no-default-values`, `--no-default-secret-values` and `--no-default-patches` options set the stored switches, but can't clear them. The `--reset-values` option drops everything stored in `.werf-data/` before applying the options of this pack. To remove a single stored option, edit `.werf-data/` and pack the chart. When removing a stored values file (`.werf-data/values.yaml`, `.werf-data/secret-values.yaml` or `.werf-data/extra-values.yaml`), also remove its flag from the `values` section of `.werf-data/metadata.yaml` (`values: true`, `secretValues: true` or `extraValues: true`), otherwise packing and deploying the chart fail with an error such as `.werf-data/metadata.yaml: values: true does not match the presence of values.yaml`. `nelm chart pack` does not need the secret key. The service values merged into `values.yaml` by `werf bundle publish --bake-service-values` are part of the chart's own `values.yaml` for `nelm chart pack`, even with `--reset-values`: when changing `.werf-data/extra-values.yaml` of such a chart, change them in `values.yaml` too, or publish the chart again.
 
 A TypeScript chart is rebuilt when packed, which requires network access to download its modules. To reuse the bundled TypeScript code of the downloaded chart instead, pass `--ts-no-rebuild`.
 
@@ -217,7 +217,7 @@ werf bundle copy --from example.org/bundles/mybundle:v1.0.0 --to example.org/bun
 
 ## Copying the bundle to a different repository
 
-The `werf bundle copy` command provides a convenient way to copy the bundle to another repository. Besides copying the chart and its related images, this command regenerates the image references in `.werf-data/extra-values.yaml` and in the `helm.sh/images` annotation for the destination repository.
+The `werf bundle copy` command provides a convenient way to copy the bundle to another repository. Besides copying the chart and its related images, this command regenerates the image references in `.werf-data/extra-values.yaml`, in the `helm.sh/images` annotation and, for a chart published with `--bake-service-values`, in `values.yaml` for the destination repository.
 
 Example:
 
@@ -225,7 +225,7 @@ Example:
 werf bundle copy --from example.org/bundles/mybundle:v1.0.0 --to other.example.org/bundles/mybundle:v1.0.0
 ```
 
-The images are copied by digest, multi-platform images with all their platforms. The images of charts with `.werf-data/` included as dependent charts, at any depth, are copied too, and their `helm.sh/images` annotations and `.werf-data/extra-values.yaml` are rewritten for the destination repository. A bundle published by werf 3.12 or older and included as a dependent chart has no `.werf-data/`: its images are not copied and its values are not rewritten.
+The images are copied by digest, multi-platform images with all their platforms. The images of charts with `.werf-data/` included as dependent charts, at any depth, are copied too, and their `helm.sh/images` annotations, `.werf-data/extra-values.yaml` and, if published with `--bake-service-values`, `values.yaml` are rewritten for the destination repository. A bundle published by werf 3.12 or older and included as a dependent chart has no `.werf-data/`: its images are not copied and its values are not rewritten.
 
 A bundle published by werf 3.12 or older has no `.werf-data/`: its images are taken from the `werf.image` values, and the `werf.image`, `werf.repo` and `global.werf` values in its `values.yaml` are rewritten for the destination repository.
 
@@ -265,7 +265,21 @@ Archives written by werf 3.12 and older (`chart.tar.gz` and `images/*.tar.gz` in
 
 Helm, Argo CD and Flux install the published chart with its own `values.yaml` and the values they are given at install time. They do not read `.werf-data/` by themselves, so the image references and the values passed to `werf bundle publish` are missing: templates that use `.Values.werf.image.*` or `.Values.global.werf.images.*` render empty references.
 
-> **Note**: charts published by werf 3.12 and earlier merged the image references and the `--values` and `--set*` options of `werf bundle publish` into `values.yaml`. The new charts do not, so a Helm, Argo CD or Flux deployment of a newly published chart needs the values files below.
+> **Note**: charts published by werf 3.12 and earlier merged the image references and the `--values` and `--set*` options of `werf bundle publish` into `values.yaml`. The new charts do not, so a Helm, Argo CD or Flux deployment of a newly published chart needs the `--bake-service-values` option or the values files below.
+
+### Service values in values.yaml
+
+With `--bake-service-values`, `werf bundle publish` also merges the service values, the contents of `.werf-data/extra-values.yaml` (the image references, the repository, the environment and the commit), into `values.yaml` of the published chart. Helm, Argo CD and Flux then get the image references without extra values files, also when the chart is a dependent chart of a chart they deploy: each dependent chart published with the option carries its own image references. werf and Nelm keep reading `.werf-data/`, so werf deploys the chart the same way with and without the option, and `werf bundle copy` rewrites the image references in both places. The exception are deploy-time options that remove service values: like the chart's own values in Helm, the merged ones fill in the keys left out by a replaced map, such as `--set-json 'werf.image={"app":"..."}'`, and a key set to `null` is removed rather than kept as `null`.
+
+```shell
+werf bundle publish --repo example.org/bundles/mybundle --bake-service-values
+```
+
+The option does not merge the `--values`, `--set*` and `--secret-values` options of `werf bundle publish` into `values.yaml`. The `--values` are in `.werf-data/values.yaml`, which you can pass as shown below, followed by `.werf-data/extra-values.yaml`, so that the service values win over the `--values` as they do in werf. The `--set*` options and secrets stay unavailable. If `values.schema.json` of the chart rejects unknown keys, it must allow the `werf` and `global.werf` keys: otherwise publishing succeeds, but deploying the chart fails the schema validation in werf as well as in Helm.
+
+`werf bundle copy` rewrites the image references in `values.yaml` only if it still holds every value of `.werf-data/extra-values.yaml` unchanged. A chart published with the option and copied with an older werf version has the source references in `values.yaml`: publish it again.
+
+### Values files
 
 `.werf-data/values.yaml` (the `--values` of `werf bundle publish`) and `.werf-data/extra-values.yaml` (the image references and other werf auxiliary parameters) are plain YAML files inside the chart, so you can pass them as values files. `werf bundle publish` always writes `.werf-data/extra-values.yaml`, but `.werf-data/values.yaml` only when it gets `--values`: either list only the files the chart has, or tell Flux and Argo CD to skip missing files, as below.
 
@@ -312,7 +326,7 @@ The following stays unavailable with Helm, Argo CD and Flux even with these valu
 * the annotations and labels of `werf bundle publish`;
 * `--disable-default-values` of `werf bundle publish`: Helm still uses `values.yaml` of the chart;
 * resources generated by TypeScript: Helm does not run `ts/`;
-* everything from `.werf-data/` when the werf-published chart is a dependent chart of a chart deployed by Helm, Argo CD or Flux.
+* everything from `.werf-data/` when the werf-published chart is a dependent chart of a chart deployed by Helm, Argo CD or Flux, except the service values merged into `values.yaml` with `--bake-service-values`.
 
 Helm puts `.werf-data/` into `.Files` and saves it in the release together with the rest of the chart (`.werf-data/secret-values.yaml` stays encrypted). Templates that read all chart files, e.g. with `.Files.Glob "**"`, get the `.werf-data/` files too.
 
@@ -320,7 +334,7 @@ Helm puts `.werf-data/` into `.Files` and saves it in the release together with 
 
 Charts published by werf 3.12 and earlier are deployed by the current werf unchanged.
 
-The current chart format (`apiVersion: v2` in `.werf-data/metadata.yaml`) requires werf v3 or Nelm v2 with `.werf-data/` support. werf v2 and Nelm v1 releases that include the check ([werf/werf#8141](https://github.com/werf/werf/pull/8141), [werf/nelm#808](https://github.com/werf/nelm/pull/808)) refuse to deploy such a chart, as well as a chart that includes it as a dependent chart. werf v2 and Nelm v1 releases without the check, werf 3.12 and earlier, and Nelm v2 versions without `.werf-data/` support do not refuse: they deploy the chart with its own values only, without the image references, the values, secrets, annotations and labels of `werf bundle publish`.
+The current chart format (`apiVersion: v2` in `.werf-data/metadata.yaml`) requires werf v3 or Nelm v2 with `.werf-data/` support. werf v2 and Nelm v1 releases that include the check ([werf/werf#8141](https://github.com/werf/werf/pull/8141), [werf/nelm#808](https://github.com/werf/nelm/pull/808)) refuse to deploy such a chart, as well as a chart that includes it as a dependent chart. werf v2 and Nelm v1 releases without the check, werf 3.12 and earlier, and Nelm v2 versions without `.werf-data/` support do not refuse: they deploy the chart with its own values only, without the image references (unless the chart was published with `--bake-service-values`), the values, secrets, annotations and labels of `werf bundle publish`.
 
 ## Container registries that support the publication of bundles
 

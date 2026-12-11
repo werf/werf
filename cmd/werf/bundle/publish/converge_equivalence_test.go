@@ -3,6 +3,7 @@ package publish
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -79,32 +80,37 @@ var _ = Describe("published bundle", func() {
 				DefaultValuesDisable: c.disableDefaultValues,
 			}, secretValuesFiles, serviceValues, c.applyDisableDefaultSecretValues)
 
-			bundleDir := publishEquivalenceBundle(ctx, chartDir, nelmcommon.ValuesOptions{
+			publishValuesOpts := nelmcommon.ValuesOptions{
 				ValuesFiles:          valuesFiles,
 				ValuesSet:            c.set,
 				ValuesSetJSON:        c.setJSON,
 				ValuesSetFile:        setFile,
 				RootSetJSON:          c.setRootJSON,
 				DefaultValuesDisable: c.disableDefaultValues,
-			}, secretValuesFiles, serviceValues)
+			}
+			bundleDir := publishEquivalenceBundle(ctx, chartDir, publishValuesOpts, secretValuesFiles, serviceValues, false)
+			bakedBundleDir := publishEquivalenceBundle(ctx, chartDir, publishValuesOpts, secretValuesFiles, serviceValues, true)
 
 			Expect(os.RemoveAll(flagsDir)).To(Succeed())
 			if c.applyValues != "" {
 				applyValuesFiles = []string{writeFile(filepath.Join(flagsDir, "apply-values.yaml"), c.applyValues)}
 			}
 
-			applied := renderEquivalenceChart(ctx, bundleDir, nelmcommon.LegacyChartTypeBundle, nelmcommon.ValuesOptions{
-				ValuesFiles: applyValuesFiles,
-				ValuesSet:   c.applySet,
-			}, nil, nil, c.applyDisableDefaultSecretValues)
-
-			Expect(renderedValues(applied)).To(Equal(renderedValues(converged)))
 			Expect(renderedValues(converged)).To(Equal(parseValues(c.expectedValues)))
-			Expect(applied.ReleaseConfig).To(Equal(converged.ReleaseConfig))
 
-			for key, value := range parseValues(c.expectedRoot) {
-				Expect(applied.Values).To(HaveKeyWithValue(key, value))
-				Expect(converged.Values).To(HaveKeyWithValue(key, value))
+			for _, dir := range []string{bundleDir, bakedBundleDir} {
+				applied := renderEquivalenceChart(ctx, dir, nelmcommon.LegacyChartTypeBundle, nelmcommon.ValuesOptions{
+					ValuesFiles: applyValuesFiles,
+					ValuesSet:   c.applySet,
+				}, nil, nil, c.applyDisableDefaultSecretValues)
+
+				Expect(renderedValues(applied)).To(Equal(renderedValues(converged)))
+				Expect(applied.ReleaseConfig).To(Equal(converged.ReleaseConfig))
+
+				for key, value := range parseValues(c.expectedRoot) {
+					Expect(applied.Values).To(HaveKeyWithValue(key, value))
+					Expect(converged.Values).To(HaveKeyWithValue(key, value))
+				}
 			}
 		},
 		Entry("1: --set beats an export from the chart values.yaml", convergeEquivalenceCase{
@@ -215,6 +221,21 @@ var _ = Describe("published bundle", func() {
 
 			expectedValues: "g: chart\nsub:\n  global: {}\n  x: service\nwerf:\n  repo: service",
 		}),
+		Entry("service values over the same keys of the chart values.yaml", convergeEquivalenceCase{
+			chartValues:   "werf:\n  repo: chart\n  own: chart",
+			values:        "werf:\n  repo: values",
+			set:           []string{"werf.env=set"},
+			serviceValues: "werf:\n  repo: service\n  env: service",
+
+			expectedValues: "werf:\n  env: service\n  own: chart\n  repo: service",
+		}),
+		Entry("service values with --disable-default-values", convergeEquivalenceCase{
+			chartValues:          "a: chart\nwerf:\n  own: chart",
+			disableDefaultValues: true,
+			serviceValues:        "werf:\n  repo: service",
+
+			expectedValues: "werf:\n  repo: service",
+		}),
 		Entry("--set-file keeps the file contents after the file is gone", convergeEquivalenceCase{
 			setFile: "from-file",
 
@@ -278,12 +299,17 @@ func writeEquivalenceChart(ctx context.Context, c convergeEquivalenceCase) strin
 
 // publishEquivalenceBundle packs the chart like werf bundle publish and unpacks it like werf
 // bundle apply pulls it.
-func publishEquivalenceBundle(ctx context.Context, chartDir string, valuesOpts nelmcommon.ValuesOptions, secretValuesFiles []string, serviceValues map[string]interface{}) string {
+func publishEquivalenceBundle(ctx context.Context, chartDir string, valuesOpts nelmcommon.ValuesOptions, secretValuesFiles []string, serviceValues map[string]interface{}, bakeServiceValues bool) string {
 	prevCommonCmdData := commonCmdData
-	DeferCleanup(func() { commonCmdData = prevCommonCmdData })
+	prevBakeServiceValues := cmdData.BakeServiceValues
+	DeferCleanup(func() {
+		commonCmdData = prevCommonCmdData
+		cmdData.BakeServiceValues = prevBakeServiceValues
+	})
 
 	commonCmdData.ValuesOptions = valuesOpts
 	commonCmdData.SecretValuesFiles = secretValuesFiles
+	cmdData.BakeServiceValues = bakeServiceValues
 
 	opts, err := newChartPackOptions(ctx, &config.WerfConfig{Meta: &config.Meta{Project: "proj"}}, serviceValues)
 	Expect(err).To(Succeed())
@@ -302,6 +328,23 @@ func publishEquivalenceBundle(ctx context.Context, chartDir string, valuesOpts n
 		ChartLoadOpts: nelmcommon.ChartLoadOptions{NoSecrets: true},
 	}), bytes.NewReader(archive))
 	Expect(err).To(Succeed())
+
+	chartValuesYAML, err := os.ReadFile(filepath.Join(chartDir, "values.yaml"))
+	if !errors.Is(err, os.ErrNotExist) {
+		Expect(err).To(Succeed())
+	}
+
+	expectedArchiveValues := parseValues(string(chartValuesYAML))
+	if bakeServiceValues {
+		expectedArchiveValues = chartcommon.MergeMaps(expectedArchiveValues, serviceValues)
+	}
+
+	archiveValues := loaded.(*chart.Chart).Values
+	if archiveValues == nil {
+		archiveValues = map[string]interface{}{}
+	}
+
+	Expect(archiveValues).To(Equal(expectedArchiveValues))
 
 	bundleDir := filepath.Join(GinkgoT().TempDir(), "bundle")
 	Expect(chartv2util.SaveIntoDir(loaded.(*chart.Chart), bundleDir)).To(Succeed())

@@ -103,7 +103,7 @@ werf kube-run --repo ghcr.io/group/project --env integration -- npm run acceptan
 
 ### Preparing a release artifact (optional)
 
-Use werf bundles to prepare release artifacts that can be tested or deployed later (using werf, Argo CD, or Helm), and save them to the container registry using the specified tag. Argo CD and Helm get only the chart's own values unless you pass them the values files from `.werf-data/`, see [Using the chart with Helm, Argo CD and Flux]({{ "/usage/distribute/bundles.html#using-the-chart-with-helm-argo-cd-and-flux" | true_relative_url }}).
+Use werf bundles to prepare release artifacts that can be tested or deployed later (using werf, Argo CD, or Helm), and save them to the container registry using the specified tag. Argo CD and Helm get only the chart's own values unless the chart is published with `--bake-service-values` or you pass them the values files from `.werf-data/`, see [Using the chart with Helm, Argo CD and Flux]({{ "/usage/distribute/bundles.html#using-the-chart-with-helm-argo-cd-and-flux" | true_relative_url }}).
 
 Using a semver tag that is compatible with the Helm OCI chart:
 
