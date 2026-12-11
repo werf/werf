@@ -18,8 +18,8 @@ import (
 
 const (
 	lastMultiwerfVersion = "1.5.0"
-	endOfSupportWarning  = `werf v2 is DEPRECATED. Migrate to werf v3: https://werf.io/docs/v3/resources/migration_from_v2_to_v3.html
-No support and no updates will be provided for werf v2 after June 1, 2027.`
+	endOfSupportWarning  = `werf v2 will reach end of support on June 1, 2027: no updates after that date.
+Migrate to werf v3: https://werf.io/docs/v3/resources/migration_from_v2_to_v3.html`
 )
 
 var (
