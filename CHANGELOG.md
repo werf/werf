@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.16.0](https://github.com/werf/werf/compare/v3.15.0...v3.16.0) (2026-12-12)
+
+
+### Features
+
+* **bundle:** let Helm, Argo CD and Flux get image values of bundles ([#8236](https://github.com/werf/werf/issues/8236)) ([d3e0211](https://github.com/werf/werf/commit/d3e021117baf82afac7dd3e0c746b607c71d094d))
+* **deploy:** deploy releases whose stored revision exceeds 1 MiB ([#8241](https://github.com/werf/werf/issues/8241)) ([ce651cb](https://github.com/werf/werf/commit/ce651cb2eaaa434ee0e5465e63888b33b338acef))
+* **deploy:** plan lists resources without a significant diff together under "Other changes" ([#8234](https://github.com/werf/werf/issues/8234)) ([5b43d15](https://github.com/werf/werf/commit/5b43d15d972ba230203b72827ded680e969ddc4a))
+
+
+### Bug Fixes
+
+* **build:** apply imageSpec to staged Dockerfile images ([#8230](https://github.com/werf/werf/issues/8230)) ([e446758](https://github.com/werf/werf/commit/e446758de9423f68896c5830b1e9f119468ca82f))
+* **deploy:** don't fail on missing apply managed fields entry in dry-run result (werf/nelm[#837](https://github.com/werf/werf/issues/837)) ([5b43d15](https://github.com/werf/werf/commit/5b43d15d972ba230203b72827ded680e969ddc4a))
+
 ## [3.15.0](https://github.com/werf/werf/compare/v3.14.0...v3.15.0) (2026-12-04)
 
 
