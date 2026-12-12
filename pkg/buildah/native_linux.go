@@ -35,6 +35,7 @@ import (
 	"go.podman.io/buildah/pkg/parse"
 	"go.podman.io/buildah/pkg/sshagent"
 	"go.podman.io/common/libimage"
+	containersconfig "go.podman.io/common/pkg/config"
 	"go.podman.io/image/v5/manifest"
 	imgstor "go.podman.io/image/v5/storage"
 	storageTransport "go.podman.io/image/v5/storage"
@@ -70,6 +71,9 @@ const (
 	overlayCheckFailureFileName = "overlay-false"
 	// The driver reads this file first: next to it a cached failure has no effect.
 	overlayCheckSuccessFileName = "overlay-true"
+
+	mountProgramFlagReadAttempts = 5
+	mountProgramFlagRereadDelay  = 10 * time.Millisecond
 )
 
 var DefaultShell = []string{"/bin/sh", "-c"}
@@ -142,9 +146,15 @@ func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts Na
 		return nil, fmt.Errorf("unable to write file %q: %w", b.SignaturePolicyPath, err)
 	}
 
+	storeOpts, err := NewNativeStoreOptions(unshare.GetRootlessUID(), *commonOpts.StorageDriver)
+	if err != nil {
+		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
+	}
+
 	b.ContainersConfigPath = filepath.Join(b.ConfigTmpDir, "containers.conf")
-	if err := ioutil.WriteFile(b.ContainersConfigPath, []byte(DefaultContainersConfig), os.ModePerm); err != nil {
-		return nil, fmt.Errorf("unable to write file %q: %w", b.ContainersConfigPath, err)
+	imageCopyTmpDir, err := writeContainersConfig(b.ContainersConfigPath, *commonOpts.StorageDriver, storeOpts.GraphRoot)
+	if err != nil {
+		return nil, fmt.Errorf("generate containers config: %w", err)
 	}
 
 	if err := os.Setenv("CONTAINERS_CONF", b.ContainersConfigPath); err != nil {
@@ -166,14 +176,13 @@ func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts Na
 		return nil, fmt.Errorf("unable to create dir %q: %w", b.RegistriesConfigDirPath, err)
 	}
 
-	storeOpts, err := NewNativeStoreOptions(unshare.GetRootlessUID(), *commonOpts.StorageDriver)
-	if err != nil {
-		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
-	}
-
 	b.Store, err = openStorage(ctx, storeOpts)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get storage: %w", err)
+	}
+
+	if err := createImageCopyTmpDir(imageCopyTmpDir); err != nil {
+		return nil, fmt.Errorf("prepare buildah tmp dir: %w", err)
 	}
 
 	dockerInsecureSkipTLSVerify := imgtypes.OptionalBoolUndefined
@@ -248,6 +257,49 @@ func (b *NativeBuildah) getSystemContext(targetPlatform string) (*imgtypes.Syste
 	}
 
 	return systemContext, nil
+}
+
+// Returns the directory set as image_copy_tmp_dir, or "" when buildah keeps its default one.
+func writeContainersConfig(path string, driver StorageDriver, graphRoot string) (string, error) {
+	config := DefaultContainersConfig
+
+	// Unlike /var/tmp in a container, an overlay storage can hold the upper dir of the build context overlay.
+	var imageCopyTmpDir string
+	if driver == StorageDriverOverlay {
+		imageCopyTmpDir = filepath.Join(graphRoot, "tmp")
+		config += fmt.Sprintf("image_copy_tmp_dir=%q\n", imageCopyTmpDir)
+	}
+
+	if err := os.WriteFile(path, []byte(config), os.ModePerm); err != nil {
+		return "", fmt.Errorf("write file %q: %w", path, err)
+	}
+
+	return imageCopyTmpDir, nil
+}
+
+func createImageCopyTmpDir(dir string) error {
+	if dir == "" || !isBuildahTmpDir(dir) {
+		return nil
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create dir %q: %w", dir, err)
+	}
+
+	return nil
+}
+
+// Resolves the directory the way buildah does: TMPDIR and CONTAINERS_CONF_OVERRIDE take
+// precedence over the generated config, and buildah keeps its default when the config cannot be loaded.
+func isBuildahTmpDir(dir string) bool {
+	config, err := containersconfig.Default()
+	if err != nil {
+		return false
+	}
+
+	buildahTmpDir, err := config.ImageCopyTmpDir()
+
+	return err == nil && filepath.Clean(buildahTmpDir) == dir
 }
 
 func generateRegistriesConfig(mirrors, insecureRegistries, standaloneInsecureRegistries []string) (string, error) {
@@ -1310,6 +1362,15 @@ func formatPathWithDockerArchiveTransport(fileName string) string {
 }
 
 func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.StoreOptions, error) {
+	return newNativeStoreOptions(rootlessUID, driver, overlay.SupportsNativeOverlay, time.Sleep)
+}
+
+func newNativeStoreOptions(
+	rootlessUID int,
+	driver StorageDriver,
+	supportsNativeOverlay func(home, runhome string) (bool, error),
+	waitBeforeFlagReread func(time.Duration),
+) (*thirdparty.StoreOptions, error) {
 	var (
 		runRoot string
 		err     error
@@ -1340,9 +1401,23 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 
 	var graphDriverOptions []string
 	if driver == StorageDriverOverlay {
-		supportsNative, err := overlay.SupportsNativeOverlay(graphRoot, runRoot)
+		if err := os.MkdirAll(graphRoot, 0o700); err != nil {
+			return nil, fmt.Errorf("create storage dir %q: %w", graphRoot, err)
+		}
+
+		// The driver flag decides first: the graph root flag may say native while the driver still runs fuse-overlayfs.
+		driverFlagged, err := readOverlayDriverMountProgramFlag(overlayDriverHome(graphRoot), waitBeforeFlagReread)
 		if err != nil {
-			return nil, fmt.Errorf("unable to check native overlayfs support: %w", err)
+			return nil, fmt.Errorf("read overlay driver mount program flag: %w", err)
+		}
+
+		// The probe records its result only in an existing directory; later runs scan the storage for fuse traces.
+		supportsNative := false
+		if !driverFlagged {
+			supportsNative, err = supportsNativeOverlay(graphRoot, runRoot)
+			if err != nil {
+				return nil, fmt.Errorf("unable to check native overlayfs support: %w", err)
+			}
 		}
 
 		if !supportsNative {
@@ -1414,6 +1489,34 @@ func hasMountProgramFlag(dirs ...string) (bool, error) {
 	}
 
 	return false, nil
+}
+
+func readOverlayDriverMountProgramFlag(driverHome string, waitBeforeFlagReread func(time.Duration)) (bool, error) {
+	path := filepath.Join(driverHome, mountProgramFlagFileName)
+	for attempt := 1; ; attempt++ {
+		content, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("read mount program flag: %w", err)
+		}
+
+		switch value := strings.TrimSpace(string(content)); value {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		case "":
+			// The driver rewrites the flag in place, so an empty read is usually transient.
+			if attempt == mountProgramFlagReadAttempts {
+				return false, fmt.Errorf("mount program flag %q stays empty after %d reads", path, attempt)
+			}
+			waitBeforeFlagReread(mountProgramFlagRereadDelay)
+		default:
+			return false, fmt.Errorf("unexpected content %q of mount program flag in %q", value, path)
+		}
+	}
 }
 
 func warnAboutFuseOverlayfs(ctx context.Context, graphRoot, runRoot string, mountProgramRemembered bool) {
@@ -1526,9 +1629,6 @@ func formatFuseOverlayfsWarning(usage fuseOverlayfsUsage) string {
 		warning += fmt.Sprintf(" Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in %s and is not repeated until then.", usage.CachedCheckFailure)
 	}
 	warning += " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
-	if usage.DirOnOverlayfs != "" {
-		warning += " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
-	}
 
 	return warning
 }

@@ -71,6 +71,73 @@ jobs:
       - name: Test embedded assets
         run: task --yes test:unit:embedded
 
+      - name: Select buildah root tests
+        id: select-buildah
+        env:
+          PACKAGES: ${{ inputs.packages }}
+          EXCLUDE_PACKAGES: ${{ inputs.excludePackages }}
+        run: |
+          trim() {
+            local s="$1"
+            s="${s#"${s%%[![:space:]]*}"}"
+            s="${s%"${s##*[![:space:]]}"}"
+            printf '%s' "$s"
+          }
+
+          is_buildah_package() {
+            local dir="${1%/...}"
+            [ -d "$dir" ] || return 1
+            local target
+            for target in . ./pkg ./pkg/buildah; do
+              if [ "$dir" -ef "$target" ]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          selected=false
+          if [ -z "$(trim "$PACKAGES")" ]; then
+            selected=true
+          fi
+
+          rest="$PACKAGES"
+          while :; do
+            element=$(trim "${rest%%,*}")
+            if [ -n "$element" ] && is_buildah_package "$element"; then
+              selected=true
+            fi
+            case "$rest" in
+              *,*) rest="${rest#*,}" ;;
+              *) break ;;
+            esac
+          done
+
+          if [ -n "$EXCLUDE_PACKAGES" ]; then
+            rest="$EXCLUDE_PACKAGES"
+            while :; do
+              filter="${rest%%,*}"
+              if [[ "./pkg/buildah" == *"$filter"* ]]; then
+                selected=false
+              fi
+              case "$rest" in
+                *,*) rest="${rest#*,}" ;;
+                *) break ;;
+              esac
+            done
+          fi
+
+          echo "selected=$selected" >> "$GITHUB_OUTPUT"
+          echo "buildah root tests selected: $selected"
+
+      - name: Build NewNativeStoreOptions test binary
+        if: ${{ steps.select-buildah.outputs.selected == 'true' }}
+        run: task --yes test:go-test paths=./pkg/buildah mode=go -- -c -o "$RUNNER_TEMP/buildah.test"
+
+      - name: Test NewNativeStoreOptions as root
+        if: ${{ steps.select-buildah.outputs.selected == 'true' }}
+        run: sudo -n "$RUNNER_TEMP/buildah.test" -ginkgo.focus=NewNativeStoreOptions
+
       - name: Upload coverage artifact
         uses: ./.github/actions/upload-coverage-artifact
         with:
