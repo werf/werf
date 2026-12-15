@@ -42,11 +42,11 @@ groups:
       - name: beta
         version: 2.87.0
       - name: ea
-        version: 2.85.2
+        version: 2.87.0
       - name: stable
-        version: 2.85.1
+        version: 2.85.2
       - name: rock-solid
-        version: 2.85.0
+        version: 2.85.1
   - name: "3"
     channels:
       - name: alpha
@@ -54,7 +54,7 @@ groups:
       - name: beta
         version: 3.15.0
       - name: ea
-        version: 3.14.0
+        version: 3.15.0
       - name: stable
         version: 3.14.0
       - name: rock-solid
