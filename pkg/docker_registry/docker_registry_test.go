@@ -46,6 +46,22 @@ var _ = DescribeTable("ResolveImplementation", func(entry ResolveImplementationE
 		imagesRepoAddress: "harbor.company.com/project/repo",
 		expectation:       "harbor",
 	}),
+	Entry("harbor demo", ResolveImplementationEntry{
+		imagesRepoAddress: "demo.goharbor.io/project/repo",
+		expectation:       "harbor",
+	}),
+	Entry("harbor demo with port", ResolveImplementationEntry{
+		imagesRepoAddress: "demo.goharbor.io:443/project/repo",
+		expectation:       "harbor",
+	}),
+	Entry("default for a host that only starts with the harbor demo domain", ResolveImplementationEntry{
+		imagesRepoAddress: "demo.goharbor.io.example.com/project/repo",
+		expectation:       "default",
+	}),
+	Entry("default for a host that only ends with the harbor demo domain", ResolveImplementationEntry{
+		imagesRepoAddress: "registry-demo.goharbor.io/project/repo",
+		expectation:       "default",
+	}),
 	Entry("quay", ResolveImplementationEntry{
 		imagesRepoAddress: "quay.io/account/repo",
 		expectation:       "quay",
