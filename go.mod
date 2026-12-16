@@ -2,6 +2,8 @@ module github.com/werf/werf/v3
 
 go 1.26.8
 
+toolchain go1.26.12
+
 require (
 	al.essio.dev/pkg/shellescape v1.6.1
 	github.com/Masterminds/goutils v1.1.1
