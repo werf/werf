@@ -40,7 +40,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 		uid, gid := testChownableOwnership()
 
 		archiveData := newTestTarArchive(map[string]string{"newfile.txt": "content"})
-		err := extractTarWithChown(archiveData, dstDir, &uid, &gid)
+		err := extractTarWithChown(archiveData, dstDir, "/", &uid, &gid)
 
 		Expect(err).ToNot(HaveOccurred())
 		assertOwnership(filepath.Join(dstDir, "newfile.txt"), uid, gid)
@@ -50,7 +50,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 		dstDir := GinkgoT().TempDir()
 		archiveData := newTestTarArchive(map[string]string{"file.txt": "data"})
 
-		Expect(extractTarWithChown(archiveData, dstDir, nil, nil)).To(Succeed())
+		Expect(extractTarWithChown(archiveData, dstDir, "/", nil, nil)).To(Succeed())
 
 		data, err := os.ReadFile(filepath.Join(dstDir, "file.txt"))
 		Expect(err).ToNot(HaveOccurred())
@@ -122,6 +122,39 @@ var _ = Describe("BuildahBackend data archives", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(data)).To(Equal("binary"))
 	})
+
+	DescribeTable("extractTarWithChown keeps archive entries inside the container root",
+		func(entryName string, redirectedIntoRoot bool, prepareRoot func(rootMount, hostDir string)) {
+			if runtime.GOOS == "windows" {
+				Skip("skip on windows")
+			}
+			rootMount := GinkgoT().TempDir()
+			hostDir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(hostDir, "victim"), []byte("host"), 0o644)).To(Succeed())
+			Expect(os.MkdirAll(filepath.Join(rootMount, "app"), 0o755)).To(Succeed())
+			prepareRoot(rootMount, hostDir)
+
+			Expect(extractTarWithChown(newTestTarArchive(map[string]string{entryName: "archive"}), rootMount, "/app", nil, nil)).To(Succeed())
+
+			data, err := os.ReadFile(filepath.Join(hostDir, "victim"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(data)).To(Equal("host"))
+			expectedPath := filepath.Join(rootMount, "victim")
+			if redirectedIntoRoot {
+				expectedPath = filepath.Join(rootMount, hostDir, "victim")
+			}
+			data, err = os.ReadFile(expectedPath)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(data)).To(Equal("archive"))
+		},
+		Entry("parent directory is an absolute symlink", "link/victim", true, func(rootMount, hostDir string) {
+			Expect(os.Symlink(hostDir, filepath.Join(rootMount, "app", "link"))).To(Succeed())
+		}),
+		Entry("file itself is an absolute symlink", "victim", true, func(rootMount, hostDir string) {
+			Expect(os.Symlink(filepath.Join(hostDir, "victim"), filepath.Join(rootMount, "app", "victim"))).To(Succeed())
+		}),
+		Entry("entry name escapes with dot-dot", "../../../../../../../../victim", false, func(string, string) {}),
+	)
 
 	It("normalizes dependency import destination for regular file into root directory", func() {
 		sourceRoot := GinkgoT().TempDir()

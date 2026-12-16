@@ -375,9 +375,9 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 		var extractDestPath string
 		switch archive.Type {
 		case DirectoryArchive:
-			extractDestPath = destPath
+			extractDestPath = archive.To
 		case FileArchive:
-			extractDestPath = filepath.Dir(destPath)
+			extractDestPath = filepath.Dir(archive.To)
 
 			_, err := os.Stat(destPath)
 			switch {
@@ -404,7 +404,7 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 
 		logboek.Context(ctx).Debug().LogF("Extracting archive into container path %s\n", archive.To)
 
-		if err := extractTarWithChown(archive.Archive, extractDestPath, uid, gid); err != nil {
+		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, uid, gid); err != nil {
 			return fmt.Errorf("unable to extract data archive into %s: %w", archive.To, err)
 		}
 
@@ -1488,8 +1488,14 @@ func parentDirsWithin(root, path string) []string {
 	return dirs
 }
 
-func extractTarWithChown(tarFileReader io.Reader, dstDir string, uid, gid *uint32) error {
-	dstDir = filepath.Clean(dstDir)
+// extractTarWithChown extracts the archive into containerDstDir inside rootMount. Entry paths
+// are resolved within the container root, so symlinks already present in the image cannot
+// redirect writes to the host filesystem.
+func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir string, uid, gid *uint32) error {
+	dstDir, err := resolveContainerRootPath(rootMount, containerDstDir)
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(dstDir, os.ModePerm); err != nil {
 		return fmt.Errorf("create dir %q: %w", dstDir, err)
@@ -1511,7 +1517,15 @@ func extractTarWithChown(tarFileReader io.Reader, dstDir string, uid, gid *uint3
 			return fmt.Errorf("read tar: %w", err)
 		}
 
-		entryPath := filepath.Join(dstDir, hdr.Name)
+		containerEntryPath := filepath.Join(containerDstDir, hdr.Name)
+		resolveEntryPath := resolveContainerRootPath
+		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
+			resolveEntryPath = resolveContainerRootPathNoFollow
+		}
+		entryPath, err := resolveEntryPath(rootMount, containerEntryPath)
+		if err != nil {
+			return err
+		}
 		fi := hdr.FileInfo()
 
 		switch hdr.Typeflag {
@@ -1536,7 +1550,11 @@ func extractTarWithChown(tarFileReader io.Reader, dstDir string, uid, gid *uint3
 			if err := os.MkdirAll(filepath.Dir(entryPath), os.ModePerm); err != nil {
 				return fmt.Errorf("create dir %q: %w", filepath.Dir(entryPath), err)
 			}
-			if err := os.Link(filepath.Join(dstDir, hdr.Linkname), entryPath); err != nil {
+			linkTarget, err := resolveContainerRootPath(rootMount, filepath.Join(containerDstDir, hdr.Linkname))
+			if err != nil {
+				return err
+			}
+			if err := os.Link(linkTarget, entryPath); err != nil {
 				return fmt.Errorf("create hard link %q: %w", entryPath, err)
 			}
 		case tar.TypeSymlink:
