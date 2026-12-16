@@ -1,12 +1,15 @@
 package container_backend
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/require"
+
+	copyrec "github.com/werf/copy-recurse"
 )
 
 var _ = Describe("BuildahBackend dependency import destination resolution", func() {
@@ -88,4 +91,47 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		Expect(absTo).To(HavePrefix(root + string(filepath.Separator)))
 		Expect(absTo).ToNot(Equal(filepath.Join(base, "outside")))
 	})
+
+	DescribeTable("replaces an image symlink at a file import destination without following it",
+		func(sourceIsSymlink bool, imageLinkTarget func(hostDir string) string) {
+			root := GinkgoT().TempDir()
+			hostDir := GinkgoT().TempDir()
+			require.NoError(GinkgoT(), os.WriteFile(filepath.Join(hostDir, "keep"), []byte("host"), 0o644))
+			require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(root, "opt", "myapp"), 0o755))
+			require.NoError(GinkgoT(), os.WriteFile(filepath.Join(root, "opt", "myapp", "keep"), []byte("image"), 0o644))
+			require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(root, "usr", "bin"), 0o755))
+			require.NoError(GinkgoT(), os.Symlink(imageLinkTarget(hostDir), filepath.Join(root, "usr", "bin", "myapp")))
+
+			srcFile := filepath.Join(GinkgoT().TempDir(), "myapp")
+			if sourceIsSymlink {
+				require.NoError(GinkgoT(), os.Symlink("../lib/myapp", srcFile))
+			} else {
+				require.NoError(GinkgoT(), os.WriteFile(srcFile, []byte("hello"), 0o755))
+			}
+
+			dest, err := resolveContainerRootPath(root, "/usr/bin")
+			Expect(err).ToNot(HaveOccurred())
+			absTo, err := normalizeDependencyImportDestination(srcFile, dest)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(absTo).To(Equal(filepath.Join(root, "usr", "bin", "myapp")))
+
+			copyRec, err := copyrec.New(srcFile, absTo, copyrec.Options{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(copyRec.Run(context.Background())).To(Succeed())
+
+			if sourceIsSymlink {
+				Expect(os.Readlink(absTo)).To(Equal("../lib/myapp"))
+			} else {
+				info, err := os.Lstat(absTo)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(info.Mode().IsRegular()).To(BeTrue())
+				Expect(os.ReadFile(absTo)).To(BeEquivalentTo("hello"))
+			}
+			Expect(os.ReadFile(filepath.Join(hostDir, "keep"))).To(BeEquivalentTo("host"))
+			Expect(os.ReadFile(filepath.Join(root, "opt", "myapp", "keep"))).To(BeEquivalentTo("image"))
+		},
+		Entry("file over an absolute symlink to a directory outside the container root", false, func(hostDir string) string { return hostDir }),
+		Entry("symlink over an absolute symlink to a directory outside the container root", true, func(hostDir string) string { return hostDir }),
+		Entry("file over a relative symlink to a directory in the image", false, func(string) string { return "../../opt/myapp" }),
+	)
 })
