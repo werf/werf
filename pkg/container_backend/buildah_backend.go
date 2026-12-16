@@ -372,14 +372,19 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 			return err
 		}
 
-		var extractDestPath string
+		var extractDestPath, fileArchiveTarget string
 		switch archive.Type {
 		case DirectoryArchive:
 			extractDestPath = archive.To
 		case FileArchive:
-			extractDestPath = filepath.Dir(archive.To)
+			resolvedTo, err := filepath.Rel(container.RootMount, destPath)
+			if err != nil {
+				return fmt.Errorf("get container path of %q: %w", destPath, err)
+			}
+			fileArchiveTarget = filepath.Join("/", resolvedTo)
+			extractDestPath = filepath.Dir(fileArchiveTarget)
 
-			_, err := os.Stat(destPath)
+			_, err = os.Stat(destPath)
 			switch {
 			case os.IsNotExist(err):
 			case err != nil:
@@ -404,7 +409,7 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 
 		logboek.Context(ctx).Debug().LogF("Extracting archive into container path %s\n", archive.To)
 
-		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, uid, gid); err != nil {
+		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, fileArchiveTarget, uid, gid); err != nil {
 			return fmt.Errorf("unable to extract data archive into %s: %w", archive.To, err)
 		}
 
@@ -1476,12 +1481,29 @@ func lchownIfSet(path string, uid, gid *uint32) error {
 	return nil
 }
 
+func lchownContainerPathIfSet(rootMount, containerPath string, uid, gid *uint32) error {
+	if uid == nil && gid == nil {
+		return nil
+	}
+
+	path, err := resolveContainerRootPathNoFollow(rootMount, containerPath)
+	if err != nil {
+		return err
+	}
+	return lchownIfSet(path, uid, gid)
+}
+
 // parentDirsWithin returns the ancestors of path located strictly inside root,
 // outermost first. Incremental patch archives carry no tar.TypeDir entries, so
 // directories created implicitly while extracting a file have to be chowned too.
 func parentDirsWithin(root, path string) []string {
+	prefix := root
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+
 	var dirs []string
-	for dir := filepath.Dir(path); strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+	for dir := filepath.Dir(path); dir != root && strings.HasPrefix(dir, prefix); dir = filepath.Dir(dir) {
 		dirs = append(dirs, dir)
 	}
 	slices.Reverse(dirs)
@@ -1490,8 +1512,9 @@ func parentDirsWithin(root, path string) []string {
 
 // extractTarWithChown extracts the archive into containerDstDir inside rootMount. Entry paths
 // are resolved within the container root, so symlinks already present in the image cannot
-// redirect writes to the host filesystem.
-func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir string, uid, gid *uint32) error {
+// redirect writes to the host filesystem. A non-empty fileArchiveTarget is where the single entry
+// of a file archive is written, whatever its name in the archive.
+func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir, fileArchiveTarget string, uid, gid *uint32) error {
 	dstDir, err := resolveContainerRootPath(rootMount, containerDstDir)
 	if err != nil {
 		return err
@@ -1518,6 +1541,9 @@ func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir str
 		}
 
 		containerEntryPath := filepath.Join(containerDstDir, hdr.Name)
+		if fileArchiveTarget != "" {
+			containerEntryPath = fileArchiveTarget
+		}
 		resolveEntryPath := resolveContainerRootPath
 		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
 			resolveEntryPath = resolveContainerRootPathNoFollow
@@ -1568,18 +1594,19 @@ func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir str
 			return fmt.Errorf("tar entry %q has unexpected type %d", hdr.Name, hdr.Typeflag)
 		}
 
-		for _, dir := range parentDirsWithin(dstDir, entryPath) {
+		// Ownership goes to the entry's own path components, not to what image symlinks point to.
+		for _, dir := range parentDirsWithin(filepath.Clean(containerDstDir), containerEntryPath) {
 			if chownedDirs[dir] {
 				continue
 			}
 			chownedDirs[dir] = true
 
-			if err := lchownIfSet(dir, uid, gid); err != nil {
+			if err := lchownContainerPathIfSet(rootMount, dir, uid, gid); err != nil {
 				return err
 			}
 		}
 
-		if err := lchownIfSet(entryPath, uid, gid); err != nil {
+		if err := lchownContainerPathIfSet(rootMount, containerEntryPath, uid, gid); err != nil {
 			return err
 		}
 	}
