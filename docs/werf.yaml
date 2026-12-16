@@ -75,6 +75,7 @@ git:
     - Gemfile
     - Gemfile.lock
     - "*.xml"
+    - llms.txt
   stageDependencies:
     beforeSetup:
     - '**/*'
