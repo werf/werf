@@ -18,7 +18,7 @@ require (
 	github.com/djherbis/nio/v3 v3.0.1
 	github.com/docker/buildx v0.39.1
 	github.com/docker/cli v29.9.3+incompatible
-	github.com/docker/distribution v2.8.3+incompatible
+	github.com/docker/distribution v2.8.4-0.20260923142519-db037680f2ac+incompatible
 	github.com/docker/docker v28.5.2+incompatible
 	github.com/docker/go-connections v0.8.1
 	github.com/dustin/go-humanize v1.1.0
