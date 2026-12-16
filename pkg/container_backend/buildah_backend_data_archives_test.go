@@ -205,14 +205,14 @@ var _ = Describe("BuildahBackend data archives", func() {
 	})
 
 	DescribeTable("applyDataArchives writes a file archive into the target of a destination symlink and chowns it there",
-		func(targetName string) {
+		func(targetName, siblingName string) {
 			ctx := logging.WithLogger(context.Background())
 			rootMount := GinkgoT().TempDir()
 			defaultsDir := filepath.Join(rootMount, "opt", "defaults")
 			Expect(os.MkdirAll(filepath.Join(rootMount, "etc"), 0o755)).To(Succeed())
 			Expect(os.MkdirAll(defaultsDir, 0o755)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(defaultsDir, targetName), []byte("default"), 0o644)).To(Succeed())
-			Expect(os.WriteFile(filepath.Join(defaultsDir, "sibling"), []byte("sibling"), 0o644)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(defaultsDir, siblingName), []byte("sibling"), 0o644)).To(Succeed())
 			Expect(os.Symlink(filepath.Join("../opt/defaults", targetName), filepath.Join(rootMount, "etc", "app.conf"))).To(Succeed())
 			etcGID, linkGID := statGID(filepath.Join(rootMount, "etc")), statGID(filepath.Join(rootMount, "etc", "app.conf"))
 			_, gid := testChownableOwnership()
@@ -229,7 +229,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 			data, err := os.ReadFile(filepath.Join(rootMount, "etc", "app.conf"))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(data)).To(Equal("from git"))
-			data, err = os.ReadFile(filepath.Join(defaultsDir, "sibling"))
+			data, err = os.ReadFile(filepath.Join(defaultsDir, siblingName))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(data)).To(Equal("sibling"))
 			Expect(statGID(filepath.Join(defaultsDir, targetName))).To(Equal(gid))
@@ -237,8 +237,8 @@ var _ = Describe("BuildahBackend data archives", func() {
 			Expect(statGID(filepath.Join(rootMount, "etc"))).To(Equal(etcGID))
 			Expect(statGID(filepath.Join(rootMount, "etc", "app.conf"))).To(Equal(linkGID))
 		},
-		Entry("target with the same name", "app.conf"),
-		Entry("target with a different name", "real.conf"),
+		Entry("target with the same name", "app.conf", "other.conf"),
+		Entry("target with a different name", "real.conf", "app.conf"),
 	)
 
 	It("normalizes dependency import destination for regular file into root directory", func() {
