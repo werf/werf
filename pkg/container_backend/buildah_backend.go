@@ -377,9 +377,13 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 		case DirectoryArchive:
 			extractDestPath = archive.To
 		case FileArchive:
-			extractDestPath = filepath.Dir(archive.To)
+			resolvedTo, err := filepath.Rel(container.RootMount, destPath)
+			if err != nil {
+				return fmt.Errorf("get container path of %q: %w", destPath, err)
+			}
+			extractDestPath = filepath.Dir(filepath.Join("/", resolvedTo))
 
-			_, err := os.Stat(destPath)
+			_, err = os.Stat(destPath)
 			switch {
 			case os.IsNotExist(err):
 			case err != nil:

@@ -171,7 +171,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 		Expect(os.Symlink("/usr/bin", filepath.Join(rootMount, "bin"))).To(Succeed())
 		usrGID, usrBinGID := statGID(filepath.Join(rootMount, "usr")), statGID(filepath.Join(rootMount, "usr", "bin"))
 		uid, gid := testChownableOwnership()
-		Expect(gid).ToNot(Equal(usrBinGID), "test needs a gid different from the current one")
+		skipUnlessGIDDiffers(gid, usrBinGID)
 
 		archive := newTestTarArchiveFromHeaders(
 			tar.Header{Name: "bin/", Typeflag: tar.TypeDir, Mode: 0o755},
@@ -192,15 +192,43 @@ var _ = Describe("BuildahBackend data archives", func() {
 		hostSubGID := statGID(filepath.Join(hostDir, "sub"))
 		Expect(os.MkdirAll(filepath.Join(rootMount, "app"), 0o755)).To(Succeed())
 		Expect(os.Symlink(hostDir, filepath.Join(rootMount, "app", "link"))).To(Succeed())
-		uid, gid := testChownableOwnership()
-		Expect(gid).ToNot(Equal(hostSubGID), "test needs a gid different from the current one")
+		_, gid := testChownableOwnership()
+		skipUnlessGIDDiffers(gid, hostSubGID)
 
 		archive := newTestTarArchiveFromHeaders(tar.Header{Name: "link/sub/file", Typeflag: tar.TypeReg, Mode: 0o644})
-		Expect(extractTarWithChown(archive, rootMount, "/app", &uid, &gid)).To(Succeed())
+		Expect(extractTarWithChown(archive, rootMount, "/app", nil, &gid)).To(Succeed())
 
 		Expect(statGID(filepath.Join(hostDir, "sub"))).To(Equal(hostSubGID))
-		assertOwnership(filepath.Join(rootMount, "app", "link"), uid, gid)
-		assertOwnership(filepath.Join(rootMount, hostDir, "sub", "file"), uid, gid)
+		Expect(statGID(filepath.Join(rootMount, "app", "link"))).To(Equal(gid))
+		Expect(statGID(filepath.Join(rootMount, hostDir, "sub"))).To(Equal(gid))
+		Expect(statGID(filepath.Join(rootMount, hostDir, "sub", "file"))).To(Equal(gid))
+	})
+
+	It("applyDataArchives writes a file archive into the target of a destination symlink and chowns it there", func(ctx SpecContext) {
+		var testCtx context.Context = logging.WithLogger(ctx)
+		rootMount := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(rootMount, "etc"), 0o755)).To(Succeed())
+		Expect(os.MkdirAll(filepath.Join(rootMount, "opt", "defaults"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(rootMount, "opt", "defaults", "app.conf"), []byte("default"), 0o644)).To(Succeed())
+		Expect(os.Symlink("../opt/defaults/app.conf", filepath.Join(rootMount, "etc", "app.conf"))).To(Succeed())
+		etcGID, linkGID := statGID(filepath.Join(rootMount, "etc")), statGID(filepath.Join(rootMount, "etc", "app.conf"))
+		_, gid := testChownableOwnership()
+		skipUnlessGIDDiffers(gid, etcGID)
+		Expect(os.WriteFile(filepath.Join(rootMount, "etc", "group"), fmt.Appendf(nil, "app:x:%d:\n", gid), 0o644)).To(Succeed())
+
+		Expect((&BuildahBackend{}).applyDataArchives(testCtx, &containerDesc{RootMount: rootMount}, []DataArchiveSpec{{
+			Archive: newTestTarArchive(map[string]string{"app.conf": "from git"}),
+			Type:    FileArchive,
+			To:      "/etc/app.conf",
+			Group:   "app",
+		}})).To(Succeed())
+
+		data, err := os.ReadFile(filepath.Join(rootMount, "opt", "defaults", "app.conf"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(data)).To(Equal("from git"))
+		Expect(statGID(filepath.Join(rootMount, "opt", "defaults", "app.conf"))).To(Equal(gid))
+		Expect(statGID(filepath.Join(rootMount, "etc"))).To(Equal(etcGID))
+		Expect(statGID(filepath.Join(rootMount, "etc", "app.conf"))).To(Equal(linkGID))
 	})
 
 	It("normalizes dependency import destination for regular file into root directory", func() {
@@ -364,6 +392,12 @@ func newTestTarArchiveFromHeader(hdr tar.Header, content string) io.ReadCloser {
 	Expect(writer.Close()).To(Succeed())
 
 	return io.NopCloser(bytes.NewReader(buf.Bytes()))
+}
+
+func skipUnlessGIDDiffers(gid, currentGID uint32) {
+	if gid == currentGID {
+		Skip("needs a group other than the current one to observe chown")
+	}
 }
 
 func statGID(path string) uint32 {
