@@ -1476,12 +1476,29 @@ func lchownIfSet(path string, uid, gid *uint32) error {
 	return nil
 }
 
+func lchownContainerPathIfSet(rootMount, containerPath string, uid, gid *uint32) error {
+	if uid == nil && gid == nil {
+		return nil
+	}
+
+	path, err := resolveContainerRootPathNoFollow(rootMount, containerPath)
+	if err != nil {
+		return err
+	}
+	return lchownIfSet(path, uid, gid)
+}
+
 // parentDirsWithin returns the ancestors of path located strictly inside root,
 // outermost first. Incremental patch archives carry no tar.TypeDir entries, so
 // directories created implicitly while extracting a file have to be chowned too.
 func parentDirsWithin(root, path string) []string {
+	prefix := root
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+
 	var dirs []string
-	for dir := filepath.Dir(path); strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+	for dir := filepath.Dir(path); dir != root && strings.HasPrefix(dir, prefix); dir = filepath.Dir(dir) {
 		dirs = append(dirs, dir)
 	}
 	slices.Reverse(dirs)
@@ -1568,18 +1585,19 @@ func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir str
 			return fmt.Errorf("tar entry %q has unexpected type %d", hdr.Name, hdr.Typeflag)
 		}
 
-		for _, dir := range parentDirsWithin(dstDir, entryPath) {
+		// Ownership goes to the entry's own path components, not to what image symlinks point to.
+		for _, dir := range parentDirsWithin(filepath.Clean(containerDstDir), containerEntryPath) {
 			if chownedDirs[dir] {
 				continue
 			}
 			chownedDirs[dir] = true
 
-			if err := lchownIfSet(dir, uid, gid); err != nil {
+			if err := lchownContainerPathIfSet(rootMount, dir, uid, gid); err != nil {
 				return err
 			}
 		}
 
-		if err := lchownIfSet(entryPath, uid, gid); err != nil {
+		if err := lchownContainerPathIfSet(rootMount, containerEntryPath, uid, gid); err != nil {
 			return err
 		}
 	}

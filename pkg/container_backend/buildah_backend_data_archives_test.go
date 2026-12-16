@@ -30,6 +30,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 		Expect(parentDirsWithin("/app", "/app/nested/deeper/new-file")).To(Equal([]string{"/app/nested", "/app/nested/deeper"}))
 		Expect(parentDirsWithin("/app", "/app/file")).To(BeEmpty())
 		Expect(parentDirsWithin("/app", "/other/file")).To(BeEmpty())
+		Expect(parentDirsWithin("/", "/bin/sub/file")).To(Equal([]string{"/bin", "/bin/sub"}))
 	})
 
 	It("extractTarWithChown applies ownership to extracted archive entries", func() {
@@ -163,6 +164,44 @@ var _ = Describe("BuildahBackend data archives", func() {
 		Entry("directory under a parent absolute symlink", tar.Header{Name: "link/sub/", Typeflag: tar.TypeDir, Mode: 0o755}, "sub", true, symlinkAppLinkToHostDir),
 		Entry("symlink under a parent absolute symlink", tar.Header{Name: "link/ln", Typeflag: tar.TypeSymlink, Linkname: "target"}, "ln", true, symlinkAppLinkToHostDir),
 	)
+
+	It("extractTarWithChown chowns image symlinks on the entry path, not their targets", func() {
+		rootMount := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(rootMount, "usr", "bin"), 0o755)).To(Succeed())
+		Expect(os.Symlink("/usr/bin", filepath.Join(rootMount, "bin"))).To(Succeed())
+		usrGID, usrBinGID := statGID(filepath.Join(rootMount, "usr")), statGID(filepath.Join(rootMount, "usr", "bin"))
+		uid, gid := testChownableOwnership()
+		Expect(gid).ToNot(Equal(usrBinGID), "test needs a gid different from the current one")
+
+		archive := newTestTarArchiveFromHeaders(
+			tar.Header{Name: "bin/", Typeflag: tar.TypeDir, Mode: 0o755},
+			tar.Header{Name: "bin/mytool", Typeflag: tar.TypeReg, Mode: 0o755},
+		)
+		Expect(extractTarWithChown(archive, rootMount, "/", &uid, &gid)).To(Succeed())
+
+		assertOwnership(filepath.Join(rootMount, "bin"), uid, gid)
+		assertOwnership(filepath.Join(rootMount, "usr", "bin", "mytool"), uid, gid)
+		Expect(statGID(filepath.Join(rootMount, "usr"))).To(Equal(usrGID))
+		Expect(statGID(filepath.Join(rootMount, "usr", "bin"))).To(Equal(usrBinGID))
+	})
+
+	It("extractTarWithChown does not chown host paths through an absolute symlink in a parent directory", func() {
+		rootMount := GinkgoT().TempDir()
+		hostDir := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(hostDir, "sub"), 0o755)).To(Succeed())
+		hostSubGID := statGID(filepath.Join(hostDir, "sub"))
+		Expect(os.MkdirAll(filepath.Join(rootMount, "app"), 0o755)).To(Succeed())
+		Expect(os.Symlink(hostDir, filepath.Join(rootMount, "app", "link"))).To(Succeed())
+		uid, gid := testChownableOwnership()
+		Expect(gid).ToNot(Equal(hostSubGID), "test needs a gid different from the current one")
+
+		archive := newTestTarArchiveFromHeaders(tar.Header{Name: "link/sub/file", Typeflag: tar.TypeReg, Mode: 0o644})
+		Expect(extractTarWithChown(archive, rootMount, "/app", &uid, &gid)).To(Succeed())
+
+		Expect(statGID(filepath.Join(hostDir, "sub"))).To(Equal(hostSubGID))
+		assertOwnership(filepath.Join(rootMount, "app", "link"), uid, gid)
+		assertOwnership(filepath.Join(rootMount, hostDir, "sub", "file"), uid, gid)
+	})
 
 	It("normalizes dependency import destination for regular file into root directory", func() {
 		sourceRoot := GinkgoT().TempDir()
@@ -321,6 +360,26 @@ func newTestTarArchiveFromHeader(hdr tar.Header, content string) io.ReadCloser {
 	if hdr.Typeflag == tar.TypeReg {
 		_, err := writer.Write([]byte(content))
 		Expect(err).ToNot(HaveOccurred())
+	}
+	Expect(writer.Close()).To(Succeed())
+
+	return io.NopCloser(bytes.NewReader(buf.Bytes()))
+}
+
+func statGID(path string) uint32 {
+	info, err := os.Lstat(path)
+	Expect(err).ToNot(HaveOccurred())
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	Expect(ok).To(BeTrue())
+	return stat.Gid
+}
+
+func newTestTarArchiveFromHeaders(hdrs ...tar.Header) io.ReadCloser {
+	var buf bytes.Buffer
+	writer := tar.NewWriter(&buf)
+
+	for _, hdr := range hdrs {
+		Expect(writer.WriteHeader(&hdr)).To(Succeed())
 	}
 	Expect(writer.Close()).To(Succeed())
 
