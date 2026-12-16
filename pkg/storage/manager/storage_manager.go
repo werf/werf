@@ -859,6 +859,22 @@ func (m *StorageManager) getStageDescSetByDigestFromStagesStorage(ctx context.Co
 }
 
 func (m *StorageManager) CopySuitableStageDescByDigest(ctx context.Context, stageDesc *image.StageDesc, sourceStagesStorage, destinationStagesStorage storage.StagesStorage, containerBackend container_backend.ContainerBackend, targetPlatform string) (*image.StageDesc, error) {
+	// A push through the container backend may re-serialize the manifest and change its digest,
+	// which dependent stages may already have baked in (dependencies[].imports[].type: ImageDigest).
+	_, isSourceRepo := sourceStagesStorage.(*storage.RepoStagesStorage)
+	_, isDestinationRepo := destinationStagesStorage.(*storage.RepoStagesStorage)
+	if isSourceRepo && isDestinationRepo {
+		destinationStageDesc, err := m.CopyStage(ctx, sourceStagesStorage, destinationStagesStorage, *stageDesc.StageID, CopyStageOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("copy stage %s from %s to %s: %w", stageDesc.StageID.String(), sourceStagesStorage.String(), destinationStagesStorage.String(), err)
+		}
+		// The cache may hold the manifest that an earlier promotion pushed through a container backend.
+		if err := storeStageDescIntoLocalManifestCache(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, destinationStageDesc); err != nil {
+			return nil, fmt.Errorf("store stage %s description into local manifest cache: %w", stageDesc.StageID.String(), err)
+		}
+		return destinationStageDesc, nil
+	}
+
 	img := container_backend.NewLegacyStageImage(nil, stageDesc.Info.Name, containerBackend, targetPlatform)
 
 	logboek.Context(ctx).Info().LogF("Fetching %s\n", img.Name())

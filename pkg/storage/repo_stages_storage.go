@@ -997,6 +997,7 @@ func (storage *RepoStagesStorage) CopyFromStorage(ctx context.Context, src Stage
 	if err := storage.DockerRegistry.CopyImage(ctx, srcRef, dstRef, docker_registry.CopyImageOptions{}); err != nil {
 		return nil, fmt.Errorf("unable to copy image into registry: %w", err)
 	}
+	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, dstRef)
 
 	desc, err = storage.GetStageDesc(ctx, projectName, stageID)
 	if err != nil {

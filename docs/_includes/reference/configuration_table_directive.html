@@ -38,7 +38,9 @@
 
         <span style="color: #4ca3b3;">{{ directive.name }}</span>:
 
-        {%- if directive.value %} <span style="color: #7ca922;">{{ directive.value | escape }}</span>{% endif -%}
+        {%- comment %} "||" would split the row into extra cells when the table is converted to Markdown. {% endcomment -%}
+        {%- if page.lang == "ru" %}{% assign orText = " или " %}{% else %}{% assign orText = " or " %}{% endif -%}
+        {%- if directive.value %} <span style="color: #7ca922;">{{ directive.value | escape | replace: " || ", orText }}</span>{% endif -%}
         {%- if directive.required %} <span class="required" data-toggle="tooltip" title="Required">!</span>{% endif -%}
     </td>
     <td class="comment">
