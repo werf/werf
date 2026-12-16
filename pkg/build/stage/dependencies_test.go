@@ -236,6 +236,41 @@ var _ = Describe("DependenciesStage", func() {
 			}),
 	)
 
+	DescribeTable("setting dependency stage ID label",
+		func(ctx SpecContext, legacy bool) {
+			const depStageID = "796e905d0cc975e718b3f8b3ea0199ea4d52668ecc12c4dbf85a136d-1638863657513"
+			dep := &TestDependency{
+				ImageName:       "one",
+				DockerImageRepo: "registry.example.com/project",
+				DockerImageTag:  depStageID,
+			}
+			conveyor := &dependencyStageIDConveyorStub{
+				ConveyorStub:       NewConveyorStubForDependencies(NewGiterminismManagerStub(NewLocalGitRepoStub(""), NewGiterminismInspectorStub()), []*TestDependency{dep}),
+				legacy:             legacy,
+				stageIDByImageName: map[string]string{dep.ImageName: depStageID},
+			}
+			containerBackend := NewContainerBackendStub()
+			stage := newDependenciesStage(nil, GetConfigDependencies([]*TestDependency{dep}), DependenciesAfterSetup, &BaseStageOptions{
+				ImageName:   "example-image",
+				ProjectName: "example-project",
+			})
+
+			img := NewLegacyImageStub()
+			stageBuilder := stage_builder.NewStageBuilder(containerBackend, "", img)
+			stageImage := &StageImage{Image: img, Builder: stageBuilder}
+
+			Expect(stage.PrepareImage(ctx, conveyor, containerBackend, nil, stageImage, nil)).To(Succeed())
+
+			if legacy {
+				Expect(img._Container._ServiceCommitChangeOptions.Labels).To(HaveKeyWithValue(dependencyLabelKey(depStageID), depStageID))
+			} else {
+				Expect(stageBuilder.GetStapelStageBuilderImplementation().Labels).To(ContainElement(fmt.Sprintf("%s=%s", dependencyLabelKey(depStageID), depStageID)))
+			}
+		},
+		Entry("legacy stapel builder", true),
+		Entry("stapel builder", false),
+	)
+
 	Describe("setting project repo commit label", func() {
 		const commit = "9d8059842b6fde712c58315ca0ab4713d90761c0"
 
@@ -452,4 +487,21 @@ var _ Conveyor = (*stageIDByTagConveyorStub)(nil)
 func (c *stageIDByTagConveyorStub) GetImageContentTagStageID(targetPlatform, imageName string) string {
 	_, tag := image.ParseRepositoryAndTag(c.GetImageContentTagName(targetPlatform, imageName))
 	return tag
+}
+
+type dependencyStageIDConveyorStub struct {
+	*ConveyorStub
+
+	legacy             bool
+	stageIDByImageName map[string]string
+}
+
+var _ Conveyor = (*dependencyStageIDConveyorStub)(nil)
+
+func (c *dependencyStageIDConveyorStub) UseLegacyStapelBuilder(container_backend.ContainerBackend) bool {
+	return c.legacy
+}
+
+func (c *dependencyStageIDConveyorStub) GetImageContentTagStageID(_, imageName string) string {
+	return c.stageIDByImageName[imageName]
 }
