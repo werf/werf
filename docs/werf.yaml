@@ -3,24 +3,17 @@ configVersion: 1
 
 ---
 image: jekyll_base
-from: jekyll/builder:4.2.0
-fromCacheVersion: 20230421
+from: ruby:3.4.13
 git:
   - add: /docs
     to: /app/docs
-    owner: jekyll
-    group: jekyll
     includePaths:
       - Gemfile
       - Gemfile.lock
     stageDependencies:
       setup: ["**/*"]
 shell:
-  install:
-    - gem update --system 3.2.3
-    - gem install bundler -v 2.4.22
   setup:
-    - export PATH=/usr/jekyll/bin/:$PATH
     - echo "Install Dependencies ..."
     - cd /app/docs && bundle install
 
@@ -38,7 +31,6 @@ shell:
     - export JEKYLL_ENV="production"
 
     - bundle info bundler
-    - bundle info sprockets
     - bundle info jekyll
 
     - cat _config.yml
@@ -57,8 +49,6 @@ shell:
 git:
 - add: /docs
   to: /app/docs
-  owner: jekyll
-  group: jekyll
   includePaths:
     - _data
     - _includes
@@ -81,8 +71,6 @@ git:
     - '**/*'
 - add: /schemas
   to: /app/docs/schemas
-  owner: jekyll
-  group: jekyll
   includePaths:
     - "*.json"
   stageDependencies:
