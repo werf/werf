@@ -734,6 +734,38 @@ dependencies:
 
 During the build, werf will automatically insert the appropriate names and identifiers into the referenced build-arguments. werf will take care of all orchestration and dependency mapping and then build everything in one step (as part of the `werf build` command).
 
+A Stapel image receives the same information through environment variables (`targetEnv`), which are available starting from the stage specified by `before`, or in the stages following the one specified by `after`:
+
+```yaml
+# werf.yaml
+image: app
+from: alpine
+dependencies:
+- from: auth
+  before: setup
+  imports:
+  - type: ImageName
+    targetEnv: AUTH_IMAGE_NAME
+  - type: ImageDigest
+    targetEnv: AUTH_IMAGE_DIGEST
+shell:
+  setup:
+  - mkdir -p /app
+  - echo AUTH_IMAGE_NAME=${AUTH_IMAGE_NAME}     >> /app/modules_images.env
+  - echo AUTH_IMAGE_DIGEST=${AUTH_IMAGE_DIGEST} >> /app/modules_images.env
+```
+
+The following information about an image can be imported (the examples are for an image published with `--repo registry.example.com/project`):
+
+| Type | Value | Example |
+|------|-------|---------|
+| `ImageName` | Full name of the image | `registry.example.com/project:b94607bcb6e03a6ee07c8dc912739d6ab8ef2efc985227fa82d3de6f-1752510311968` |
+| `ImageRepo` | Repository of the image | `registry.example.com/project` |
+| `ImageTag` | Tag of the image | `b94607bcb6e03a6ee07c8dc912739d6ab8ef2efc985227fa82d3de6f-1752510311968` |
+| `ImageDigest` | Digest of the image manifest in the container registry | `sha256:54f564edebb6e0699dc0e43de4165488f86fbc76b0c89d88311d7cc06ae397f5` |
+
+> **Note:** `ImageName` and `ImageRepo` contain the repository, so an image that receives them is not reused from another repository: when building with a different `--repo` or with `--secondary-repo`, werf rebuilds the stages that receive these values so that they point to the images in the current repository. `ImageDigest` prevents reuse only when the manifest of the dependency differs in the current repository: werf preserves manifests when copying stages from `--secondary-repo`, so their digests remain the same. `ImageTag` stays the same when stages are copied between repositories and does not affect reuse.
+
 ## Using intermediate and final images
 
 By default, all images are final, allowing the user to operate with them using their names as arguments for most werf commands and in Helm chart templates. The `final` directive can be used to regulate this property of an image.

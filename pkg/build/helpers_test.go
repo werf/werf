@@ -725,3 +725,34 @@ type publicationContainerBackend struct {
 var _ container_backend.ContainerBackend = (*publicationContainerBackend)(nil)
 
 func (b *publicationContainerBackend) HasStapelBuildSupport() bool { return true }
+
+var _ storage.PrimaryStagesStorage = (*primaryDescStagesStorage)(nil)
+
+type primaryDescStagesStorage struct {
+	storage.PrimaryStagesStorage
+	desc *imagePkg.StageDesc
+	err  error
+}
+
+func (s *primaryDescStagesStorage) Address() string {
+	return "registry.example.com/project"
+}
+
+func (s *primaryDescStagesStorage) String() string {
+	return s.Address()
+}
+
+func (s *primaryDescStagesStorage) GetStageDesc(_ context.Context, _ string, _ imagePkg.StageID) (*imagePkg.StageDesc, error) {
+	return s.desc, s.err
+}
+
+func newDockerfileConsumer(targetPlatform, dependencyName string, importType config.DependencyImportType) *buildImage.Image {
+	consumer, err := buildImage.NewImage(context.Background(), targetPlatform, "consumer", buildImage.NoBaseImage, buildImage.ImageOptions{})
+	gomega.Expect(err).To(gomega.Succeed())
+	consumer.IsDockerfileImage = true
+	consumer.DockerfileImageConfig = &config.ImageFromDockerfile{Dependencies: []*config.Dependency{{
+		From:    dependencyName,
+		Imports: []*config.DependencyImport{{Type: importType, TargetBuildArg: "DEP"}},
+	}}}
+	return consumer
+}
