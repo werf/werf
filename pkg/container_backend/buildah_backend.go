@@ -372,7 +372,7 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 			return err
 		}
 
-		var extractDestPath string
+		var extractDestPath, fileArchiveTarget string
 		switch archive.Type {
 		case DirectoryArchive:
 			extractDestPath = archive.To
@@ -381,7 +381,8 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 			if err != nil {
 				return fmt.Errorf("get container path of %q: %w", destPath, err)
 			}
-			extractDestPath = filepath.Dir(filepath.Join("/", resolvedTo))
+			fileArchiveTarget = filepath.Join("/", resolvedTo)
+			extractDestPath = filepath.Dir(fileArchiveTarget)
 
 			_, err = os.Stat(destPath)
 			switch {
@@ -408,7 +409,7 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 
 		logboek.Context(ctx).Debug().LogF("Extracting archive into container path %s\n", archive.To)
 
-		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, uid, gid); err != nil {
+		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, fileArchiveTarget, uid, gid); err != nil {
 			return fmt.Errorf("unable to extract data archive into %s: %w", archive.To, err)
 		}
 
@@ -1511,8 +1512,9 @@ func parentDirsWithin(root, path string) []string {
 
 // extractTarWithChown extracts the archive into containerDstDir inside rootMount. Entry paths
 // are resolved within the container root, so symlinks already present in the image cannot
-// redirect writes to the host filesystem.
-func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir string, uid, gid *uint32) error {
+// redirect writes to the host filesystem. A non-empty fileArchiveTarget is where the single entry
+// of a file archive is written, whatever its name in the archive.
+func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir, fileArchiveTarget string, uid, gid *uint32) error {
 	dstDir, err := resolveContainerRootPath(rootMount, containerDstDir)
 	if err != nil {
 		return err
@@ -1539,6 +1541,9 @@ func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir str
 		}
 
 		containerEntryPath := filepath.Join(containerDstDir, hdr.Name)
+		if fileArchiveTarget != "" {
+			containerEntryPath = fileArchiveTarget
+		}
 		resolveEntryPath := resolveContainerRootPath
 		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
 			resolveEntryPath = resolveContainerRootPathNoFollow
