@@ -15,6 +15,9 @@ defaults:
   run:
     shell: bash
 
+permissions:
+  contents: read
+
 jobs:
   release-please:
     runs-on: ubuntu-22.04
@@ -31,6 +34,8 @@ jobs:
   notify:
     if: failure()
     needs: release-please
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

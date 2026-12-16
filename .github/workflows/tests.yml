@@ -13,6 +13,9 @@ concurrency:
     github.run_id }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   detect-changes:
     if: ${{ github.event_name != 'pull_request' ||
@@ -139,6 +142,8 @@ jobs:
       - e2e_simple
       - e2e_complex
       - e2e_extra
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

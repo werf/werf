@@ -10,6 +10,9 @@ defaults:
 env:
   DEBIAN_FRONTEND: "noninteractive"
 
+permissions:
+  contents: read
+
 jobs:
   _:
     runs-on: ubuntu-22.04
