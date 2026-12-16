@@ -15,7 +15,7 @@ Parameters: directives, indent (spaces before a key), list (directives are list 
 {%- endif -%}
 {%- assign details = directive.detailsArticle | get_lang_field_or_raise_error -%}
 {%- if details %}{% assign details = details | true_relative_url %}{% else %}{% assign details = directive.detailsLink %}{% endif %}
-{{ pad }}{{ directive.name }}:{% if directive.value %} {{ directive.value }}{% endif %}  #{% if directive.required %} ({{ requiredText }}){% endif %} {{ directive.description | get_lang_field_or_raise_error }}{% if directive.default %} ({{ defaultText }} `{{ directive.default }}`){% endif %}{% if details %}. {{ moreDetailsText }}: {{ details }}{% endif %}
+{{ pad }}{{ directive.name }}:{% if directive.value %} {{ directive.value }}{% endif %}  #{% if directive.required %} ({{ requiredText }}){% endif %} {{ directive.description | get_lang_field_or_raise_error | normalize_whitespace }}{% if directive.default != nil %} ({{ defaultText }} `{{ directive.default }}`){% endif %}{% if details %}. {{ moreDetailsText }}: {{ details }}{% endif %}
 {%- assign nestedIndent = include.indent | plus: 2 -%}
 {%- if include.list %}{% assign nestedIndent = nestedIndent | plus: 2 %}{% endif -%}
 {%- if directive.directives -%}
