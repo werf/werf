@@ -6,7 +6,9 @@ Jekyll::Hooks.register :pages, :pre_render do |page, payload|
 
   site = page.site
   registers = { :site => site, :page => payload["page"], :markdown_twin => true }
-  body = Liquid::Template.parse(page.content).render!(payload, :registers => registers)
+  # `markdown_twin` lets includes render a Markdown form instead of HTML widgets.
+  context = Liquid::Context.new([{ "markdown_twin" => true }, payload], {}, registers, true)
+  body = Liquid::Template.parse(page.content).render!(context)
   # SSI is not processed for Markdown responses, such a twin would be empty.
   next if body.include?("<!--#include")
 
