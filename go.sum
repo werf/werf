@@ -1070,8 +1070,8 @@ github.com/werf/3p-buildx v0.0.0-20260921140347-f09c144ec33b h1:6kP2w50pGmyzMoz2
 github.com/werf/3p-buildx v0.0.0-20260921140347-f09c144ec33b/go.mod h1:caF6XsZtJ9OAE22LVRsl2OUz5eL+P0+cS2YrnKhuryA=
 github.com/werf/3p-cobra v0.0.0-20260403075225-552c82797324 h1:aqEM5aboMpBfsILjaxxRKhGFv9rGtNcd5YzMUDyVX+U=
 github.com/werf/3p-cobra v0.0.0-20260403075225-552c82797324/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiTUUS4=
-github.com/werf/3p-container-libs/storage v1.63.1-0.20261008114302-204b1b85b362 h1:m/EDLJSfSt+JX563gZyGE/uSZKu3qnItZUy8FYxM9VM=
-github.com/werf/3p-container-libs/storage v1.63.1-0.20261008114302-204b1b85b362/go.mod h1:z4Z9K+7GhKjWL/Y1O17+4f8a1KGijVeC9hr3tymhSOs=
+github.com/werf/3p-container-libs/storage v1.63.1-0.20261215134716-ee633d2f8add h1:d4+b07vxVFc3Pq2XJAgqdLbjAVtqdk8DZvrz3Q164ts=
+github.com/werf/3p-container-libs/storage v1.63.1-0.20261215134716-ee633d2f8add/go.mod h1:z4Z9K+7GhKjWL/Y1O17+4f8a1KGijVeC9hr3tymhSOs=
 github.com/werf/common-go v0.0.0-20261125073053-b286a2df0162 h1:LkzlT2vniCip7WYhHN+cPB3jOpn3x17bWhNiwiDVcQY=
 github.com/werf/common-go v0.0.0-20261125073053-b286a2df0162/go.mod h1:DlN/hD9tXLxYgdAMkulQdzHkiaPrvs3MzgPZvjluea4=
 github.com/werf/copy-recurse v0.3.1 h1:1DXl5+CnxOP9pcvXu7qkY2hnqxUHnE5KWdydALL/Ycs=
