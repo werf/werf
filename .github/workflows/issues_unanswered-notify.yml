@@ -1,0 +1,70 @@
+name: issues:unanswered-notify
+
+on:
+  schedule:
+    - cron: "0 7 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  find:
+    if: github.repository == 'werf/werf'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      issues: read
+    outputs:
+      list: ${{ steps.find.outputs.list }}
+    steps:
+      - name: Find community issues without a maintainer reply
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: werf
+          # Issues waiting longer than this are listed.
+          MIN_AGE_DAYS: 2
+        run: |
+          # LFX Insights counts issues opened in the last 12 months; older ones fall out of the metric.
+          since=$(date -u -d '365 days ago' +%F)
+          until=$(date -u -d "$MIN_AGE_DAYS days ago" +%F)
+
+          # Issues opened by org members are internal tasks, not community questions.
+          gh search issues --owner "$OWNER" --state open --archived=false \
+            --created "$since..$until" --sort created --limit 500 \
+            --json author,authorAssociation,repository,number,title,url,createdAt \
+            --jq '.[]
+              | select(.author.is_bot | not)
+              | select(.authorAssociation != "MEMBER" and .authorAssociation != "OWNER" and .authorAssociation != "COLLABORATOR")
+              | [.repository.nameWithOwner, .number, .author.login, .createdAt, .url, .title] | @tsv' > candidates.tsv
+
+          : > unanswered.txt
+          while IFS=$'\t' read -r repo number _author created url title; do
+            # Only a maintainer's comment is a reply: bots and drive-by comments from other users leave the author waiting.
+            replies=$(gh api --paginate "repos/$repo/issues/$number/comments" \
+              --jq '[.[] | select(.user.type != "Bot" and (.author_association == "MEMBER" or .author_association == "OWNER" or .author_association == "COLLABORATOR"))] | length' \
+              | awk '{ s += $1 } END { print s + 0 }')
+            if [ "$replies" -eq 0 ]; then
+              days=$(( ( $(date -u +%s) - $(date -u -d "$created" +%s) ) / 86400 ))
+              echo "- [$repo#$number]($url) — $days d — $title" >> unanswered.txt
+            fi
+          done < candidates.tsv
+
+          cat unanswered.txt
+          {
+            echo 'list<<EOF'
+            cat unanswered.txt
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+  notify:
+    needs: find
+    if: needs.find.outputs.list != ''
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: mattermost/action-mattermost-notify@master
+        with:
+          MATTERMOST_WEBHOOK_URL: ${{ secrets.LOOP_NOTIFICATION_WEBHOOK }}
+          MATTERMOST_CHANNEL: ${{ secrets.LOOP_NOTIFICATION_CHANNEL }}
+          TEXT: |
+            ${{ secrets.LOOP_NOTIFICATION_GROUP }} Community issues in ${{ github.repository_owner }} without a maintainer reply:
+            ${{ needs.find.outputs.list }}
