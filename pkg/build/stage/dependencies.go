@@ -187,8 +187,9 @@ func (s *DependenciesStage) prepareImageWithLegacyStapelBuilder(ctx context.Cont
 			}
 		}
 
+		depStageID := c.GetImageContentTagStageID(s.targetPlatform, dep.From)
 		imageServiceCommitChangeOptions.AddLabel(map[string]string{
-			dependencyLabelKey(depImageName): depImageName,
+			dependencyLabelKey(depStageID): depStageID,
 		})
 	}
 
@@ -240,8 +241,9 @@ func (s *DependenciesStage) prepareImage(ctx context.Context, c Conveyor, cr con
 				})
 			}
 		}
+		depStageID := c.GetImageContentTagStageID(s.targetPlatform, dep.From)
 		stageImage.Builder.StapelStageBuilder().AddLabels(map[string]string{
-			dependencyLabelKey(depImageName): depImageName,
+			dependencyLabelKey(depStageID): depStageID,
 		})
 	}
 
