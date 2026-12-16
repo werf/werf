@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -266,7 +267,7 @@ func resolveContainerRootPath(rootMount, containerPath string) (string, error) {
 // same way, but keeps the final component unresolved, preserving lstat semantics for
 // paths that are themselves symlinks (import sources, removed paths).
 func resolveContainerRootPathNoFollow(rootMount, containerPath string) (string, error) {
-	containerPath = filepath.Clean(containerPath)
+	containerPath = filepath.Join("/", containerPath)
 	resolvedDir, err := resolveContainerRootPath(rootMount, filepath.Dir(containerPath))
 	if err != nil {
 		return "", err
@@ -367,24 +368,21 @@ func (backend *BuildahBackend) applyCommands(ctx context.Context, container *con
 
 func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container *containerDesc, dataArchives []DataArchiveSpec) error {
 	for _, archive := range dataArchives {
-		destPath, err := resolveContainerRootPath(container.RootMount, archive.To)
-		if err != nil {
-			return err
-		}
-
-		var extractDestPath, fileArchiveTarget string
+		var extractDestPath string
 		switch archive.Type {
 		case DirectoryArchive:
 			extractDestPath = archive.To
 		case FileArchive:
-			resolvedTo, err := filepath.Rel(container.RootMount, destPath)
-			if err != nil {
-				return fmt.Errorf("get container path of %q: %w", destPath, err)
-			}
-			fileArchiveTarget = filepath.Join("/", resolvedTo)
-			extractDestPath = filepath.Dir(fileArchiveTarget)
+			extractDestPath = filepath.Dir(archive.To)
 
-			_, err = os.Stat(destPath)
+			// The file replaces the to: path itself, as tar does in the Docker backend: an image
+			// symlink there is removed, not followed to a file or directory it points to.
+			destPath, err := resolveContainerRootPathNoFollow(container.RootMount, archive.To)
+			if err != nil {
+				return err
+			}
+
+			_, err = os.Lstat(destPath)
 			switch {
 			case os.IsNotExist(err):
 			case err != nil:
@@ -409,7 +407,7 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 
 		logboek.Context(ctx).Debug().LogF("Extracting archive into container path %s\n", archive.To)
 
-		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, fileArchiveTarget, uid, gid); err != nil {
+		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, uid, gid); err != nil {
 			return fmt.Errorf("unable to extract data archive into %s: %w", archive.To, err)
 		}
 
@@ -1205,6 +1203,14 @@ func getUIDAndGID(userNameOrUID, groupNameOrGID, fsRoot string) (*uint32, *uint3
 		return nil, nil, fmt.Errorf("error getting GID: %w", err)
 	}
 
+	// chown(2) takes (uid_t)-1 as "leave unchanged", so this ID would silently set nothing.
+	if uid != nil && *uid == math.MaxUint32 {
+		return nil, nil, fmt.Errorf("invalid UID %d", *uid)
+	}
+	if gid != nil && *gid == math.MaxUint32 {
+		return nil, nil, fmt.Errorf("invalid GID %d", *gid)
+	}
+
 	return uid, gid, nil
 }
 
@@ -1512,9 +1518,8 @@ func parentDirsWithin(root, path string) []string {
 
 // extractTarWithChown extracts the archive into containerDstDir inside rootMount. Entry paths
 // are resolved within the container root, so symlinks already present in the image cannot
-// redirect writes to the host filesystem. A non-empty fileArchiveTarget is where the single entry
-// of a file archive is written, whatever its name in the archive.
-func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir, fileArchiveTarget string, uid, gid *uint32) error {
+// redirect writes to the host filesystem.
+func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir string, uid, gid *uint32) error {
 	dstDir, err := resolveContainerRootPath(rootMount, containerDstDir)
 	if err != nil {
 		return err
@@ -1541,9 +1546,6 @@ func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir, fi
 		}
 
 		containerEntryPath := filepath.Join(containerDstDir, hdr.Name)
-		if fileArchiveTarget != "" {
-			containerEntryPath = fileArchiveTarget
-		}
 		resolveEntryPath := resolveContainerRootPath
 		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
 			resolveEntryPath = resolveContainerRootPathNoFollow

@@ -41,7 +41,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 		uid, gid := testChownableOwnership()
 
 		archiveData := newTestTarArchive(map[string]string{"newfile.txt": "content"})
-		err := extractTarWithChown(archiveData, dstDir, "/", "", &uid, &gid)
+		err := extractTarWithChown(archiveData, dstDir, "/", &uid, &gid)
 
 		Expect(err).ToNot(HaveOccurred())
 		assertOwnership(filepath.Join(dstDir, "newfile.txt"), uid, gid)
@@ -51,7 +51,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 		dstDir := GinkgoT().TempDir()
 		archiveData := newTestTarArchive(map[string]string{"file.txt": "data"})
 
-		Expect(extractTarWithChown(archiveData, dstDir, "/", "", nil, nil)).To(Succeed())
+		Expect(extractTarWithChown(archiveData, dstDir, "/", nil, nil)).To(Succeed())
 
 		data, err := os.ReadFile(filepath.Join(dstDir, "file.txt"))
 		Expect(err).ToNot(HaveOccurred())
@@ -135,7 +135,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 			Expect(os.MkdirAll(filepath.Join(rootMount, "app"), 0o755)).To(Succeed())
 			prepareRoot(rootMount, hostDir)
 
-			Expect(extractTarWithChown(newTestTarArchiveFromHeader(hdr, "archive"), rootMount, "/app", "", nil, nil)).To(Succeed())
+			Expect(extractTarWithChown(newTestTarArchiveFromHeader(hdr, "archive"), rootMount, "/app", nil, nil)).To(Succeed())
 
 			hostEntries, err := os.ReadDir(hostDir)
 			Expect(err).ToNot(HaveOccurred())
@@ -177,7 +177,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 			tar.Header{Name: "bin/", Typeflag: tar.TypeDir, Mode: 0o755},
 			tar.Header{Name: "bin/mytool", Typeflag: tar.TypeReg, Mode: 0o755},
 		)
-		Expect(extractTarWithChown(archive, rootMount, "/", "", &uid, &gid)).To(Succeed())
+		Expect(extractTarWithChown(archive, rootMount, "/", &uid, &gid)).To(Succeed())
 
 		assertOwnership(filepath.Join(rootMount, "bin"), uid, gid)
 		assertOwnership(filepath.Join(rootMount, "usr", "bin", "mytool"), uid, gid)
@@ -196,7 +196,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 		skipUnlessGIDDiffers(gid, hostSubGID)
 
 		archive := newTestTarArchiveFromHeaders(tar.Header{Name: "link/sub/file", Typeflag: tar.TypeReg, Mode: 0o644})
-		Expect(extractTarWithChown(archive, rootMount, "/app", "", nil, &gid)).To(Succeed())
+		Expect(extractTarWithChown(archive, rootMount, "/app", nil, &gid)).To(Succeed())
 
 		Expect(statGID(filepath.Join(hostDir, "sub"))).To(Equal(hostSubGID))
 		Expect(statGID(filepath.Join(rootMount, "app", "link"))).To(Equal(gid))
@@ -204,41 +204,60 @@ var _ = Describe("BuildahBackend data archives", func() {
 		Expect(statGID(filepath.Join(rootMount, hostDir, "sub", "file"))).To(Equal(gid))
 	})
 
-	DescribeTable("applyDataArchives writes a file archive into the target of a destination symlink and chowns it there",
-		func(targetName, siblingName string) {
+	DescribeTable("applyDataArchives replaces a file archive destination that is an image symlink and leaves its target alone",
+		func(linkTarget string, entry tar.Header) {
 			ctx := logging.WithLogger(context.Background())
 			rootMount := GinkgoT().TempDir()
 			defaultsDir := filepath.Join(rootMount, "opt", "defaults")
+			defaultFiles := []string{"app.conf", "real.conf"}
 			Expect(os.MkdirAll(filepath.Join(rootMount, "etc"), 0o755)).To(Succeed())
 			Expect(os.MkdirAll(defaultsDir, 0o755)).To(Succeed())
-			Expect(os.WriteFile(filepath.Join(defaultsDir, targetName), []byte("default"), 0o644)).To(Succeed())
-			Expect(os.WriteFile(filepath.Join(defaultsDir, siblingName), []byte("sibling"), 0o644)).To(Succeed())
-			Expect(os.Symlink(filepath.Join("../opt/defaults", targetName), filepath.Join(rootMount, "etc", "app.conf"))).To(Succeed())
-			etcGID, linkGID := statGID(filepath.Join(rootMount, "etc")), statGID(filepath.Join(rootMount, "etc", "app.conf"))
+			for _, name := range defaultFiles {
+				Expect(os.WriteFile(filepath.Join(defaultsDir, name), []byte("default "+name), 0o644)).To(Succeed())
+			}
+			appConf := filepath.Join(rootMount, "etc", "app.conf")
+			Expect(os.Symlink(linkTarget, appConf)).To(Succeed())
+			defaultsGID := statGID(defaultsDir)
 			_, gid := testChownableOwnership()
-			skipUnlessGIDDiffers(gid, etcGID)
 			Expect(os.WriteFile(filepath.Join(rootMount, "etc", "group"), fmt.Appendf(nil, "app:x:%d:\n", gid), 0o644)).To(Succeed())
 
 			Expect((&BuildahBackend{}).applyDataArchives(ctx, &containerDesc{RootMount: rootMount}, []DataArchiveSpec{{
-				Archive: newTestTarArchive(map[string]string{"app.conf": "from git"}),
+				Archive: newTestTarArchiveFromHeader(entry, "from git"),
 				Type:    FileArchive,
 				To:      "/etc/app.conf",
 				Group:   "app",
 			}})).To(Succeed())
 
-			data, err := os.ReadFile(filepath.Join(rootMount, "etc", "app.conf"))
-			Expect(err).ToNot(HaveOccurred())
-			Expect(string(data)).To(Equal("from git"))
-			data, err = os.ReadFile(filepath.Join(defaultsDir, siblingName))
-			Expect(err).ToNot(HaveOccurred())
-			Expect(string(data)).To(Equal("sibling"))
-			Expect(statGID(filepath.Join(defaultsDir, targetName))).To(Equal(gid))
-			Expect(statGID(defaultsDir)).To(Equal(gid))
-			Expect(statGID(filepath.Join(rootMount, "etc"))).To(Equal(etcGID))
-			Expect(statGID(filepath.Join(rootMount, "etc", "app.conf"))).To(Equal(linkGID))
+			if entry.Typeflag == tar.TypeSymlink {
+				Expect(os.Readlink(appConf)).To(Equal(entry.Linkname))
+			} else {
+				info, err := os.Lstat(appConf)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(info.Mode().IsRegular()).To(BeTrue())
+				data, err := os.ReadFile(appConf)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(data)).To(Equal("from git"))
+			}
+			for _, name := range defaultFiles {
+				data, err := os.ReadFile(filepath.Join(defaultsDir, name))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(data)).To(Equal("default " + name))
+			}
+
+			if gid != defaultsGID {
+				Expect(statGID(appConf)).To(Equal(gid))
+				Expect(statGID(defaultsDir)).To(Equal(defaultsGID))
+				for _, name := range defaultFiles {
+					Expect(statGID(filepath.Join(defaultsDir, name))).To(Equal(defaultsGID))
+				}
+			}
 		},
-		Entry("target with the same name", "app.conf", "other.conf"),
-		Entry("target with a different name", "real.conf", "app.conf"),
+		Entry("file over a symlink to a file with the same name", "../opt/defaults/app.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeReg, Mode: 0o644}),
+		Entry("file over a symlink to a file with another name", "../opt/defaults/real.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeReg, Mode: 0o644}),
+		Entry("file over an absolute symlink to a file", "/opt/defaults/real.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeReg, Mode: 0o644}),
+		Entry("file over a symlink to a directory", "../opt/defaults", tar.Header{Name: "app.conf", Typeflag: tar.TypeReg, Mode: 0o644}),
+		Entry("file over a dangling symlink", "../opt/defaults/missing.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeReg, Mode: 0o644}),
+		Entry("symlink over a symlink to a file", "../opt/defaults/real.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeSymlink, Linkname: "../opt/defaults/app.conf"}),
 	)
 
 	It("normalizes dependency import destination for regular file into root directory", func() {
