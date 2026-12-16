@@ -1,0 +1,26 @@
+{%- comment -%}
+Renders configuration directives as annotated YAML lines for Markdown versions of pages.
+Parameters: directives, indent (spaces before a key), list (directives are list item fields).
+{%- endcomment -%}
+{%- if page.lang == "ru" -%}
+{%- assign requiredText = "обязательно" -%}{%- assign defaultText = "значение по умолчанию" -%}{%- assign moreDetailsText = "Подробнее" -%}
+{%- else -%}
+{%- assign requiredText = "required" -%}{%- assign defaultText = "default" -%}{%- assign moreDetailsText = "More details" -%}
+{%- endif -%}
+{%- for directive in include.directives -%}
+{%- assign pad = "" -%}
+{%- for i in (1..include.indent) %}{% assign pad = pad | append: " " %}{% endfor -%}
+{%- if include.list -%}
+{%- if forloop.first %}{% assign pad = pad | append: "- " %}{% else %}{% assign pad = pad | append: "  " %}{% endif -%}
+{%- endif -%}
+{%- assign details = directive.detailsArticle | get_lang_field_or_raise_error -%}
+{%- if details %}{% assign details = details | true_relative_url %}{% else %}{% assign details = directive.detailsLink %}{% endif %}
+{{ pad }}{{ directive.name }}:{% if directive.value %} {{ directive.value }}{% endif %}  #{% if directive.required %} ({{ requiredText }}){% endif %} {{ directive.description | get_lang_field_or_raise_error | normalize_whitespace }}{% if directive.default != nil %} ({{ defaultText }} `{{ directive.default }}`){% endif %}{% if details %}. {{ moreDetailsText }}: {{ details }}{% endif %}
+{%- assign nestedIndent = include.indent | plus: 2 -%}
+{%- if include.list %}{% assign nestedIndent = nestedIndent | plus: 2 %}{% endif -%}
+{%- if directive.directives -%}
+{%- include reference/configuration_yaml.liquid directives=directive.directives indent=nestedIndent -%}
+{%- elsif directive.directiveList -%}
+{%- include reference/configuration_yaml.liquid directives=directive.directiveList indent=nestedIndent list=true -%}
+{%- endif -%}
+{%- endfor -%}
