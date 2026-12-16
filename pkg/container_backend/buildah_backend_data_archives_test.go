@@ -124,7 +124,7 @@ var _ = Describe("BuildahBackend data archives", func() {
 	})
 
 	DescribeTable("extractTarWithChown keeps archive entries inside the container root",
-		func(entryName string, redirectedIntoRoot bool, prepareRoot func(rootMount, hostDir string)) {
+		func(hdr tar.Header, expectedRelPath string, redirectedIntoRoot bool, prepareRoot func(rootMount, hostDir string)) {
 			if runtime.GOOS == "windows" {
 				Skip("skip on windows")
 			}
@@ -134,26 +134,34 @@ var _ = Describe("BuildahBackend data archives", func() {
 			Expect(os.MkdirAll(filepath.Join(rootMount, "app"), 0o755)).To(Succeed())
 			prepareRoot(rootMount, hostDir)
 
-			Expect(extractTarWithChown(newTestTarArchive(map[string]string{entryName: "archive"}), rootMount, "/app", nil, nil)).To(Succeed())
+			Expect(extractTarWithChown(newTestTarArchiveFromHeader(hdr, "archive"), rootMount, "/app", nil, nil)).To(Succeed())
 
+			hostEntries, err := os.ReadDir(hostDir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(hostEntries).To(HaveLen(1))
 			data, err := os.ReadFile(filepath.Join(hostDir, "victim"))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(data)).To(Equal("host"))
-			expectedPath := filepath.Join(rootMount, "victim")
+
+			expectedPath := filepath.Join(rootMount, expectedRelPath)
 			if redirectedIntoRoot {
-				expectedPath = filepath.Join(rootMount, hostDir, "victim")
+				expectedPath = filepath.Join(rootMount, hostDir, expectedRelPath)
 			}
-			data, err = os.ReadFile(expectedPath)
+			_, err = os.Lstat(expectedPath)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(string(data)).To(Equal("archive"))
+			if hdr.Typeflag == tar.TypeReg {
+				data, err = os.ReadFile(expectedPath)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(data)).To(Equal("archive"))
+			}
 		},
-		Entry("parent directory is an absolute symlink", "link/victim", true, func(rootMount, hostDir string) {
-			Expect(os.Symlink(hostDir, filepath.Join(rootMount, "app", "link"))).To(Succeed())
-		}),
-		Entry("file itself is an absolute symlink", "victim", true, func(rootMount, hostDir string) {
+		Entry("file under a parent absolute symlink", tar.Header{Name: "link/victim", Typeflag: tar.TypeReg, Mode: 0o644}, "victim", true, symlinkAppLinkToHostDir),
+		Entry("file that is itself an absolute symlink", tar.Header{Name: "victim", Typeflag: tar.TypeReg, Mode: 0o644}, "victim", true, func(rootMount, hostDir string) {
 			Expect(os.Symlink(filepath.Join(hostDir, "victim"), filepath.Join(rootMount, "app", "victim"))).To(Succeed())
 		}),
-		Entry("entry name escapes with dot-dot", "../../../../../../../../victim", false, func(string, string) {}),
+		Entry("file name escaping with dot-dot", tar.Header{Name: "../../../../../../../../victim", Typeflag: tar.TypeReg, Mode: 0o644}, "victim", false, func(string, string) {}),
+		Entry("directory under a parent absolute symlink", tar.Header{Name: "link/sub/", Typeflag: tar.TypeDir, Mode: 0o755}, "sub", true, symlinkAppLinkToHostDir),
+		Entry("symlink under a parent absolute symlink", tar.Header{Name: "link/ln", Typeflag: tar.TypeSymlink, Linkname: "target"}, "ln", true, symlinkAppLinkToHostDir),
 	)
 
 	It("normalizes dependency import destination for regular file into root directory", func() {
@@ -296,6 +304,27 @@ func createTestSymlink(oldname, newname string) {
 	}
 
 	require.NoError(GinkgoT(), os.Symlink(oldname, newname))
+}
+
+func symlinkAppLinkToHostDir(rootMount, hostDir string) {
+	Expect(os.Symlink(hostDir, filepath.Join(rootMount, "app", "link"))).To(Succeed())
+}
+
+func newTestTarArchiveFromHeader(hdr tar.Header, content string) io.ReadCloser {
+	var buf bytes.Buffer
+	writer := tar.NewWriter(&buf)
+
+	if hdr.Typeflag == tar.TypeReg {
+		hdr.Size = int64(len(content))
+	}
+	Expect(writer.WriteHeader(&hdr)).To(Succeed())
+	if hdr.Typeflag == tar.TypeReg {
+		_, err := writer.Write([]byte(content))
+		Expect(err).ToNot(HaveOccurred())
+	}
+	Expect(writer.Close()).To(Succeed())
+
+	return io.NopCloser(bytes.NewReader(buf.Bytes()))
 }
 
 func newTestTarArchive(files map[string]string) io.ReadCloser {
