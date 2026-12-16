@@ -1,0 +1,12 @@
+---
+layout: none
+sitemap_include: false
+---
+# {{ site.site_title }} {{ site.canonical_url_prefix | remove: "/docs/" }}
+
+> {{ site.site_description }}
+{% for s in site.data.sidebars.documentation.entries[site.site_lang].f %}
+## {{ s.title }}
+{% if s.f %}{% include llms_entries.txt entries=s.f %}{% else %}
+- [{{ s.title }}]({{ s.external_url }}){% endif %}
+{% endfor %}

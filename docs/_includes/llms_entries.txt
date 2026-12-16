@@ -1,0 +1,8 @@
+{%- for e in include.entries %}
+{%- if e.f %}
+{%- assign p = include.prefix | append: e.title | append: " / " %}
+{%- include llms_entries.txt entries=e.f prefix=p %}
+{%- elsif e.url %}
+- [{{ include.prefix }}{{ e.title }}]({{ site.url }}{{ site.canonical_url_prefix }}{{ e.url }}.md)
+{%- endif %}
+{%- endfor %}
