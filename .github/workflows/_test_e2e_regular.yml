@@ -41,6 +41,9 @@ env:
   DEBIAN_FRONTEND: "noninteractive"
   WERF_TEST_K8S_DOCKER_REGISTRY_INSECURE: "false"
 
+permissions:
+  contents: read
+
 jobs:
   _:
     if: inputs.forceSkip == 'false'

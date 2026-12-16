@@ -3,6 +3,9 @@ name: xxxxx(internal)
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   _:
     strategy:

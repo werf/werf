@@ -7,6 +7,9 @@ on:
     types: ["test:daily"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   gate:
     if: github.repository == 'werf/werf'
@@ -117,6 +120,8 @@ jobs:
       - gate
       - lint
       - coverage_report
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

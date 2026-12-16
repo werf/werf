@@ -14,6 +14,9 @@ defaults:
 env:
   DEBIAN_FRONTEND: "noninteractive"
 
+permissions:
+  contents: read
+
 jobs:
   gate:
     if: github.repository == 'werf/werf'
@@ -71,6 +74,8 @@ jobs:
     needs:
       - gate
       - cr-cleanup
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}
