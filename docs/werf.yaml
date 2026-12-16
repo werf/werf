@@ -31,7 +31,6 @@ shell:
     - export JEKYLL_ENV="production"
 
     - bundle info bundler
-    - bundle info sprockets
     - bundle info jekyll
 
     - cat _config.yml
