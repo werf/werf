@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -72,20 +74,45 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 		}, false),
 	)
 
-	ginkgo.It("selects the stage again when the primary repository no longer has it", func(ctx ginkgo.SpecContext) {
+	ginkgo.It("does not select the stage again when the primary repository lost it and a cache repository still has it", func(ctx ginkgo.SpecContext) {
 		previousCache := imagePkg.CommonManifestCache
 		imagePkg.CommonManifestCache = imagePkg.NewManifestCache(ginkgo.GinkgoT().TempDir())
 		ginkgo.DeferCleanup(func() { imagePkg.CommonManifestCache = previousCache })
 
-		phase, dep := newDependencyImage(ctx)
+		phase, storageManager := newFinalRepoBuildPhase(ctx)
+		storageManager.CacheStagesStorageList = storageManager.FinalStagesStorageList[:1]
+		cacheStorage := storageManager.CacheStagesStorageList[0]
+
+		lostStageID := *imagePkg.NewStageID(strings.Repeat("c", 56), 1611836746968)
+		otherStageID := *imagePkg.NewStageID(lostStageID.Digest, lostStageID.CreationTs+1)
+		pushTestStageImage(ctx, storageManager.StagesStorage.ConstructStageImageName("project", otherStageID.Digest, otherStageID.CreationTs), "amd64")
+		pushTestStageImage(ctx, cacheStorage.ConstructStageImageName("project", lostStageID.Digest, lostStageID.CreationTs), "amd64")
+		dep := publishFinalRepoTestImage(ctx, storageManager, "amd64", lostStageID)
+		phase.Conveyor.imagesTree.AppendImageForTests(dep)
 		phase.Conveyor.imagesTree.AppendImageForTests(newDockerfileConsumer("linux/amd64", dep.Name, config.ImageDigestImport))
 
-		missingDesc := *dep.GetContentTagDesc()
-		missingDesc.StageID = imagePkg.NewStageID(strings.Repeat("c", 56), 1611836746968)
+		selectedStageIDs := func() []imagePkg.StageID {
+			stageDescSet, err := storageManager.GetStageDescSetByDigestWithRecentCache(ctx, "dep", lostStageID.Digest, 0)
+			gomega.Expect(err).To(gomega.Succeed())
+			var stageIDs []imagePkg.StageID
+			for _, stageDesc := range stageDescSet.ToSlice() {
+				stageIDs = append(stageIDs, *stageDesc.StageID)
+			}
+			return stageIDs
+		}
+		gomega.Expect(selectedStageIDs()).To(gomega.ConsistOf(lostStageID, otherStageID))
 
-		err := phase.afterImageStage(ctx, dep, anchorWithDesc(dep, &missingDesc))
+		ginkgo.By("losing the stage from the primary repository while its tag stays in the cached tag list")
+		lostStageRef, err := name.NewTag(storageManager.StagesStorage.ConstructStageImageName("project", lostStageID.Digest, lostStageID.CreationTs))
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(remote.Delete(lostStageRef, remote.WithContext(ctx))).To(gomega.Succeed())
+		gomega.Expect(selectedStageIDs()).To(gomega.ContainElement(lostStageID))
+
+		err = phase.afterImageStage(ctx, dep, anchorWithDesc(dep, dep.GetContentTagDesc()))
 		gomega.Expect(err).To(gomega.MatchError(storage.ErrStageNotFound))
 		gomega.Expect(manager.IsErrUnexpectedStagesStorageState(err)).To(gomega.BeTrue())
+
+		gomega.Expect(selectedStageIDs()).To(gomega.ConsistOf(otherStageID))
 	})
 
 	ginkgo.It("takes the manifest digest from the primary repository when the image is reused by its content-based tag", func(ctx ginkgo.SpecContext) {

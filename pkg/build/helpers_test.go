@@ -65,11 +65,7 @@ func publishFinalRepoTestImage(ctx context.Context, storageManager *manager.Stor
 	img, err := buildImage.NewImage(ctx, "linux/"+architecture, "app", buildImage.NoBaseImage, buildImage.ImageOptions{IsFinal: true, UseCustomTag: true})
 	gomega.Expect(err).To(gomega.Succeed())
 	img.ForceTargetPlatformLogging = true
-	containerImage, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: architecture})
-	gomega.Expect(err).To(gomega.Succeed())
-	tag, err := name.NewTag(storageManager.StagesStorage.ConstructStageImageName(storageManager.ProjectName, stageID.Digest, stageID.CreationTs))
-	gomega.Expect(err).To(gomega.Succeed())
-	gomega.Expect(remote.Write(tag, containerImage, remote.WithContext(ctx))).To(gomega.Succeed())
+	pushTestStageImage(ctx, storageManager.StagesStorage.ConstructStageImageName(storageManager.ProjectName, stageID.Digest, stageID.CreationTs), architecture)
 	desc, err := storageManager.StagesStorage.GetStageDesc(ctx, storageManager.ProjectName, stageID)
 	gomega.Expect(err).To(gomega.Succeed())
 	img.SetContentTagDesc(desc)
@@ -78,6 +74,14 @@ func publishFinalRepoTestImage(ctx context.Context, storageManager *manager.Stor
 	anchor.SetStageImage(&stage.StageImage{Image: &exportLegacyImageStub{stageDesc: desc}})
 	img.SetStages([]stage.Interface{anchor})
 	return img
+}
+
+func pushTestStageImage(ctx context.Context, reference, architecture string) {
+	containerImage, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: architecture})
+	gomega.Expect(err).To(gomega.Succeed())
+	tag, err := name.NewTag(reference)
+	gomega.Expect(err).To(gomega.Succeed())
+	gomega.Expect(remote.Write(tag, containerImage, remote.WithContext(ctx))).To(gomega.Succeed())
 }
 
 func newImage(name string, baseImageType buildImage.BaseImageType, opts buildImage.ImageOptions) *buildImage.Image {
