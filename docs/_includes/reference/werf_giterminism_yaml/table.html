@@ -1,3 +1,8 @@
+{%- if markdown_twin %}
+```yaml
+{%- include reference/configuration_yaml.liquid directives=site.data.werf_giterminism_yaml.directives indent=0 %}
+```
+{% else -%}
 <link rel="stylesheet" type="text/css" href="/css/configuration-table.css" />
 
 <div class="werf-configuration-table">
@@ -8,3 +13,4 @@
         {% endfor %}
     </table>
 </div>
+{%- endif %}

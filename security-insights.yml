@@ -95,3 +95,24 @@ repository:
     assessments:
       self:
         comment: Self assessment has not yet been completed.
+    tools:
+      - name: GitHub secret scanning
+        type: secret
+        comment: Secret scanning and push protection are enabled for the repository.
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: CodeQL
+        type: SAST
+        comment: GitHub code scanning default setup, run on pushes to main, pull requests and weekly.
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}

@@ -5,8 +5,17 @@ sitemap_include: false
 # {{ site.site_title }} {{ site.canonical_url_prefix | remove: "/docs/" }}
 
 > {{ site.site_description }}
-{% for s in site.data.sidebars.documentation.entries[site.site_lang].f %}
+{% capture listed %}{% for s in site.data.sidebars.documentation.entries[site.site_lang].f %}
 ## {{ s.title }}
 {% if s.f %}{% include llms_entries.txt entries=s.f %}{% else %}
 - [{{ s.title }}]({{ s.external_url }}){% endif %}
-{% endfor %}
+{% endfor %}{% endcapture %}{{ listed }}
+## Optional
+{% assign pages = site.pages | where: "lang", site.site_lang | where: "sitemap_include", true | where_exp: "p", "p.name contains '.md'" | sort: "url" %}
+{%- for p in pages %}
+{%- assign md_url = site.url | append: site.canonical_url_prefix | append: p.url | append: ".md" %}
+{%- assign md_link = "(" | append: md_url | append: ")" %}
+{%- unless listed contains md_link or p.content contains "<!--#include" %}
+- [{{ p.title }}]({{ md_url }})
+{%- endunless %}
+{%- endfor %}
