@@ -1,0 +1,10 @@
+{%- comment -%}
+A header row, hidden on the page: without it HTML-to-Markdown converters keep the table as raw HTML
+with all its attributes, which makes the converted page several times larger.
+{%- endcomment -%}
+<thead hidden>
+    <tr>
+        {%- if page.lang == "ru" %}<th>#</th><th>Директива</th><th>Описание</th>
+        {%- else %}<th>#</th><th>Directive</th><th>Description</th>{% endif %}
+    </tr>
+</thead>
