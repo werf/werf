@@ -1,0 +1,90 @@
+package manager
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
+
+	"github.com/werf/werf/v3/pkg/image"
+	"github.com/werf/werf/v3/pkg/storage"
+	"github.com/werf/werf/v3/pkg/werf"
+	"github.com/werf/werf/v3/test/mock"
+)
+
+var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
+	var (
+		manager        *StorageManager
+		secondary      storage.StagesStorage
+		stageID        *image.StageID
+		secondaryDesc  *image.StageDesc
+		manifestDigest string
+	)
+
+	ginkgo.BeforeEach(func(ctx ginkgo.SpecContext) {
+		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
+		previousCache := image.CommonManifestCache
+		image.CommonManifestCache = image.NewManifestCache(ginkgo.GinkgoT().TempDir())
+		ginkgo.DeferCleanup(func() { image.CommonManifestCache = previousCache })
+
+		manager = newManifestStorageManager(ctx)
+		secondary = newManifestStorageManager(ctx).StagesStorage
+		backend := mock.NewMockContainerBackend(gomock.NewController(ginkgo.GinkgoT()))
+		manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend = backend
+		secondary.(*storage.RepoStagesStorage).ContainerBackend = backend
+		stageID = image.NewStageID(strings.Repeat("a", 56), 1611836746968)
+
+		ginkgo.By("publishing a stage whose manifest is serialized differently from what a container backend would push")
+		sourceRef, err := name.NewTag(secondary.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs))
+		gomega.Expect(err).To(gomega.Succeed())
+		manifestDigest = pushIndentedManifestImage(ctx, sourceRef)
+
+		secondaryDesc, err = secondary.GetStageDesc(ctx, manager.ProjectName, *stageID)
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(secondaryDesc.Info.GetDigest()).To(gomega.Equal(manifestDigest))
+	})
+
+	ginkgo.It("keeps the manifest digest when both storages are registries", func(ctx ginkgo.SpecContext) {
+		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64")
+		gomega.Expect(err).To(gomega.Succeed())
+
+		destinationName := manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
+		gomega.Expect(desc.Info.Name).To(gomega.Equal(destinationName))
+		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(manifestDigest))
+
+		destinationRef, err := name.NewTag(destinationName)
+		gomega.Expect(err).To(gomega.Succeed())
+		published, err := remote.Get(destinationRef, remote.WithContext(ctx))
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(published.Digest.String()).To(gomega.Equal(manifestDigest))
+	})
+
+	ginkgo.It("replaces a stale description of the stage in the local manifest cache", func(ctx ginkgo.SpecContext) {
+		destinationName := manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
+		staleDesc := &image.StageDesc{StageID: stageID, Info: &image.Info{
+			Name:       destinationName,
+			RepoDigest: manager.StagesStorage.Address() + "@sha256:" + strings.Repeat("b", 64),
+		}}
+		gomega.Expect(storeStageDescIntoLocalManifestCache(ctx, manager.ProjectName, *stageID, manager.StagesStorage, staleDesc)).To(gomega.Succeed())
+
+		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64")
+		gomega.Expect(err).To(gomega.Succeed())
+
+		desc, err := getStageDesc(ctx, manager.ProjectName, *stageID, manager.StagesStorage, nil, getStageDescOptions{WithLocalManifestCache: true})
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(manifestDigest))
+	})
+
+	ginkgo.It("goes through the container backend when the source storage is local", func(ctx ginkgo.SpecContext) {
+		backend := manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend.(*mock.MockContainerBackend)
+		destinationName := manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
+		backend.EXPECT().RenameImage(gomock.Any(), gomock.Any(), destinationName, false).Return(errors.New("rename refused"))
+
+		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("rename refused")))
+	})
+})

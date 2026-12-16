@@ -1,0 +1,49 @@
+project: werf-test-e2e-build-secondary-repo-dependencies
+configVersion: 1
+
+---
+image: dep
+from: registry.werf.io/base/alpine:3.21
+shell:
+  install:
+    - echo dep > /dep
+
+---
+image: stapel-name
+from: registry.werf.io/base/alpine:3.21
+dependencies:
+  - from: dep
+    before: setup
+    imports:
+      - type: ImageName
+        targetEnv: DEP_NAME
+shell:
+  setup:
+    - echo -n "$DEP_NAME" > /dep-name
+
+---
+image: stapel-digest
+from: registry.werf.io/base/alpine:3.21
+dependencies:
+  - from: dep
+    before: setup
+    imports:
+      - type: ImageDigest
+        targetEnv: DEP_DIGEST
+shell:
+  setup:
+    - echo -n "$DEP_DIGEST" > /dep-digest
+
+{{ if eq (env "ENABLE_STAGED_DOCKERFILE_IMAGE") "1" }}
+---
+image: staged-dockerfile
+dockerfile: Dockerfile
+staged: true
+dependencies:
+  - from: dep
+    imports:
+      - type: ImageName
+        targetBuildArg: DEP_NAME
+      - type: ImageDigest
+        targetBuildArg: DEP_DIGEST
+{{ end }}

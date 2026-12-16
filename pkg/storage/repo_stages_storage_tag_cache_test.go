@@ -91,4 +91,36 @@ var _ = ginkgo.Describe("RepoStagesStorage published stage tags", func() {
 
 		gomega.Expect(cachedStageIDs(ctx, storage)).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("makes a stage copied from another registry visible to cached lookups without another tags listing", func(ctx ginkgo.SpecContext) {
+		storage, tagsListRequests := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
+		source, _ := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
+		stageID := image.NewStageID(tagCacheStageDigest, 1700000000)
+		pushRandomImage(source.ConstructStageImageName("", stageID.Digest, stageID.CreationTs))
+
+		stageIDs, err := storage.GetStagesIDsByDigest(ctx, "", tagCacheStageDigest, 0)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(stageIDs).To(gomega.BeEmpty())
+		gomega.Expect(tagsListRequests.Load()).To(gomega.Equal(int32(1)))
+
+		_, err = storage.CopyFromStorage(ctx, source, "", *stageID, CopyFromStorageOptions{})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		gomega.Expect(cachedStageIDs(ctx, storage)).To(gomega.Equal([]string{stageID.String()}))
+		gomega.Expect(tagsListRequests.Load()).To(gomega.Equal(int32(1)))
+	})
+
+	ginkgo.It("does not make a stage visible when copying it from another registry fails", func(ctx ginkgo.SpecContext) {
+		storage, _ := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
+		source, _ := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
+		stageID := image.NewStageID(tagCacheStageDigest, 1700000000)
+
+		_, err := storage.GetStagesIDsByDigest(ctx, "", tagCacheStageDigest, 0)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		_, err = storage.CopyFromStorage(ctx, source, "", *stageID, CopyFromStorageOptions{})
+		gomega.Expect(err).To(gomega.HaveOccurred())
+
+		gomega.Expect(cachedStageIDs(ctx, storage)).To(gomega.BeEmpty())
+	})
 })

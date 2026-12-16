@@ -1,7 +1,9 @@
 package manager
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +11,12 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -101,4 +108,41 @@ func newTagsStorageManagerBlockingListing(ctx context.Context, blockedListing in
 		ProjectName:   "test-project",
 		StagesStorage: storage.NewRepoStagesStorage(&storage.NewRepoStagesStorageOptions{RepoAddress: repoAddress, DockerRegistry: dockerRegistry}),
 	}, listingStarted, releaseListing
+}
+
+// pushIndentedManifestImage publishes an image whose manifest is indented differently from the compact
+// JSON written by go-containerregistry and returns the digest of that manifest.
+func pushIndentedManifestImage(ctx context.Context, ref name.Tag) string {
+	img, err := random.Image(1, 1)
+	gomega.Expect(err).To(gomega.Succeed())
+	gomega.Expect(remote.Write(ref, img, remote.WithContext(ctx))).To(gomega.Succeed())
+
+	rawManifest, err := img.RawManifest()
+	gomega.Expect(err).To(gomega.Succeed())
+	mediaType, err := img.MediaType()
+	gomega.Expect(err).To(gomega.Succeed())
+
+	var indented bytes.Buffer
+	gomega.Expect(json.Indent(&indented, rawManifest, "", "   ")).To(gomega.Succeed())
+	gomega.Expect(remote.Put(ref, &rawManifestTaggable{raw: indented.Bytes(), mediaType: mediaType}, remote.WithContext(ctx))).To(gomega.Succeed())
+
+	digest, _, err := v1.SHA256(bytes.NewReader(indented.Bytes()))
+	gomega.Expect(err).To(gomega.Succeed())
+
+	return digest.String()
+}
+
+var _ remote.Taggable = (*rawManifestTaggable)(nil)
+
+type rawManifestTaggable struct {
+	raw       []byte
+	mediaType types.MediaType
+}
+
+func (t *rawManifestTaggable) RawManifest() ([]byte, error) {
+	return t.raw, nil
+}
+
+func (t *rawManifestTaggable) MediaType() (types.MediaType, error) {
+	return t.mediaType, nil
 }
