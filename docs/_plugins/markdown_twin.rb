@@ -5,7 +5,8 @@ Jekyll::Hooks.register :pages, :pre_render do |page, payload|
   next unless page.ext == ".md" && page.html? && page.data["sitemap_include"]
 
   site = page.site
-  body = Liquid::Template.parse(page.content).render!(payload, :registers => { :site => site, :page => payload["page"] })
+  registers = { :site => site, :page => payload["page"], :markdown_twin => true }
+  body = Liquid::Template.parse(page.content).render!(payload, :registers => registers)
   # SSI is not processed for Markdown responses, such a twin would be empty.
   next if body.include?("<!--#include")
 
