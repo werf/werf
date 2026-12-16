@@ -244,12 +244,11 @@ var _ = Describe("BuildahBackend data archives", func() {
 				Expect(string(data)).To(Equal("default " + name))
 			}
 
-			if gid != defaultsGID {
-				Expect(statGID(appConf)).To(Equal(gid))
-				Expect(statGID(defaultsDir)).To(Equal(defaultsGID))
-				for _, name := range defaultFiles {
-					Expect(statGID(filepath.Join(defaultsDir, name))).To(Equal(defaultsGID))
-				}
+			skipUnlessGIDDiffers(gid, defaultsGID)
+			Expect(statGID(appConf)).To(Equal(gid))
+			Expect(statGID(defaultsDir)).To(Equal(defaultsGID))
+			for _, name := range defaultFiles {
+				Expect(statGID(filepath.Join(defaultsDir, name))).To(Equal(defaultsGID))
 			}
 		},
 		Entry("file over a symlink to a file with the same name", "../opt/defaults/app.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeReg, Mode: 0o644}),
@@ -259,6 +258,30 @@ var _ = Describe("BuildahBackend data archives", func() {
 		Entry("file over a dangling symlink", "../opt/defaults/missing.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeReg, Mode: 0o644}),
 		Entry("symlink over a symlink to a file", "../opt/defaults/real.conf", tar.Header{Name: "app.conf", Typeflag: tar.TypeSymlink, Linkname: "../opt/defaults/app.conf"}),
 	)
+
+	It("applyDataArchives looks up the group in the image before a file archive replaces /etc/group", func() {
+		ctx := logging.WithLogger(context.Background())
+		rootMount := GinkgoT().TempDir()
+		_, gid := testChownableOwnership()
+		Expect(os.MkdirAll(filepath.Join(rootMount, "etc"), 0o755)).To(Succeed())
+		Expect(os.MkdirAll(filepath.Join(rootMount, "data"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(rootMount, "data", "groups"), fmt.Appendf(nil, "app:x:%d:\n", gid), 0o644)).To(Succeed())
+		Expect(os.Symlink("../data/groups", filepath.Join(rootMount, "etc", "group"))).To(Succeed())
+
+		Expect((&BuildahBackend{}).applyDataArchives(ctx, &containerDesc{RootMount: rootMount}, []DataArchiveSpec{{
+			Archive: newTestTarArchiveFromHeader(tar.Header{Name: "group", Typeflag: tar.TypeReg, Mode: 0o644}, "from git"),
+			Type:    FileArchive,
+			To:      "/etc/group",
+			Group:   "app",
+		}})).To(Succeed())
+
+		etcGroup := filepath.Join(rootMount, "etc", "group")
+		info, err := os.Lstat(etcGroup)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(info.Mode().IsRegular()).To(BeTrue())
+		Expect(os.ReadFile(etcGroup)).To(BeEquivalentTo("from git"))
+		Expect(statGID(etcGroup)).To(Equal(gid))
+	})
 
 	It("normalizes dependency import destination for regular file into root directory", func() {
 		sourceRoot := GinkgoT().TempDir()

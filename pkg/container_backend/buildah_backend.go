@@ -368,6 +368,15 @@ func (backend *BuildahBackend) applyCommands(ctx context.Context, container *con
 
 func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container *containerDesc, dataArchives []DataArchiveSpec) error {
 	for _, archive := range dataArchives {
+		// Looked up before the destination is replaced, which can be /etc/passwd or /etc/group itself.
+		var uid, gid *uint32
+		if archive.Owner != "" || archive.Group != "" {
+			var err error
+			if uid, gid, err = getUIDAndGID(archive.Owner, archive.Group, container.RootMount); err != nil {
+				return fmt.Errorf("get UID/GID for %s: %w", archive.To, err)
+			}
+		}
+
 		var extractDestPath string
 		switch archive.Type {
 		case DirectoryArchive:
@@ -395,14 +404,6 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 			}
 		default:
 			return fmt.Errorf("unknown archive type %q", archive.Type)
-		}
-
-		var uid, gid *uint32
-		if archive.Owner != "" || archive.Group != "" {
-			var err error
-			if uid, gid, err = getUIDAndGID(archive.Owner, archive.Group, container.RootMount); err != nil {
-				return fmt.Errorf("get UID/GID for %s: %w", archive.To, err)
-			}
 		}
 
 		logboek.Context(ctx).Debug().LogF("Extracting archive into container path %s\n", archive.To)
