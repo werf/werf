@@ -1053,26 +1053,35 @@ func (storage *RepoStagesStorage) PostMultiplatformImage(ctx context.Context, pr
 	return nil
 }
 
-func (storage *RepoStagesStorage) CopyFromStorage(ctx context.Context, src StagesStorage, projectName string, stageID image.StageID, opts CopyFromStorageOptions) (*image.StageDesc, error) {
-	dstRef := storage.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
+// GetPublishedStageDesc describes a stage the storage has, or returns nil if the storage does not have it.
+// A stage it finds is listed again if it was left out, see StagesStorage.ForgetStage.
+func (storage *RepoStagesStorage) GetPublishedStageDesc(ctx context.Context, projectName string, stageID image.StageID) (*image.StageDesc, error) {
+	ref := storage.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
 	readStarted := NewStageObservation()
 	desc, err := storage.GetStageDesc(ctx, projectName, stageID)
 	if err != nil && !IsErrStageUnavailable(err) {
 		return nil, fmt.Errorf("unable to get stage %s description: %w", stageID, err)
 	}
 	if desc != nil {
-		// Published by another process meanwhile.
-		storage.observeStageTag(ctx, dstRef, true, readStarted)
-		return desc, nil
+		storage.observeStageTag(ctx, ref, true, readStarted)
+	}
+	return desc, nil
+}
+
+func (storage *RepoStagesStorage) CopyFromStorage(ctx context.Context, src StagesStorage, projectName string, stageID image.StageID, opts CopyFromStorageOptions) (*image.StageDesc, error) {
+	// Published by another process meanwhile.
+	if desc, err := storage.GetPublishedStageDesc(ctx, projectName, stageID); err != nil || desc != nil {
+		return desc, err
 	}
 
+	dstRef := storage.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
 	srcRef := src.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
 	if err := storage.DockerRegistry.CopyImage(ctx, srcRef, dstRef, docker_registry.CopyImageOptions{}); err != nil {
 		return nil, fmt.Errorf("unable to copy image into registry: %w", err)
 	}
 	storage.addCachedTag(ctx, dstRef)
 
-	desc, err = storage.GetStageDesc(ctx, projectName, stageID)
+	desc, err := storage.GetStageDesc(ctx, projectName, stageID)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get stage %s description: %w", stageID, err)
 	}

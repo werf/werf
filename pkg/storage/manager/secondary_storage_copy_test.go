@@ -97,5 +97,25 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		desc, err := getStageDesc(ctx, manager.ProjectName, *stageID, local, []storage.StagesStorage{secondary}, getStageDescOptions{WithLocalManifestCache: true})
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(desc.Info.Name).To(gomega.Equal(localName))
+
+		ginkgo.By("describing a stage of a repository that lacks it by the cache repository")
+		desc, err = getStageDesc(ctx, manager.ProjectName, *stageID, manager.StagesStorage, []storage.StagesStorage{secondary}, getStageDescOptions{})
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(desc.Info.Name).To(gomega.Equal(manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)))
+	})
+
+	ginkgo.It("keeps the stage the repository already has when the source storage is local, and lists it again", func(ctx ginkgo.SpecContext) {
+		backend := manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend.(*mock.MockContainerBackend)
+		_, err := manager.StagesStorage.CopyFromStorage(ctx, secondary, manager.ProjectName, *stageID, storage.CopyFromStorageOptions{})
+		gomega.Expect(err).To(gomega.Succeed())
+		manager.StagesStorage.ForgetStage(ctx, manager.ProjectName, stageID.Digest, stageID.CreationTs, storage.NewStageObservation())
+		gomega.Expect(manager.StagesStorage.GetStagesIDsByDigest(ctx, manager.ProjectName, stageID.Digest, 0)).To(gomega.BeEmpty())
+
+		// The container backend expects no calls: nothing is pushed.
+		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(desc.Info.Name).To(gomega.Equal(manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)))
+		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(manifestDigest))
+		gomega.Expect(manager.StagesStorage.GetStagesIDsByDigest(ctx, manager.ProjectName, stageID.Digest, 0)).To(gomega.ConsistOf(*stageID))
 	})
 })

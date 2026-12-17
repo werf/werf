@@ -875,6 +875,21 @@ func (m *StorageManager) CopySuitableStageDescByDigest(ctx context.Context, stag
 		return destinationStageDesc, nil
 	}
 
+	// Like a copy between registries, keep the stage the repository already has: its tag listings may leave
+	// it out (see StagesStorage.ForgetStage), and a push would replace its manifest.
+	if isDestinationRepo {
+		destinationStageDesc, err := destinationStagesStorage.(*storage.RepoStagesStorage).GetPublishedStageDesc(ctx, m.ProjectName, *stageDesc.StageID)
+		if err != nil {
+			return nil, err
+		}
+		if destinationStageDesc != nil {
+			if err := storeStageDescIntoLocalManifestCache(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, destinationStageDesc); err != nil {
+				return nil, fmt.Errorf("store stage %s description into local manifest cache: %w", stageDesc.StageID.String(), err)
+			}
+			return destinationStageDesc, nil
+		}
+	}
+
 	img := container_backend.NewLegacyStageImage(nil, stageDesc.Info.Name, containerBackend, targetPlatform)
 
 	logboek.Context(ctx).Info().LogF("Fetching %s\n", img.Name())
