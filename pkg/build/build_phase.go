@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
@@ -1259,6 +1260,7 @@ func (phase *BuildPhase) authoritativeContentTagDesc(ctx context.Context, img *i
 		return desc, nil
 	}
 
+	readStartedAt := time.Now()
 	primaryDesc, err := stagesStorage.GetStageDesc(ctx, phase.Conveyor.ProjectName(), *desc.StageID)
 	if storage.IsErrStageUnavailable(err) {
 		// The stage was selected by a tag listing and a cached description, which a cache repository
@@ -1269,7 +1271,7 @@ func (phase *BuildPhase) authoritativeContentTagDesc(ctx context.Context, img *i
 		if deleteErr := imagePkg.CommonManifestCache.DeleteImageInfo(ctx, stagesStorage.String(), stageImageName); deleteErr != nil {
 			return nil, fmt.Errorf("delete stage %s description from local manifest cache: %w", desc.StageID.String(), deleteErr)
 		}
-		stagesStorage.ForgetStage(ctx, phase.Conveyor.ProjectName(), desc.StageID.Digest, desc.StageID.CreationTs)
+		stagesStorage.ForgetStage(ctx, phase.Conveyor.ProjectName(), desc.StageID.Digest, desc.StageID.CreationTs, readStartedAt)
 		return nil, fmt.Errorf("stage %s is not available in %s: %w: %w", desc.StageID.String(), stagesStorage.String(), err, manager.ErrUnexpectedStagesStorageState)
 	}
 	if err != nil {

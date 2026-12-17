@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/samber/lo"
@@ -466,7 +467,8 @@ func (storage *LocalStagesStorage) DeleteStageCustomTag(_ context.Context, _ str
 }
 
 // ForgetStage does nothing: a stage is found missing only in a repository, see StagesStorage.ForgetStage.
-func (storage *LocalStagesStorage) ForgetStage(_ context.Context, _, _ string, _ int64) {}
+func (storage *LocalStagesStorage) ForgetStage(_ context.Context, _, _ string, _ int64, _ time.Time) {
+}
 
 func (storage *LocalStagesStorage) RejectStage(_ context.Context, _, _ string, _ int64) error {
 	return nil

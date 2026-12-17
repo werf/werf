@@ -92,8 +92,11 @@ type RepoStagesStorage struct {
 
 	// unavailableStageTags holds the tags of stages this process found listed but unavailable. They are
 	// left out of every tags listing, including one started before, until the stage is published again.
+	// publishedTagsAt holds when this process last published each tag, so that a read that started
+	// before the stage was published again does not leave it out.
 	unavailableStageTagsMu sync.RWMutex
 	unavailableStageTags   map[string]struct{}
+	publishedTagsAt        map[string]time.Time
 }
 
 type NewRepoStagesStorageOptions struct {
@@ -316,11 +319,15 @@ func (storage *RepoStagesStorage) RejectStage(ctx context.Context, projectName, 
 	return nil
 }
 
-func (storage *RepoStagesStorage) ForgetStage(ctx context.Context, projectName, digest string, creationTs int64) {
+func (storage *RepoStagesStorage) ForgetStage(ctx context.Context, projectName, digest string, creationTs int64, readStartedAt time.Time) {
 	tag, _ := strings.CutPrefix(storage.ConstructStageImageName(projectName, digest, creationTs), storage.RepoAddress+":")
 
 	storage.unavailableStageTagsMu.Lock()
 	defer storage.unavailableStageTagsMu.Unlock()
+	if storage.publishedTagsAt[tag].After(readStartedAt) {
+		logboek.Context(ctx).Debug().LogF("Not excluding stage tag %q of %q: published again after it was found unavailable\n", tag, storage.RepoAddress)
+		return
+	}
 	if storage.unavailableStageTags == nil {
 		storage.unavailableStageTags = map[string]struct{}{}
 	}
@@ -337,6 +344,10 @@ func (storage *RepoStagesStorage) addCachedTag(ctx context.Context, reference st
 	if tag, ok := strings.CutPrefix(reference, storage.RepoAddress+":"); ok {
 		storage.unavailableStageTagsMu.Lock()
 		delete(storage.unavailableStageTags, tag)
+		if storage.publishedTagsAt == nil {
+			storage.publishedTagsAt = map[string]time.Time{}
+		}
+		storage.publishedTagsAt[tag] = time.Now()
 		storage.unavailableStageTagsMu.Unlock()
 	}
 }
