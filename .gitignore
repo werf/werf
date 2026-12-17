@@ -33,9 +33,6 @@ cmd/werf/werf
 /docs/site/backend/root/
 /docs/site/backend/trdl/
 
-/.github/trdl/node_modules
-/.github/trdl/src/**/*.js
-/.github/trdl/lib
 main
 buildah-test
 
