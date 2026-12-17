@@ -997,6 +997,12 @@ func ConvertStageDescForStagesStorage(stageDesc *image.StageDesc, stagesStorage 
 }
 
 func getStageDesc(ctx context.Context, projectName string, stageID image.StageID, stagesStorage storage.StagesStorage, cacheStagesStorageList []storage.StagesStorage, opts getStageDescOptions) (*image.StageDesc, error) {
+	// A cache repository describes a stage under the name of a repository, while the local storage names
+	// its images after the project: only the local storage describes its stages.
+	if stagesStorage.Address() == storage.LocalStorageAddress {
+		cacheStagesStorageList = nil
+	}
+
 	if opts.WithLocalManifestCache {
 		stageDesc, err := getStageDescFromLocalManifestCache(ctx, projectName, stageID, stagesStorage)
 		if err != nil {

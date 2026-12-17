@@ -87,4 +87,15 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("rename refused")))
 	})
+
+	ginkgo.It("describes a stage of the local storage by the local storage, not by a cache repository that has it", func(ctx ginkgo.SpecContext) {
+		backend := manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend.(*mock.MockContainerBackend)
+		local := storage.NewLocalStagesStorage(backend)
+		localName := local.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
+		backend.EXPECT().GetImageInfo(gomock.Any(), localName, gomock.Any()).Return(&image.Info{Name: localName}, nil)
+
+		desc, err := getStageDesc(ctx, manager.ProjectName, *stageID, local, []storage.StagesStorage{secondary}, getStageDescOptions{WithLocalManifestCache: true})
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(desc.Info.Name).To(gomega.Equal(localName))
+	})
 })
