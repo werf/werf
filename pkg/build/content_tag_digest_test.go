@@ -171,6 +171,17 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
 		})
 
+		ginkgo.It("asks for a retry when the stage is rejected after it was selected", func(ctx ginkgo.SpecContext) {
+			phase, storageManager, dep := newLostStageImage(ctx, nil)
+			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
+
+			gomega.Expect(storageManager.StagesStorage.RejectStage(ctx, "project", lostStageID.Digest, lostStageID.CreationTs)).To(gomega.Succeed())
+			err := phase.afterImageStage(ctx, dep, anchorWithDesc(dep, dep.GetContentTagDesc()))
+			gomega.Expect(err).To(gomega.MatchError(storage.ErrStageRejected))
+			gomega.Expect(manager.IsErrUnexpectedStagesStorageState(err)).To(gomega.BeTrue())
+			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
+		})
+
 		ginkgo.DescribeTable("does not select the stage again while the primary repository lists its tag without a manifest, until the stage is published again", func(ctx ginkgo.SpecContext, restoredMeanwhile bool) {
 			var manifestMissing atomic.Bool
 			var writes atomic.Int32
@@ -260,6 +271,54 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			gomega.Expect(err).To(gomega.Succeed())
 			release()
 			gomega.Eventually(found, 5*time.Second).Should(gomega.BeClosed())
+
+			gomega.Expect(selectListed(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
+			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
+		})
+
+		ginkgo.It("selects the stage copied back when a read that finds it missing starts during the copy", func(ctx ginkgo.SpecContext) {
+			var manifestMissing, holdPut atomic.Bool
+			putHeld := make(chan struct{})
+			releasePut := make(chan struct{})
+			phase, storageManager, dep := newLostStageImage(ctx, func(next http.Handler) http.Handler {
+				lostManifestPath := "/v2/project/manifests/" + lostStageID.String()
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == lostManifestPath {
+						if r.Method == http.MethodPut {
+							if holdPut.CompareAndSwap(true, false) {
+								close(putHeld)
+								<-releasePut
+							}
+							manifestMissing.Store(false)
+						} else if manifestMissing.Load() {
+							writeManifestUnknown(w)
+							return
+						}
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			// Registered after the registry servers, so that it runs before they are closed.
+			release := sync.OnceFunc(func() { close(releasePut) })
+			ginkgo.DeferCleanup(release)
+			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
+
+			ginkgo.By("starting to copy the stage back from the cache repository")
+			manifestMissing.Store(true)
+			holdPut.Store(true)
+			copied := make(chan struct{})
+			go func() {
+				defer ginkgo.GinkgoRecover()
+				defer close(copied)
+				_, err := storageManager.StagesStorage.CopyFromStorage(ctx, storageManager.CacheStagesStorageList[0], "project", lostStageID, storage.CopyFromStorageOptions{})
+				gomega.Expect(err).To(gomega.Succeed())
+			}()
+			gomega.Eventually(putHeld, 5*time.Second).Should(gomega.BeClosed())
+
+			ginkgo.By("finding the stage missing before the copy pushes its manifest")
+			findLost(ctx, phase, dep)
+			release()
+			gomega.Eventually(copied, 5*time.Second).Should(gomega.BeClosed())
 
 			gomega.Expect(selectListed(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
