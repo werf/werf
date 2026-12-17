@@ -388,6 +388,45 @@ var _ = Describe("resolveContainerRootPathNoFollow", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(resolved).To(Equal(filepath.Join(rootMount, "etc", "passwd")))
 	})
+
+	DescribeTable("keeps a relative path inside the container root",
+		func(containerPath, expectedRelPath string) {
+			rootMount := GinkgoT().TempDir()
+
+			resolved, err := resolveContainerRootPathNoFollow(rootMount, containerPath)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resolved).To(Equal(filepath.Join(rootMount, expectedRelPath)))
+		},
+		Entry("dot-dot", "..", "/"),
+		Entry("dot-dot chain", "../..", "/"),
+		Entry("dot-dot chain then a name", "../../etc/passwd", "/etc/passwd"),
+		Entry("name", "etc/passwd", "/etc/passwd"),
+	)
+})
+
+var _ = Describe("getUIDAndGID", func() {
+	DescribeTable("rejects the ID chown treats as leave unchanged",
+		func(owner, group, expectedErr string) {
+			fsRoot := GinkgoT().TempDir()
+			Expect(os.MkdirAll(filepath.Join(fsRoot, "etc"), 0o755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(fsRoot, "etc", "passwd"), []byte("nobody:x:4294967295:4294967295::/:/bin/sh\n"), 0o644)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(fsRoot, "etc", "group"), []byte("nogroup:x:4294967295:\n"), 0o644)).To(Succeed())
+
+			_, _, err := getUIDAndGID(owner, group, fsRoot)
+			Expect(err).To(MatchError(expectedErr))
+		},
+		Entry("numeric UID", "4294967295", "", "invalid UID 4294967295"),
+		Entry("numeric GID", "", "4294967295", "invalid GID 4294967295"),
+		Entry("UID of a user name", "nobody", "", "invalid UID 4294967295"),
+		Entry("GID of a group name", "", "nogroup", "invalid GID 4294967295"),
+	)
+
+	It("accepts the largest valid ID", func() {
+		uid, gid, err := getUIDAndGID("4294967294", "4294967294", GinkgoT().TempDir())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(*uid).To(Equal(uint32(4294967294)))
+		Expect(*gid).To(Equal(uint32(4294967294)))
+	})
 })
 
 var _ = Describe("BuildahBackend applyRemoveData", func() {
