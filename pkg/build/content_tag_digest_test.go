@@ -180,6 +180,11 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			gomega.Expect(err).To(gomega.MatchError(storage.ErrStageRejected))
 			gomega.Expect(manager.IsErrUnexpectedStagesStorageState(err)).To(gomega.BeTrue())
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
+
+			// The stage is left out of the listing itself, not only for its rejected tag, which a listing
+			// that started earlier does not have.
+			primary := storageManager.StagesStorage.(*storage.RepoStagesStorage)
+			gomega.Expect(primary.Tags(ctx, primary.RepoAddress)).NotTo(gomega.ContainElement(lostStageID.String()))
 		})
 
 		ginkgo.DescribeTable("does not select the stage again while the primary repository lists its tag without a manifest, until the stage is published again", func(ctx ginkgo.SpecContext, restoredMeanwhile bool) {
