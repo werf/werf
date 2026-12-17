@@ -2,7 +2,7 @@ package server
 
 import (
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,7 +38,7 @@ var _ = ginkgo.Describe("Landing page", func() {
 	)
 })
 
-// The fields werf 1.2 (v1.2.0-v1.2.76) and werf 1.1 (v1.1.23-v1.1.36) stages storage cache clients
+// The fields the stages storage cache clients of werf 1.1 (from v1.1.21+fix11) and werf 1.2 before v1.2.77
 // decode, as declared in their pkg/storage/synchronization_server and pkg/image packages.
 type oldClientStageID struct {
 	Digest    string `json:"digest"`
@@ -53,11 +53,18 @@ type oldClientResponse struct {
 }
 
 var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", func() {
-	ginkgo.It("answers reads with a cache miss and writes with success, storing nothing", func() {
-		server := httptest.NewServer(newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
-			return distributed_locker.NewOptimisticLockingStorageBasedBackend(optimistic_locking_store.NewInMemoryStore()), nil
-		}))
-		ginkgo.DeferCleanup(server.Close)
+	const clientID = "/4d2c8f0e-8a1b-4c55-9d3e-0f6a7b8c9d10"
+
+	post := func(server http.Handler, path, request string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, strings.NewReader(request)))
+		return response
+	}
+
+	ginkgo.It("answers reads with a cache miss and writes with success, storing nothing and creating no client handler", func() {
+		server := newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
+			return nil, errors.New("unexpected client handler")
+		})
 
 		const cacheMiss, done = "{\"err\":\"\",\"found\":false,\"stages\":null}\n", "{\"err\":\"\"}\n"
 		// Each store comes before the reads of the same stages, so the reads show that nothing was stored.
@@ -73,31 +80,30 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			{"/stages-storage-cache/delete-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, done},
 			{"/stages-storage-cache/delete-all-stages", `{"projectName":"demo"}`, done},
 		} {
-			response, err := http.Post(server.URL+"/4d2c8f0e-8a1b-4c55-9d3e-0f6a7b8c9d10"+call.path, "", strings.NewReader(call.request))
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			body, err := io.ReadAll(response.Body)
-			response.Body.Close()
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(response.StatusCode).To(gomega.Equal(http.StatusOK), call.path)
-			gomega.Expect(string(body)).To(gomega.Equal(call.response), call.path)
+			response := post(server, clientID+call.path, call.request)
+			gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK), call.path)
+			gomega.Expect(response.Body.String()).To(gomega.Equal(call.response), call.path)
 
 			var decoded oldClientResponse
-			gomega.Expect(json.Unmarshal(body, &decoded)).To(gomega.Succeed(), call.path)
+			gomega.Expect(json.Unmarshal(response.Body.Bytes(), &decoded)).To(gomega.Succeed(), call.path)
 			gomega.Expect(decoded.Err.Error).NotTo(gomega.HaveOccurred(), call.path)
 		}
 	})
 
 	ginkgo.It("does not answer other stages storage cache paths", func() {
-		server := httptest.NewServer(newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
+		server := newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
 			return distributed_locker.NewOptimisticLockingStorageBasedBackend(optimistic_locking_store.NewInMemoryStore()), nil
-		}))
-		ginkgo.DeferCleanup(server.Close)
+		})
 
-		for _, path := range []string{"/stages-storage-cache/v1/get-images", "/stages-storage-cache/get-images"} {
-			response, err := http.Post(server.URL+"/4d2c8f0e-8a1b-4c55-9d3e-0f6a7b8c9d10"+path, "", strings.NewReader(`{"projectName":"demo"}`))
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			response.Body.Close()
-			gomega.Expect(response.StatusCode).To(gomega.Equal(http.StatusNotFound), path)
+		for _, path := range []string{
+			clientID + "/stages-storage-cache/v1/get-images",
+			clientID + "/stages-storage-cache/get-images",
+			clientID + "/stages-storage-cache/v1/get-all-stages/",
+			clientID + "/stages-storage-cache/v1/get-all-stages/extra",
+			"/stages-storage-cache/v1/get-all-stages",
+			"/stages-storage-cache/get-all-stages",
+		} {
+			gomega.Expect(post(server, path, `{"projectName":"demo"}`).Code).To(gomega.Equal(http.StatusNotFound), path)
 		}
 	})
 })
