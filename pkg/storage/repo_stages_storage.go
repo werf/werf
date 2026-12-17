@@ -92,7 +92,7 @@ type RepoStagesStorage struct {
 
 	// unavailableStageTags holds the tags of stages this process found listed but unavailable. They are
 	// left out of every tags listing, including one started before, until the stage is published again.
-	unavailableStageTagsMu sync.Mutex
+	unavailableStageTagsMu sync.RWMutex
 	unavailableStageTags   map[string]struct{}
 }
 
@@ -342,8 +342,8 @@ func (storage *RepoStagesStorage) addCachedTag(ctx context.Context, reference st
 }
 
 func (storage *RepoStagesStorage) withoutUnavailableStageTags(tags []string) []string {
-	storage.unavailableStageTagsMu.Lock()
-	defer storage.unavailableStageTagsMu.Unlock()
+	storage.unavailableStageTagsMu.RLock()
+	defer storage.unavailableStageTagsMu.RUnlock()
 
 	if len(storage.unavailableStageTags) == 0 {
 		return tags
@@ -1030,16 +1030,18 @@ func (storage *RepoStagesStorage) PostMultiplatformImage(ctx context.Context, pr
 }
 
 func (storage *RepoStagesStorage) CopyFromStorage(ctx context.Context, src StagesStorage, projectName string, stageID image.StageID, opts CopyFromStorageOptions) (*image.StageDesc, error) {
+	dstRef := storage.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
 	desc, err := storage.GetStageDesc(ctx, projectName, stageID)
 	if err != nil && !IsErrStageUnavailable(err) {
 		return nil, fmt.Errorf("unable to get stage %s description: %w", stageID, err)
 	}
 	if desc != nil {
+		// Published by another process meanwhile.
+		storage.addCachedTag(ctx, dstRef)
 		return desc, nil
 	}
 
 	srcRef := src.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
-	dstRef := storage.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
 	if err := storage.DockerRegistry.CopyImage(ctx, srcRef, dstRef, docker_registry.CopyImageOptions{}); err != nil {
 		return nil, fmt.Errorf("unable to copy image into registry: %w", err)
 	}

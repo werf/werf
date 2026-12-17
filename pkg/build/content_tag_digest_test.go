@@ -141,7 +141,7 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			gomega.Expect(storageManager.StagesStorage.GetRejectedStageIDs(ctx)).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("does not select the stage again while the primary repository lists its tag without a manifest, until the stage is published again", func(ctx ginkgo.SpecContext) {
+		ginkgo.DescribeTable("does not select the stage again while the primary repository lists its tag without a manifest, until the stage is published again", func(ctx ginkgo.SpecContext, restoredMeanwhile bool) {
 			var manifestMissing atomic.Bool
 			phase, storageManager, dep := newLostStageImage(ctx, func(next http.Handler) http.Handler {
 				lostManifestPath := "/v2/project/manifests/" + lostStageID.String()
@@ -168,10 +168,16 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			gomega.Expect(storageManager.StagesStorage.GetRejectedStageIDs(ctx)).To(gomega.BeEmpty())
 
 			ginkgo.By("selecting the stage again once it is copied back from the cache repository")
+			if restoredMeanwhile {
+				manifestMissing.Store(false)
+			}
 			_, err := storageManager.StagesStorage.CopyFromStorage(ctx, storageManager.CacheStagesStorageList[0], "project", lostStageID, storage.CopyFromStorageOptions{})
 			gomega.Expect(err).To(gomega.Succeed())
 			gomega.Expect(selectListed(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
-		})
+		},
+			ginkgo.Entry("by this process", false),
+			ginkgo.Entry("when another process restored it meanwhile", true),
+		)
 
 		ginkgo.It("does not select the stage again from a tags listing that started before the stage was found lost", func(ctx ginkgo.SpecContext) {
 			var holdListing atomic.Bool
