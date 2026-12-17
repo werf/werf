@@ -67,8 +67,9 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 		})
 
 		const cacheMiss, done = "{\"err\":\"\",\"found\":false,\"stages\":null}\n", "{\"err\":\"\"}\n"
-		// Each store comes before the reads of the same stages, so the reads show that nothing was stored.
+		// Clients read before they store; the reads after a store show that nothing was stored.
 		for _, call := range []struct{ path, request, response string }{
+			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, cacheMiss},
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d1","stages":[{"digest":"d1","uniqueID":1}]}`, done},
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d2","stages":null}`, done},
 			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, cacheMiss},
@@ -76,6 +77,7 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			{"/stages-storage-cache/v1/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
 			{"/stages-storage-cache/v1/delete-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, done},
 			{"/stages-storage-cache/v1/delete-all-stages", `{"projectName":"demo"}`, done},
+			{"/stages-storage-cache/get-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, cacheMiss},
 			{"/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s1","stages":[{"signature":"s1","uniqueID":1}]}`, done},
 			{"/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s2","stages":null}`, done},
 			{"/stages-storage-cache/get-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, cacheMiss},
@@ -118,6 +120,8 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			clientID + "/stages-storage-cache/v2/get-all-stages",
 			clientID + "/stages-storage-cache/v1/get-images",
 			clientID + "/stages-storage-cache/get-images",
+			clientID + "/stages-storage-cache/v1/get-stages-by-signature",
+			clientID + "/stages-storage-cache/get-stages-by-digest",
 			clientID + "/stages-storage-cache/v1/get-all-stages/",
 			clientID + "/stages-storage-cache/v1/get-all-stages/extra",
 			"/stages-storage-cache/v1/get-all-stages",
