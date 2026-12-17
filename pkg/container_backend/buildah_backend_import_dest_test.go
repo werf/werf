@@ -95,9 +95,12 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 			require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(root, "usr", "bin"), 0o755))
 			require.NoError(GinkgoT(), os.Symlink(imageLinkTarget(hostDir), filepath.Join(root, "usr", "bin", "myapp")))
 
-			srcFile := filepath.Join(GinkgoT().TempDir(), "myapp")
+			srcDir := GinkgoT().TempDir()
+			srcFile := filepath.Join(srcDir, "myapp")
 			if sourceIsSymlink {
-				require.NoError(GinkgoT(), os.Symlink("../lib/myapp", srcFile))
+				// The source symlink points at an existing directory, so it must not be stat-ed as one.
+				require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(srcDir, "lib", "myapp"), 0o755))
+				require.NoError(GinkgoT(), os.Symlink("lib/myapp", srcFile))
 			} else {
 				require.NoError(GinkgoT(), os.WriteFile(srcFile, []byte("hello"), 0o755))
 			}
@@ -111,7 +114,7 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 			Expect(copyRec.Run(context.Background())).To(Succeed())
 
 			if sourceIsSymlink {
-				Expect(os.Readlink(absTo)).To(Equal("../lib/myapp"))
+				Expect(os.Readlink(absTo)).To(Equal("lib/myapp"))
 			} else {
 				info, err := os.Lstat(absTo)
 				Expect(err).ToNot(HaveOccurred())
@@ -134,9 +137,12 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 			require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(root, "app"), 0o755))
 			require.NoError(GinkgoT(), os.Symlink(imageLinkTarget, filepath.Join(root, "app", "tool")))
 
-			srcFile := filepath.Join(GinkgoT().TempDir(), "tool")
+			srcDir := GinkgoT().TempDir()
+			srcFile := filepath.Join(srcDir, "tool")
 			if sourceIsSymlink {
-				require.NoError(GinkgoT(), os.Symlink("../lib/tool", srcFile))
+				// The source symlink points at an existing directory, so it must not be stat-ed as one.
+				require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(srcDir, "lib", "tool"), 0o755))
+				require.NoError(GinkgoT(), os.Symlink("lib/tool", srcFile))
 			} else {
 				require.NoError(GinkgoT(), os.WriteFile(srcFile, []byte("imported"), 0o755))
 			}
@@ -150,7 +156,7 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 			Expect(copyRec.Run(context.Background())).To(Succeed())
 
 			if sourceIsSymlink {
-				Expect(os.Readlink(absTo)).To(Equal("../lib/tool"))
+				Expect(os.Readlink(absTo)).To(Equal("lib/tool"))
 			} else {
 				info, err := os.Lstat(absTo)
 				Expect(err).ToNot(HaveOccurred())
@@ -188,5 +194,36 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		Entry("excluded file in a directory", nil, []string{"lib/skip"}, []string{"lib/ok", "top"}, []string{"lib/skip"}),
 		Entry("excluded glob in nested directories", nil, []string{"**/*.log"}, []string{"lib/ok", "lib/sub/ok"}, []string{"lib/a.log", "lib/sub/b.log"}),
 		Entry("excluded file in an included directory 12 levels deep", []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/skip"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/ok"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/skip"}),
+	)
+
+	DescribeTable("keeps a matched directory of an import when nothing inside it is copied",
+		func(includePaths, excludePaths, srcDirs, srcFiles, wantDirs, wantAbsent []string) {
+			src := GinkgoT().TempDir()
+			for _, dir := range srcDirs {
+				require.NoError(GinkgoT(), os.Mkdir(filepath.Join(src, dir), 0o755))
+				require.NoError(GinkgoT(), os.Chmod(filepath.Join(src, dir), 0o750))
+			}
+			for _, file := range srcFiles {
+				require.NoError(GinkgoT(), os.WriteFile(filepath.Join(src, file), []byte(file), 0o644))
+			}
+			dest := filepath.Join(GinkgoT().TempDir(), "dest")
+
+			copyRec, err := copyrec.New(src, dest, dependencyImportCopyOptions(src, includePaths, excludePaths, nil, nil))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(copyRec.Run(context.Background())).To(Succeed())
+
+			for _, dir := range wantDirs {
+				info, err := os.Lstat(filepath.Join(dest, dir))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(info.Mode()).To(Equal(os.ModeDir | 0o750))
+			}
+			for _, path := range wantAbsent {
+				Expect(filepath.Join(dest, path)).ToNot(BeAnExistingFile())
+			}
+		},
+		Entry("empty directory and directory of excluded files with an excluded glob", nil, []string{"**/*.log"}, []string{"empty", "logs"}, []string{"logs/a.log"}, []string{"empty", "logs"}, []string{"logs/a.log"}),
+		Entry("included empty directory with an excluded path inside", []string{"runtime", "tool"}, []string{"runtime/debug.log"}, []string{"runtime"}, []string{"tool"}, []string{"runtime"}, nil),
+		Entry("included empty directories with a deeper included path", []string{"app", "app/sub/file"}, nil, []string{"app", "app/sub"}, nil, []string{"app", "app/sub"}, nil),
+		Entry("directory only walked through for an included glob", []string{"**/*.txt"}, nil, []string{"none"}, []string{"none/a.log"}, nil, []string{"none"}),
 	)
 })

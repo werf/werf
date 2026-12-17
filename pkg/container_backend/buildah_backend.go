@@ -551,12 +551,16 @@ func dependencyImportCopyOptions(absFrom string, includePaths, excludePaths []st
 		MatchDir: func(path string) (copyrec.DirAction, error) {
 			relPath := util.GetRelativeToBaseFilepath(absFrom, path)
 
-			// A matched directory is walked through when paths inside it are still excluded or
-			// included one by one; copying it whole would ignore them.
+			// A matched directory with paths inside it that are still excluded or included one by one
+			// is created and walked through: copying it whole would ignore them, and walking through
+			// alone would drop it when nothing inside it is copied.
+			matched, goThrough := pathMatcher.IsPathMatched(relPath), pathMatcher.ShouldGoThrough(relPath)
 			switch {
-			case pathMatcher.ShouldGoThrough(relPath):
+			case matched && goThrough:
+				return copyrec.DirMatchFallThrough, nil
+			case goThrough:
 				return copyrec.DirFallThrough, nil
-			case pathMatcher.IsPathMatched(relPath):
+			case matched:
 				return copyrec.DirMatch, nil
 			default:
 				return copyrec.DirSkip, nil
