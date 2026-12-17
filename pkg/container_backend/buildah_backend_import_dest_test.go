@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -21,9 +22,7 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		src := GinkgoT().TempDir()
 		require.NoError(GinkgoT(), os.WriteFile(filepath.Join(src, "myapp"), []byte("hello"), 0o755))
 
-		dest, err := resolveContainerRootPath(root, "bin")
-		Expect(err).ToNot(HaveOccurred())
-		absTo, err := normalizeDependencyImportDestination(src, dest)
+		absTo, err := dependencyImportDestination(root, src, "bin")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(absTo).To(Equal(filepath.Join(root, "usr", "bin")))
 	})
@@ -37,9 +36,7 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		srcFile := filepath.Join(srcDir, "myapp")
 		require.NoError(GinkgoT(), os.WriteFile(srcFile, []byte("hello"), 0o755))
 
-		dest, err := resolveContainerRootPath(root, "bin")
-		Expect(err).ToNot(HaveOccurred())
-		absTo, err := normalizeDependencyImportDestination(srcFile, dest)
+		absTo, err := dependencyImportDestination(root, srcFile, "bin")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(absTo).To(Equal(filepath.Join(root, "usr", "bin", "myapp")))
 	})
@@ -52,9 +49,7 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		src := GinkgoT().TempDir()
 		require.NoError(GinkgoT(), os.WriteFile(filepath.Join(src, "myapp"), []byte("hello"), 0o755))
 
-		dest, err := resolveContainerRootPath(root, "bin")
-		Expect(err).ToNot(HaveOccurred())
-		absTo, err := normalizeDependencyImportDestination(src, dest)
+		absTo, err := dependencyImportDestination(root, src, "bin")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(absTo).To(Equal(filepath.Join(root, "usr", "bin")))
 	})
@@ -66,11 +61,9 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		src := GinkgoT().TempDir()
 		require.NoError(GinkgoT(), os.WriteFile(filepath.Join(src, "myapp"), []byte("hello"), 0o755))
 
-		dest, err := resolveContainerRootPath(root, "opt")
+		absTo, err := dependencyImportDestination(root, src, "opt")
 		Expect(err).ToNot(HaveOccurred())
-		absTo, err := normalizeDependencyImportDestination(src, dest)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(absTo).To(Equal(dest))
+		Expect(absTo).To(Equal(filepath.Join(root, "opt")))
 	})
 
 	// A symlink pointing above the container root is resolved the way the kernel would
@@ -109,9 +102,7 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 				require.NoError(GinkgoT(), os.WriteFile(srcFile, []byte("hello"), 0o755))
 			}
 
-			dest, err := resolveContainerRootPath(root, "/usr/bin")
-			Expect(err).ToNot(HaveOccurred())
-			absTo, err := normalizeDependencyImportDestination(srcFile, dest)
+			absTo, err := dependencyImportDestination(root, srcFile, "/usr/bin")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(absTo).To(Equal(filepath.Join(root, "usr", "bin", "myapp")))
 
@@ -133,5 +124,69 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		Entry("file over an absolute symlink to a directory outside the container root", false, func(hostDir string) string { return hostDir }),
 		Entry("symlink over an absolute symlink to a directory outside the container root", true, func(hostDir string) string { return hostDir }),
 		Entry("file over a relative symlink to a directory in the image", false, func(string) string { return "../../opt/myapp" }),
+	)
+
+	DescribeTable("replaces an image symlink at an explicit file import destination without following it",
+		func(sourceIsSymlink bool, imageLinkTarget string) {
+			root := GinkgoT().TempDir()
+			require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(root, "opt"), 0o755))
+			require.NoError(GinkgoT(), os.WriteFile(filepath.Join(root, "opt", "current"), []byte("original"), 0o644))
+			require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(root, "app"), 0o755))
+			require.NoError(GinkgoT(), os.Symlink(imageLinkTarget, filepath.Join(root, "app", "tool")))
+
+			srcFile := filepath.Join(GinkgoT().TempDir(), "tool")
+			if sourceIsSymlink {
+				require.NoError(GinkgoT(), os.Symlink("../lib/tool", srcFile))
+			} else {
+				require.NoError(GinkgoT(), os.WriteFile(srcFile, []byte("imported"), 0o755))
+			}
+
+			absTo, err := dependencyImportDestination(root, srcFile, "/app/tool")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(absTo).To(Equal(filepath.Join(root, "app", "tool")))
+
+			copyRec, err := copyrec.New(srcFile, absTo, copyrec.Options{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(copyRec.Run(context.Background())).To(Succeed())
+
+			if sourceIsSymlink {
+				Expect(os.Readlink(absTo)).To(Equal("../lib/tool"))
+			} else {
+				info, err := os.Lstat(absTo)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(info.Mode().IsRegular()).To(BeTrue())
+				Expect(os.ReadFile(absTo)).To(BeEquivalentTo("imported"))
+			}
+			Expect(os.ReadFile(filepath.Join(root, "opt", "current"))).To(BeEquivalentTo("original"))
+		},
+		Entry("file over a relative symlink to a file", false, "../opt/current"),
+		Entry("file over an absolute symlink to a file", false, "/opt/current"),
+		Entry("file over a dangling symlink", false, "../opt/missing"),
+		Entry("symlink over a symlink to a file", true, "../opt/current"),
+	)
+
+	DescribeTable("leaves out excluded paths inside a matched directory of an import",
+		func(includePaths, excludePaths, wantCopied, wantSkipped []string) {
+			src := GinkgoT().TempDir()
+			for _, file := range append(slices.Clone(wantCopied), wantSkipped...) {
+				require.NoError(GinkgoT(), os.MkdirAll(filepath.Join(src, filepath.Dir(file)), 0o755))
+				require.NoError(GinkgoT(), os.WriteFile(filepath.Join(src, file), []byte(file), 0o644))
+			}
+			dest := filepath.Join(GinkgoT().TempDir(), "dest")
+
+			copyRec, err := copyrec.New(src, dest, dependencyImportCopyOptions(src, includePaths, excludePaths, nil, nil))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(copyRec.Run(context.Background())).To(Succeed())
+
+			for _, file := range wantCopied {
+				Expect(filepath.Join(dest, file)).To(BeARegularFile())
+			}
+			for _, file := range wantSkipped {
+				Expect(filepath.Join(dest, file)).ToNot(BeAnExistingFile())
+			}
+		},
+		Entry("excluded file in a directory", nil, []string{"lib/skip"}, []string{"lib/ok", "top"}, []string{"lib/skip"}),
+		Entry("excluded glob in nested directories", nil, []string{"**/*.log"}, []string{"lib/ok", "lib/sub/ok"}, []string{"lib/a.log", "lib/sub/b.log"}),
+		Entry("excluded file in an included directory 12 levels deep", []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/skip"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/ok"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/skip"}),
 	)
 })
