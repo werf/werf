@@ -51,6 +51,21 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		gomega.Expect(secondaryDesc.Info.GetDigest()).To(gomega.Equal(manifestDigest))
 	})
 
+	// cacheStaleDesc puts a description of the stage in the primary repository with another manifest digest
+	// into the local manifest cache.
+	cacheStaleDesc := func(ctx context.Context) {
+		staleDesc := &image.StageDesc{StageID: stageID, Info: &image.Info{
+			Name:       manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs),
+			RepoDigest: manager.StagesStorage.Address() + "@sha256:" + strings.Repeat("b", 64),
+		}}
+		gomega.Expect(storeStageDescIntoLocalManifestCache(ctx, manager.ProjectName, *stageID, manager.StagesStorage, staleDesc)).To(gomega.Succeed())
+	}
+	cachedDigest := func(ctx context.Context) string {
+		desc, err := getStageDesc(ctx, manager.ProjectName, *stageID, manager.StagesStorage, nil, getStageDescOptions{WithLocalManifestCache: true})
+		gomega.Expect(err).To(gomega.Succeed())
+		return desc.Info.GetDigest()
+	}
+
 	ginkgo.It("keeps the manifest digest when both storages are registries", func(ctx ginkgo.SpecContext) {
 		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64")
 		gomega.Expect(err).To(gomega.Succeed())
@@ -67,19 +82,10 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 	})
 
 	ginkgo.It("replaces a stale description of the stage in the local manifest cache", func(ctx ginkgo.SpecContext) {
-		destinationName := manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
-		staleDesc := &image.StageDesc{StageID: stageID, Info: &image.Info{
-			Name:       destinationName,
-			RepoDigest: manager.StagesStorage.Address() + "@sha256:" + strings.Repeat("b", 64),
-		}}
-		gomega.Expect(storeStageDescIntoLocalManifestCache(ctx, manager.ProjectName, *stageID, manager.StagesStorage, staleDesc)).To(gomega.Succeed())
-
+		cacheStaleDesc(ctx)
 		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64")
 		gomega.Expect(err).To(gomega.Succeed())
-
-		desc, err := getStageDesc(ctx, manager.ProjectName, *stageID, manager.StagesStorage, nil, getStageDescOptions{WithLocalManifestCache: true})
-		gomega.Expect(err).To(gomega.Succeed())
-		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(manifestDigest))
+		gomega.Expect(cachedDigest(ctx)).To(gomega.Equal(manifestDigest))
 	})
 
 	ginkgo.It("goes through the container backend when the source storage is local", func(ctx ginkgo.SpecContext) {
@@ -127,11 +133,13 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 			return remote.Write(tag, img, remote.WithContext(ctx))
 		})
 
+		cacheStaleDesc(ctx)
 		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(desc.Info.Name).To(gomega.Equal(destinationName))
 		gomega.Expect(pushedDigest).NotTo(gomega.Equal(manifestDigest))
 		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(pushedDigest))
+		gomega.Expect(cachedDigest(ctx)).To(gomega.Equal(pushedDigest))
 	})
 
 	ginkgo.It("keeps the stage the repository already has when the source storage is local, and lists it again", func(ctx ginkgo.SpecContext) {
@@ -142,10 +150,12 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		gomega.Expect(manager.StagesStorage.GetStagesIDsByDigest(ctx, manager.ProjectName, stageID.Digest, 0)).To(gomega.BeEmpty())
 
 		// The container backend expects no calls: nothing is pushed.
+		cacheStaleDesc(ctx)
 		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(desc.Info.Name).To(gomega.Equal(manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)))
 		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(manifestDigest))
+		gomega.Expect(cachedDigest(ctx)).To(gomega.Equal(manifestDigest))
 		gomega.Expect(manager.StagesStorage.GetStagesIDsByDigest(ctx, manager.ProjectName, stageID.Digest, 0)).To(gomega.ConsistOf(*stageID))
 	})
 })
