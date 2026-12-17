@@ -106,9 +106,9 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			}
 			return stageIDs
 		}
-		// selectCached selects the stages through the tags listing cached by the process.
+		// selectCached selects the stages through the tags listing cached by the process, as a build does.
 		selectCached := func(ctx ginkgo.SpecContext, storageManager *manager.StorageManager) []imagePkg.StageID {
-			return stageIDsOf(storageManager.GetStageDescSetByDigestWithRecentCache(ctx, "dep", lostStageID.Digest, 0))
+			return stageIDsOf(storageManager.GetStageDescSetByDigestFromStagesStorageCached(ctx, "dep", lostStageID.Digest, 0, storageManager.StagesStorage))
 		}
 		// selectListed selects the stages through a new tags listing.
 		selectListed := func(ctx ginkgo.SpecContext, storageManager *manager.StorageManager) []imagePkg.StageID {
@@ -149,9 +149,13 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 
 		ginkgo.DescribeTable("does not select the stage again while the primary repository lists its tag without a manifest, until the stage is published again", func(ctx ginkgo.SpecContext, restoredMeanwhile bool) {
 			var manifestMissing atomic.Bool
+			var writes atomic.Int32
 			phase, storageManager, dep := newLostStageImage(ctx, func(next http.Handler) http.Handler {
 				lostManifestPath := "/v2/project/manifests/" + lostStageID.String()
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet && r.Method != http.MethodHead {
+						writes.Add(1)
+					}
 					if r.URL.Path == lostManifestPath {
 						if r.Method == http.MethodPut {
 							manifestMissing.Store(false)
@@ -166,10 +170,11 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
 
 			manifestMissing.Store(true)
+			writes.Store(0)
 			findLost(ctx, phase, dep)
 			gomega.Expect(selectListed(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
-			gomega.Expect(storageManager.StagesStorage.GetRejectedStageIDs(ctx)).To(gomega.BeEmpty())
+			gomega.Expect(writes.Load()).To(gomega.BeZero(), "requests that write to the primary repository")
 
 			ginkgo.By("selecting the stage again once it is copied back from the cache repository")
 			if restoredMeanwhile {
