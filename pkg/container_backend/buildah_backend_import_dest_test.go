@@ -330,6 +330,23 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 		Entry("absolute symlink to a directory that is only on the build host", map[string]string{"bin": "HOST"}),
 	)
 
+	It("copies an imported directory below the container root through an absolute image symlink, with includePaths", func() {
+		// /app/bin leads to /usr/bin of the image: the symlink is resolved from the container root, not from the
+		// import destination.
+		f := newImportSymlinkFixture(nil)
+		require.NoError(GinkgoT(), os.Mkdir(filepath.Join(f.root, "app"), 0o755))
+		require.NoError(GinkgoT(), os.Symlink("/usr/bin", filepath.Join(f.root, "app", "bin")))
+		require.NoError(GinkgoT(), os.WriteFile(filepath.Join(f.sourceRoot, "out", "bin", "other"), []byte("not included"), 0o644))
+
+		Expect(f.importFromSource(DependencyImportSpec{FromPath: "/out", ToPath: "/app", IncludePaths: []string{"bin/tool"}})).To(Succeed())
+
+		Expect(os.Readlink(filepath.Join(f.root, "app", "bin"))).To(Equal("/usr/bin"))
+		Expect(os.ReadFile(filepath.Join(f.root, "usr", "bin", "tool"))).To(BeEquivalentTo("imported"))
+		Expect(filepath.Join(f.root, "usr", "bin", "other")).ToNot(BeAnExistingFile())
+		Expect(os.ReadFile(filepath.Join(f.root, "usr", "bin", "keep"))).To(BeEquivalentTo("image"))
+		f.expectHostDirsUntouched()
+	})
+
 	It("copies an imported file to a path under an image symlink to a directory, keeping the symlink", func() {
 		f := newImportSymlinkFixture(map[string]string{"bin": "usr/bin"})
 
