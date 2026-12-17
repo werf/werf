@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,18 +62,21 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 
 	ginkgo.It("answers reads with a cache miss and writes with success, storing nothing and creating no client handler", func() {
 		server := newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
-			return nil, errors.New("unexpected client handler")
+			ginkgo.Fail("stub requests must not create a client handler")
+			return nil, nil
 		})
 
 		const cacheMiss, done = "{\"err\":\"\",\"found\":false,\"stages\":null}\n", "{\"err\":\"\"}\n"
 		// Each store comes before the reads of the same stages, so the reads show that nothing was stored.
 		for _, call := range []struct{ path, request, response string }{
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d1","stages":[{"digest":"d1","uniqueID":1}]}`, done},
+			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d2","stages":null}`, done},
 			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, cacheMiss},
 			{"/stages-storage-cache/v1/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
 			{"/stages-storage-cache/v1/delete-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, done},
 			{"/stages-storage-cache/v1/delete-all-stages", `{"projectName":"demo"}`, done},
 			{"/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s1","stages":[{"signature":"s1","uniqueID":1}]}`, done},
+			{"/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s2","stages":null}`, done},
 			{"/stages-storage-cache/get-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, cacheMiss},
 			{"/stages-storage-cache/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
 			{"/stages-storage-cache/delete-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, done},
@@ -90,12 +92,17 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 		}
 	})
 
-	ginkgo.It("does not answer other stages storage cache paths", func() {
+	ginkgo.It("leaves other paths to the client handler", func() {
 		server := newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
 			return distributed_locker.NewOptimisticLockingStorageBasedBackend(optimistic_locking_store.NewInMemoryStore()), nil
 		})
 
+		response := post(server, clientID+"/locker/acquire", `{"lockName":"demo","opts":{"shared":false}}`)
+		gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK))
+		gomega.Expect(response.Body.String()).To(gomega.ContainSubstring(`"err":""`))
+
 		for _, path := range []string{
+			clientID + "/stages-storage-cache/v2/get-all-stages",
 			clientID + "/stages-storage-cache/v1/get-images",
 			clientID + "/stages-storage-cache/get-images",
 			clientID + "/stages-storage-cache/v1/get-all-stages/",

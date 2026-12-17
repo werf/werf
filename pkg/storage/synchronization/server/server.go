@@ -42,7 +42,7 @@ func newHandler(distributedLockerBackendFactoryFunc func(clientID string) (distr
 	srv.HandleFunc("/", srv.handleRequestByClientID)
 
 	// werf 1.1 and werf 1.2 before v1.2.77 also call the stages storage cache API, which this server no longer keeps.
-	// Reads get a cache miss and writes succeed, so these clients take stages from the registry.
+	// Reads get a cache miss and writes succeed, so these clients take stages from the stages storage.
 	const cacheMiss, done = `{"err":"","found":false,"stages":null}`, `{"err":""}`
 	for path, response := range map[string]string{
 		"/stages-storage-cache/v1/get-all-stages":          cacheMiss,
