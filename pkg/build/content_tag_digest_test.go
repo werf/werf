@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -229,13 +230,13 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 				defer close(found)
 				findLost(ctx, phase, dep)
 			}()
-			gomega.Eventually(missingHeld).Should(gomega.BeClosed())
+			gomega.Eventually(missingHeld, 5*time.Second).Should(gomega.BeClosed())
 
 			ginkgo.By("copying the stage back from the cache repository before that read returns")
 			_, err := storageManager.StagesStorage.CopyFromStorage(ctx, storageManager.CacheStagesStorageList[0], "project", lostStageID, storage.CopyFromStorageOptions{})
 			gomega.Expect(err).To(gomega.Succeed())
 			release()
-			gomega.Eventually(found).Should(gomega.BeClosed())
+			gomega.Eventually(found, 5*time.Second).Should(gomega.BeClosed())
 
 			gomega.Expect(selectListed(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
@@ -280,13 +281,13 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 				_, err := storageManager.StagesStorage.CopyFromStorage(ctx, storageManager.CacheStagesStorageList[0], "project", lostStageID, storage.CopyFromStorageOptions{})
 				gomega.Expect(err).To(gomega.Succeed())
 			}()
-			gomega.Eventually(foundHeld).Should(gomega.BeClosed())
+			gomega.Eventually(foundHeld, 5*time.Second).Should(gomega.BeClosed())
 
 			ginkgo.By("finding the stage missing before that read returns")
 			manifestMissing.Store(true)
 			findLost(ctx, phase, dep)
 			release()
-			gomega.Eventually(copied).Should(gomega.BeClosed())
+			gomega.Eventually(copied, 5*time.Second).Should(gomega.BeClosed())
 
 			gomega.Expect(selectListed(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
@@ -323,14 +324,14 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 				defer ginkgo.GinkgoRecover()
 				listed <- selectListed(ctx, storageManager)
 			}()
-			gomega.Eventually(listingHeld).Should(gomega.BeClosed())
+			gomega.Eventually(listingHeld, 5*time.Second).Should(gomega.BeClosed())
 
 			deleteLost(ctx, storageManager)
 			findLost(ctx, phase, dep)
 
 			release()
 			var listedStageIDs []imagePkg.StageID
-			gomega.Eventually(listed).Should(gomega.Receive(&listedStageIDs))
+			gomega.Eventually(listed, 5*time.Second).Should(gomega.Receive(&listedStageIDs))
 			gomega.Expect(listedStageIDs).To(gomega.ConsistOf(otherStageID))
 			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
 		})

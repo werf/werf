@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
+	"sync/atomic"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 
@@ -19,6 +19,14 @@ func debugStagesStorage() bool {
 
 func debugImageSpec() bool {
 	return os.Getenv("WERF_DEBUG_IMAGE_SPEC") == "1"
+}
+
+var stageObservations atomic.Uint64
+
+// NewStageObservation numbers an observation of a stage: an observation numbered greater was made later
+// in the process. Take it before reading a stage and after publishing one.
+func NewStageObservation() uint64 {
+	return stageObservations.Add(1)
 }
 
 const (
@@ -69,10 +77,11 @@ type StagesStorage interface {
 
 	RejectStage(ctx context.Context, projectName, digest string, creationTs int64) error
 	// ForgetStage leaves a stage the storage lists but does not have out of the tag listings of this
-	// process, including ones already in progress, until the stage is published to the storage again.
-	// A stage the process published or found available after readStartedAt, when the read that found
-	// it missing started, is not left out. Nothing is written to the storage.
-	ForgetStage(ctx context.Context, projectName, digest string, creationTs int64, readStartedAt time.Time)
+	// storage, including ones already in progress, until the stage is published to the storage again.
+	// readStarted is the NewStageObservation taken before the read that found the stage unavailable;
+	// a stage the storage published or found available after it is not left out. Nothing is written
+	// to the storage.
+	ForgetStage(ctx context.Context, projectName, digest string, creationTs int64, readStarted uint64)
 	GetRejectedStageIDs(ctx context.Context, opts ...Option) ([]image.StageID, error)
 	DeleteRejectedStageImage(ctx context.Context, stageID image.StageID, options DeleteImageOptions) error
 	DeleteRejectedStageRecord(ctx context.Context, stageID image.StageID, options DeleteImageOptions) error

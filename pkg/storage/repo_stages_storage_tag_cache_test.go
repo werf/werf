@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"strings"
 	"sync"
-	"time"
 
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -131,73 +133,130 @@ var _ = ginkgo.Describe("RepoStagesStorage published stage tags", func() {
 })
 
 var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
-	// observation is a finding about the stage of index stage: available or not, at second at after a base time.
+	// observation is a finding about the stage of index stage: available or not, by the observation at
+	// after a base one.
 	type observation struct {
 		stage     int
 		available bool
-		at        time.Duration
+		at        uint64
 	}
-	available := func(at int) observation { return observation{available: true, at: time.Duration(at) * time.Second} }
-	unavailable := func(at int) observation { return observation{at: time.Duration(at) * time.Second} }
+	available := func(at uint64) observation { return observation{available: true, at: at} }
+	unavailable := func(at uint64) observation { return observation{at: at} }
+
+	newRepoStagesStorage := func(ctx context.Context, repoAddress string) *RepoStagesStorage {
+		dockerRegistry, err := docker_registry.NewDockerRegistry(ctx, repoAddress, docker_registry.DefaultImplementationName, docker_registry.DockerRegistryOptions{InsecureRegistry: true})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		return NewRepoStagesStorage(&NewRepoStagesStorageOptions{RepoAddress: repoAddress, DockerRegistry: dockerRegistry, ContainerBackend: &pushStageBackendStub{}})
+	}
+	stageReference := func(storage *RepoStagesStorage, stage int) string {
+		return storage.ConstructStageImageName("", tagCacheStageDigest, 1700000000+int64(stage))
+	}
+	deleteImage := func(reference string) {
+		ref, err := name.ParseReference(reference, name.Insecure)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(remote.Delete(ref)).To(gomega.Succeed())
+	}
 
 	// newListedStagesStorage returns a stages storage that lists the given number of stages, with the
-	// stages, and the listings to check: a fresh one and a cached one.
-	newListedStagesStorage := func(ctx context.Context, count int) (*RepoStagesStorage, []string, func() [][]string) {
+	// stages, and the listings to check: the cached one, as the previous listing left it, and a fresh one.
+	newListedStagesStorage := func(ctx context.Context, count int) (*RepoStagesStorage, []string, func(*RepoStagesStorage) [][]string) {
 		storage, _ := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
 		var stages []string
 		for i := range count {
-			stageID := image.NewStageID(tagCacheStageDigest, 1700000000+int64(i))
-			pushRandomImage(storage.ConstructStageImageName("", stageID.Digest, stageID.CreationTs))
-			stages = append(stages, stageID.String())
+			pushRandomImage(stageReference(storage, i))
+			stages = append(stages, image.NewStageID(tagCacheStageDigest, 1700000000+int64(i)).String())
 		}
-		listings := func() [][]string {
+		listings := func(storage *RepoStagesStorage) [][]string {
 			var res [][]string
-			for _, opts := range [][]docker_registry.Option{nil, {docker_registry.WithCachedTags()}} {
+			for _, opts := range [][]docker_registry.Option{{docker_registry.WithCachedTags()}, nil} {
 				tags, err := storage.Tags(ctx, storage.RepoAddress, opts...)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
 				res = append(res, tags)
 			}
 			return res
 		}
-		gomega.Expect(listings()).To(gomega.HaveEach(gomega.ConsistOf(stages)))
+		gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(stages)))
 		return storage, stages, listings
 	}
 
-	observe := func(ctx context.Context, storage *RepoStagesStorage, base time.Time, o observation) {
+	observe := func(ctx context.Context, storage *RepoStagesStorage, base uint64, o observation) {
 		stageID := image.NewStageID(tagCacheStageDigest, 1700000000+int64(o.stage))
 		if o.available {
-			storage.addCachedTagAvailableAt(ctx, storage.ConstructStageImageName("", stageID.Digest, stageID.CreationTs), base.Add(o.at))
+			storage.observeStageTag(ctx, stageReference(storage, o.stage), true, base+o.at)
 		} else {
-			storage.ForgetStage(ctx, "", stageID.Digest, stageID.CreationTs, base.Add(o.at))
+			storage.ForgetStage(ctx, "", stageID.Digest, stageID.CreationTs, base+o.at)
 		}
 	}
 
 	ginkgo.DescribeTable("lists a stage unless its latest observation found it unavailable, whatever the order in which observations arrive",
 		func(ctx ginkgo.SpecContext, listed bool, observations ...observation) {
 			storage, stages, listings := newListedStagesStorage(ctx, 2)
-			base := time.Now()
+			base := NewStageObservation()
 			for _, o := range observations {
 				observe(ctx, storage, base, o)
 				// A listing between observations must not change the cached listing.
-				listings()
+				listings(storage)
 			}
 
 			expected := stages[1:]
 			if listed {
 				expected = stages
 			}
-			gomega.Expect(listings()).To(gomega.HaveEach(gomega.ConsistOf(expected)))
+			gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(expected)))
 		},
 		ginkgo.Entry("found unavailable", false, unavailable(1)),
-		ginkgo.Entry("published after a read found it unavailable", true, unavailable(1), available(2)),
-		ginkgo.Entry("found unavailable again after it was published", false, unavailable(1), available(2), unavailable(3)),
-		ginkgo.Entry("found unavailable by a read that started before a publication and returned after it", true, available(2), unavailable(1)),
+		ginkgo.Entry("found available after a read found it unavailable", true, unavailable(1), available(2)),
+		ginkgo.Entry("found unavailable again after it was found available", false, unavailable(1), available(2), unavailable(3)),
+		ginkgo.Entry("found unavailable by a read that started before it was published and returned after it", true, available(2), unavailable(1)),
 		ginkgo.Entry("found available by a read that started before a read that found it unavailable and returned after it", false, unavailable(2), available(1)),
 		ginkgo.Entry("found unavailable by a read that returned after a later read found it unavailable", false, unavailable(3), unavailable(1), available(2)),
 		ginkgo.Entry("found available by a read that returned after a later publication", true, available(3), available(1), unavailable(2)),
-		ginkgo.Entry("found unavailable and published at the same time, in this order", true, unavailable(1), available(1)),
-		ginkgo.Entry("published and found unavailable at the same time, in this order", false, available(1), unavailable(1)),
 	)
+
+	ginkgo.DescribeTable("lists a stage found unavailable again once the storage publishes it",
+		func(ctx ginkgo.SpecContext, publish func(ctx context.Context, storage *RepoStagesStorage, reference string) error) {
+			storage, stages, listings := newListedStagesStorage(ctx, 2)
+			stageID := image.NewStageID(tagCacheStageDigest, 1700000000)
+			storage.ForgetStage(ctx, "", stageID.Digest, stageID.CreationTs, NewStageObservation())
+			gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(stages[1:])))
+
+			gomega.Expect(publish(ctx, storage, stageReference(storage, 0))).To(gomega.Succeed())
+			gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(stages)))
+		},
+		ginkgo.Entry("by storing it", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
+			return storage.StoreImage(ctx, container_backend.NewLegacyStageImage(nil, reference, storage.ContainerBackend, ""))
+		}),
+		ginkgo.Entry("by mutating an image into it", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
+			// Another repository, so that the source is not in the listings.
+			source := strings.TrimSuffix(storage.RepoAddress, "/werf") + "/source:latest"
+			pushRandomImage(source)
+			return storage.MutateAndPushImage(ctx, source, reference, image.SpecConfig{}, container_backend.NewLegacyStageImage(nil, reference, storage.ContainerBackend, ""))
+		}),
+		ginkgo.Entry("by posting its manifest", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
+			return storage.PostManifest(ctx, reference, container_backend.PostManifestOpts{})
+		}),
+		ginkgo.Entry("by copying it from another storage", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
+			source, _ := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
+			pushRandomImage(stageReference(source, 0))
+			deleteImage(reference)
+			_, err := storage.CopyFromStorage(ctx, source, "", *image.NewStageID(tagCacheStageDigest, 1700000000), CopyFromStorageOptions{})
+			return err
+		}),
+		ginkgo.Entry("when about to copy it, by finding it already published", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
+			source, _ := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
+			_, err := storage.CopyFromStorage(ctx, source, "", *image.NewStageID(tagCacheStageDigest, 1700000000), CopyFromStorageOptions{})
+			return err
+		}),
+	)
+
+	ginkgo.It("does not leave a stage out in another storage of the same repository", func(ctx ginkgo.SpecContext) {
+		storage, stages, listings := newListedStagesStorage(ctx, 2)
+		stageID := image.NewStageID(tagCacheStageDigest, 1700000000)
+		storage.ForgetStage(ctx, "", stageID.Digest, stageID.CreationTs, NewStageObservation())
+		gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(stages[1:])))
+
+		gomega.Expect(listings(newRepoStagesStorage(ctx, storage.RepoAddress))).To(gomega.HaveEach(gomega.ConsistOf(stages)))
+	})
 
 	ginkgo.It("lists each stage by its latest observation when observations and listings run concurrently", func(ctx ginkgo.SpecContext) {
 		const stagesCount, observationsCount, listingsCount = 4, 200, 20
@@ -207,8 +266,8 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 		latest := map[int]observation{}
 		var observations []observation
 		for i, at := range rnd.Perm(observationsCount) {
-			o := observation{stage: i % stagesCount, available: rnd.Intn(2) == 0, at: time.Duration(at) * time.Millisecond}
-			if o.at >= latest[o.stage].at {
+			o := observation{stage: i % stagesCount, available: rnd.Intn(2) == 0, at: uint64(at) + 1}
+			if o.at > latest[o.stage].at {
 				latest[o.stage] = o
 			}
 			observations = append(observations, o)
@@ -220,16 +279,22 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 			}
 		}
 
-		base := time.Now()
+		base := NewStageObservation()
 		var wg sync.WaitGroup
 		for _, o := range observations {
-			wg.Go(func() { observe(ctx, storage, base, o) })
+			wg.Go(func() {
+				defer ginkgo.GinkgoRecover()
+				observe(ctx, storage, base, o)
+			})
 		}
 		for range listingsCount {
-			wg.Go(func() { listings() })
+			wg.Go(func() {
+				defer ginkgo.GinkgoRecover()
+				listings(storage)
+			})
 		}
 		wg.Wait()
 
-		gomega.Expect(listings()).To(gomega.HaveEach(gomega.ConsistOf(expected)))
+		gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(expected)))
 	})
 })

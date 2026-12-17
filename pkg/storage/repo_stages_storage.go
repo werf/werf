@@ -90,13 +90,13 @@ type RepoStagesStorage struct {
 	gitHistoryBasedCleanupDisabled bool
 	skipMetaCheck                  bool
 
-	// A stage tag is in at most one of these maps, with the time of the latest observation of the
-	// stage: the end of its publication or the start of a read. A later observation replaces an earlier
-	// one, and an earlier one that arrives late is ignored. Tags of stages found unavailable are left out
-	// of every tags listing, including one started before.
-	stageTagsMu            sync.RWMutex
-	stageTagsAvailableAt   map[string]time.Time
-	stageTagsUnavailableAt map[string]time.Time
+	// A stage tag is in at most one of these maps, with the latest observation of the stage, see
+	// NewStageObservation: the end of its publication or the start of a read. A later observation
+	// replaces an earlier one, and an earlier one that arrives late is ignored. Tags of stages found
+	// unavailable are left out of every tags listing, including one started before.
+	stageTagsMu          sync.RWMutex
+	stageTagsAvailable   map[string]uint64
+	stageTagsUnavailable map[string]uint64
 }
 
 type NewRepoStagesStorageOptions struct {
@@ -319,24 +319,20 @@ func (storage *RepoStagesStorage) RejectStage(ctx context.Context, projectName, 
 	return nil
 }
 
-func (storage *RepoStagesStorage) ForgetStage(ctx context.Context, projectName, digest string, creationTs int64, readStartedAt time.Time) {
-	storage.observeStageTag(ctx, storage.ConstructStageImageName(projectName, digest, creationTs), false, readStartedAt)
+func (storage *RepoStagesStorage) ForgetStage(ctx context.Context, projectName, digest string, creationTs int64, readStarted uint64) {
+	storage.observeStageTag(ctx, storage.ConstructStageImageName(projectName, digest, creationTs), false, readStarted)
 }
 
 // addCachedTag records a reference published to the repository in the cached tags listing and as
-// available now.
+// available.
 func (storage *RepoStagesStorage) addCachedTag(ctx context.Context, reference string) {
-	storage.addCachedTagAvailableAt(ctx, reference, time.Now())
-}
-
-func (storage *RepoStagesStorage) addCachedTagAvailableAt(ctx context.Context, reference string, at time.Time) {
 	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, reference)
-	storage.observeStageTag(ctx, reference, true, at)
+	storage.observeStageTag(ctx, reference, true, NewStageObservation())
 }
 
-// observeStageTag records whether a reference of this repository was found available at the given
-// time, unless a later observation is already recorded.
-func (storage *RepoStagesStorage) observeStageTag(ctx context.Context, reference string, available bool, at time.Time) {
+// observeStageTag records whether a reference of this repository was found available by the given
+// observation, unless a later observation is already recorded.
+func (storage *RepoStagesStorage) observeStageTag(ctx context.Context, reference string, available bool, observation uint64) {
 	tag, ok := strings.CutPrefix(reference, storage.RepoAddress+":")
 	if !ok {
 		return
@@ -345,21 +341,21 @@ func (storage *RepoStagesStorage) observeStageTag(ctx context.Context, reference
 	storage.stageTagsMu.Lock()
 	defer storage.stageTagsMu.Unlock()
 
-	if storage.stageTagsAvailableAt[tag].After(at) || storage.stageTagsUnavailableAt[tag].After(at) {
+	if storage.stageTagsAvailable[tag] > observation || storage.stageTagsUnavailable[tag] > observation {
 		logboek.Context(ctx).Debug().LogF("Ignoring an earlier observation of stage tag %q of %q\n", tag, storage.RepoAddress)
 		return
 	}
-	if storage.stageTagsAvailableAt == nil {
-		storage.stageTagsAvailableAt = map[string]time.Time{}
-		storage.stageTagsUnavailableAt = map[string]time.Time{}
+	if storage.stageTagsAvailable == nil {
+		storage.stageTagsAvailable = map[string]uint64{}
+		storage.stageTagsUnavailable = map[string]uint64{}
 	}
 
 	if available {
-		delete(storage.stageTagsUnavailableAt, tag)
-		storage.stageTagsAvailableAt[tag] = at
+		delete(storage.stageTagsUnavailable, tag)
+		storage.stageTagsAvailable[tag] = observation
 	} else {
-		delete(storage.stageTagsAvailableAt, tag)
-		storage.stageTagsUnavailableAt[tag] = at
+		delete(storage.stageTagsAvailable, tag)
+		storage.stageTagsUnavailable[tag] = observation
 		logboek.Context(ctx).Debug().LogF("Excluding unavailable stage tag %q from the tags listings of %q\n", tag, storage.RepoAddress)
 	}
 }
@@ -368,13 +364,13 @@ func (storage *RepoStagesStorage) withoutUnavailableStageTags(tags []string) []s
 	storage.stageTagsMu.RLock()
 	defer storage.stageTagsMu.RUnlock()
 
-	if len(storage.stageTagsUnavailableAt) == 0 {
+	if len(storage.stageTagsUnavailable) == 0 {
 		return tags
 	}
 
 	// The listing may be the cached slice, so it is not modified in place.
 	return slices.DeleteFunc(slices.Clone(tags), func(tag string) bool {
-		_, ok := storage.stageTagsUnavailableAt[tag]
+		_, ok := storage.stageTagsUnavailable[tag]
 		return ok
 	})
 }
@@ -1054,14 +1050,14 @@ func (storage *RepoStagesStorage) PostMultiplatformImage(ctx context.Context, pr
 
 func (storage *RepoStagesStorage) CopyFromStorage(ctx context.Context, src StagesStorage, projectName string, stageID image.StageID, opts CopyFromStorageOptions) (*image.StageDesc, error) {
 	dstRef := storage.ConstructStageImageName(projectName, stageID.Digest, stageID.CreationTs)
-	readStartedAt := time.Now()
+	readStarted := NewStageObservation()
 	desc, err := storage.GetStageDesc(ctx, projectName, stageID)
 	if err != nil && !IsErrStageUnavailable(err) {
 		return nil, fmt.Errorf("unable to get stage %s description: %w", stageID, err)
 	}
 	if desc != nil {
 		// Published by another process meanwhile.
-		storage.addCachedTagAvailableAt(ctx, dstRef, readStartedAt)
+		storage.observeStageTag(ctx, dstRef, true, readStarted)
 		return desc, nil
 	}
 
