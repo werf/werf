@@ -8,7 +8,7 @@ script_dir="$(cd "$( dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 cd "$script_dir/.."
 
 # Without a toolchain directive the go directive names the toolchain (go mod tidy drops an equal one).
-want=$(awk '/^toolchain go/ {sub(/^go/, "", $2); t = $2} /^go / {g = $2} END {print (t != "" ? t : g)}' go.mod)
+want=$(awk '$1 == "toolchain" {t = $2; sub(/^go/, "", t)} $1 == "go" {g = $2} END {print (t != "" ? t : g)}' go.mod)
 dockerfile=$(awk -F'[:@]' '/^FROM golang:/ {print $2}' scripts/werf-builder/Dockerfile | sed 's/-.*//')
 image=$(awk '/^docker_image:/ {print $2}' trdl.yaml)
 
