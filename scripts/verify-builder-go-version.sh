@@ -7,12 +7,13 @@ set -euo pipefail
 script_dir="$(cd "$( dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 cd "$script_dir/.."
 
-want=$(awk '/^toolchain go/ {sub(/^go/, "", $2); print $2}' go.mod)
+# Without a toolchain directive the go directive names the toolchain (go mod tidy drops an equal one).
+want=$(awk '/^toolchain go/ {sub(/^go/, "", $2); t = $2} /^go / {g = $2} END {print (t != "" ? t : g)}' go.mod)
 dockerfile=$(awk -F'[:@]' '/^FROM golang:/ {print $2}' scripts/werf-builder/Dockerfile | sed 's/-.*//')
 image=$(awk '/^docker_image:/ {print $2}' trdl.yaml)
 
 if [[ -z $want ]]; then
-  echo "go.mod has no toolchain directive." >&2
+  echo "go.mod has no go directive." >&2
   exit 1
 fi
 if [[ $image != *@sha256:* ]]; then
@@ -21,6 +22,10 @@ if [[ $image != *@sha256:* ]]; then
 fi
 
 pinned=$(docker buildx imagetools inspect "$image" --format '{{range .Image.Config.Env}}{{println .}}{{end}}' | awk -F= '$1 == "GOLANG_VERSION" {print $2}')
+if [[ -z $pinned ]]; then
+  echo "No GOLANG_VERSION in the config of $image: pin a single-platform image manifest." >&2
+  exit 1
+fi
 
 status=0
 if [[ $dockerfile != "$want" ]]; then
