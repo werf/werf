@@ -437,6 +437,11 @@ FindSuitableStages:
 			continue
 		} else {
 			stageID := image.NewStageID(digest, creationTs)
+			// The stage is published, read and left out of tag listings by this tag only.
+			if tag != stageID.String() {
+				logboek.Context(ctx).Info().LogF("Unexpected tag %q format: %q expected\n", tag, stageID.String())
+				continue
+			}
 
 			for _, rejectedStage := range rejectedStages {
 				if rejectedStage.Digest == stageID.Digest && rejectedStage.CreationTs == stageID.CreationTs {

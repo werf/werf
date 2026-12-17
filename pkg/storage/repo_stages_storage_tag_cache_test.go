@@ -213,7 +213,7 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 		ginkgo.Entry("found available by a read that returned after a later publication", true, available(3), available(1), unavailable(2)),
 	)
 
-	ginkgo.DescribeTable("lists a stage found unavailable again once the storage publishes it",
+	ginkgo.DescribeTable("lists a stage found unavailable again once the storage publishes it, until it is found unavailable again",
 		func(ctx ginkgo.SpecContext, publish func(ctx context.Context, storage *RepoStagesStorage, reference string) error) {
 			storage, stages, listings := newListedStagesStorage(ctx, 2)
 			stageID := image.NewStageID(tagCacheStageDigest, 1700000000)
@@ -222,6 +222,10 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 
 			gomega.Expect(publish(ctx, storage, stageReference(storage, 0))).To(gomega.Succeed())
 			gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(stages)))
+
+			// The cached listing has the tags the storage published, which must be left out as well.
+			storage.ForgetStage(ctx, "", stageID.Digest, stageID.CreationTs, NewStageObservation())
+			gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(stages[1:])))
 		},
 		ginkgo.Entry("by storing it", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
 			return storage.StoreImage(ctx, container_backend.NewLegacyStageImage(nil, reference, storage.ContainerBackend, ""))
@@ -256,6 +260,20 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 		gomega.Expect(listings(storage)).To(gomega.HaveEach(gomega.ConsistOf(stages[1:])))
 
 		gomega.Expect(listings(newRepoStagesStorage(ctx, storage.RepoAddress))).To(gomega.HaveEach(gomega.ConsistOf(stages)))
+	})
+
+	ginkgo.It("selects a stage only by the tag the storage publishes and reads it by", func(ctx ginkgo.SpecContext) {
+		storage, _ := newTagCacheRepoStagesStorage(ctx, &pushStageBackendStub{})
+		stageID := image.NewStageID(tagCacheStageDigest, 1700000000)
+		pushRandomImage(stageReference(storage, 0))
+		// Tags of the same digest and creation timestamp in another form.
+		pushRandomImage(fmt.Sprintf("%s:%s-0%d", storage.RepoAddress, stageID.Digest, stageID.CreationTs))
+		pushRandomImage(fmt.Sprintf("%s:%sx-%d", storage.RepoAddress, stageID.Digest, stageID.CreationTs))
+
+		gomega.Expect(storage.GetStagesIDsByDigest(ctx, "", stageID.Digest, 0)).To(gomega.ConsistOf(*stageID))
+
+		storage.ForgetStage(ctx, "", stageID.Digest, stageID.CreationTs, NewStageObservation())
+		gomega.Expect(storage.GetStagesIDsByDigest(ctx, "", stageID.Digest, 0)).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("lists each stage by its latest observation when observations and listings run concurrently", func(ctx ginkgo.SpecContext) {

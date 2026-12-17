@@ -148,6 +148,29 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 			gomega.Expect(storageManager.StagesStorage.GetRejectedStageIDs(ctx)).To(gomega.BeEmpty())
 		})
 
+		ginkgo.It("does not select the stage again when the primary repository has it broken", func(ctx ginkgo.SpecContext) {
+			var broken atomic.Bool
+			phase, storageManager, dep := newLostStageImage(ctx, func(next http.Handler) http.Handler {
+				lostManifestPath := "/v2/project/manifests/" + lostStageID.String()
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == lostManifestPath && broken.Load() {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = w.Write([]byte(`{"errors":[{"code":"MANIFEST_BLOB_UNKNOWN","message":"blob unknown to registry"}]}`))
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(lostStageID, otherStageID))
+
+			broken.Store(true)
+			err := phase.afterImageStage(ctx, dep, anchorWithDesc(dep, dep.GetContentTagDesc()))
+			gomega.Expect(err).To(gomega.MatchError(storage.ErrBrokenImage))
+			gomega.Expect(manager.IsErrUnexpectedStagesStorageState(err)).To(gomega.BeTrue())
+			gomega.Expect(selectCached(ctx, storageManager)).To(gomega.ConsistOf(otherStageID))
+		})
+
 		ginkgo.DescribeTable("does not select the stage again while the primary repository lists its tag without a manifest, until the stage is published again", func(ctx ginkgo.SpecContext, restoredMeanwhile bool) {
 			var manifestMissing atomic.Bool
 			var writes atomic.Int32
