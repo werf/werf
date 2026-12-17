@@ -9,9 +9,6 @@ on:
   issues:
     types:
       - labeled
-  pull_request_target:
-    types:
-      - labeled
   repository_dispatch:
     types: ["issues:delayed-auto-close"]
   workflow_dispatch:
