@@ -50,6 +50,24 @@ project:
     - name: website
       comment: Source of the werf.io website.
       url: https://github.com/werf/website
+    - name: common-ci
+      comment: Shared CI workflows and Taskfiles for werf projects.
+      url: https://github.com/werf/common-ci
+    - name: wormatter
+      comment: Opinionated Go code formatter used by werf projects.
+      url: https://github.com/werf/wormatter
+    - name: 3p-buildx
+      comment: Fork of docker/buildx built into werf until its fix lands upstream.
+      url: https://github.com/werf/3p-buildx
+    - name: major-changes
+      comment: Catalogue of changes between werf v2 and v3 and between Nelm v1 and v2.
+      url: https://github.com/werf/major-changes
+    - name: .github
+      comment: Organization profile of werf on GitHub.
+      url: https://github.com/werf/.github
+    - name: .project
+      comment: CNCF project metadata for werf.
+      url: https://github.com/werf/.project
   vulnerability-reporting:
     reports-accepted: true
     bug-bounty-available: false

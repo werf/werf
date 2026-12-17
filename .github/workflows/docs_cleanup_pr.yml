@@ -14,6 +14,9 @@ on:
         required: false
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   cleanup-preview:
     if: ${{ github.event_name == 'workflow_dispatch' || (!github.event.pull_request.head.repo.fork && github.event.pull_request.head.repo.full_name == github.repository) }}

@@ -131,7 +131,9 @@ module Jekyll
         result = ""
         files.each_with_index do |file,index|
           result += %Q(
-<div class="file-view #{is_file_active(file, index) ? "active" : nil}" data-file-view="#{file.relative_path_from(@static_files_root).to_s}" markdown="1">```#{file.extname.delete_prefix(".")}
+<div class="file-view #{is_file_active(file, index) ? "active" : nil}" data-file-view="#{file.relative_path_from(@static_files_root).to_s}" markdown="1">
+
+```#{file.extname.delete_prefix(".")}
 #{File.read(file)}
 ```
 </div>

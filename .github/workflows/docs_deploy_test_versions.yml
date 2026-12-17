@@ -19,6 +19,9 @@ defaults:
   run:
     shell: bash
 
+permissions:
+  contents: read
+
 jobs:
   deploy-v3:
     if: ${{ github.event.inputs.version == 'all' || github.event.inputs.version == 'v3' }}

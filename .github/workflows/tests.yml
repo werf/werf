@@ -19,6 +19,7 @@ permissions:
 jobs:
   detect-changes:
     if: ${{ github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
       !startsWith(github.event.pull_request.head.ref, 'release-please--') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -48,6 +49,7 @@ jobs:
 
   lint:
     if: ${{ github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
       !startsWith(github.event.pull_request.head.ref, 'release-please--') }}
     uses: ./.github/workflows/_lint.yml
 
@@ -112,6 +114,7 @@ jobs:
   status:
     if: always()
     needs:
+      - detect-changes
       - lint
       - unit
       - integration_main
@@ -119,6 +122,7 @@ jobs:
       - e2e_simple
       - e2e_complex
       - e2e_extra
+      - build
     runs-on: ubuntu-22.04
     steps:
       - name: Check required jobs

@@ -8,7 +8,7 @@ sitemap_include: false
 {% capture listed %}{% for s in site.data.sidebars.documentation.entries[site.site_lang].f %}
 ## {{ s.title }}
 {% if s.f %}{% include llms_entries.txt entries=s.f %}{% else %}
-- [{{ s.title }}]({{ s.external_url }}){% endif %}
+- [{{ s.title }}]({{ s.external_url }}): HTML, no Markdown version{% endif %}
 {% endfor %}{% endcapture %}{{ listed }}
 ## Optional
 {% assign pages = site.pages | where: "lang", site.site_lang | where: "sitemap_include", true | where_exp: "p", "p.name contains '.md'" | sort: "url" %}
