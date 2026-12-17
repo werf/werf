@@ -55,9 +55,9 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/werf/common-go v0.0.0-20261216134716-10e48403b0e0
 	github.com/werf/copy-recurse v0.3.2
-	github.com/werf/lockgate v0.2.2-0.20261216134831-9bae019c5ebc
+	github.com/werf/lockgate v0.2.2
 	github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52
-	github.com/werf/nelm/v2 v2.5.1-0.20261216161242-1121e170109d
+	github.com/werf/nelm/v2 v2.5.1-0.20261217004855-b7f52c22b801
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
@@ -270,7 +270,7 @@ require (
 	k8s.io/streaming v0.37.0 // indirect
 	mvdan.cc/sh/moreinterp v0.0.0-20260817215856-d6550df7ed8d // indirect
 	mvdan.cc/sh/v3 v3.13.2-0.20260817215856-d6550df7ed8d // indirect
-	oras.land/oras-go/v2 v2.6.2 // indirect
+	oras.land/oras-go/v2 v2.7.1 // indirect
 	sigs.k8s.io/controller-runtime v0.23.3 // indirect
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect

@@ -1040,12 +1040,12 @@ github.com/werf/copy-recurse v0.3.2 h1:ogJnhWL9tze4RJ+5GHdY0Bz9XGinenG2eS5KRAfDJ
 github.com/werf/copy-recurse v0.3.2/go.mod h1:tDeKgQn39oEmE0ZID9DzeC4Gb5DDWo6lAjtIbmnub4U=
 github.com/werf/kubedog v0.13.1-0.20261216155911-abaf7de89119 h1:tYFnmEhPgIsosjy1/PuyJgy6mYBxqYas/PRUhYsZT/Q=
 github.com/werf/kubedog v0.13.1-0.20261216155911-abaf7de89119/go.mod h1:AWuc8N7oOqJNbdEV2gnPaw6jZgxM/jWdFROW7ETuyg8=
-github.com/werf/lockgate v0.2.2-0.20261216134831-9bae019c5ebc h1:EIjs//Bs2X0WFYoplWo3zJ8azqTF+8i9iGiGuP9VC70=
-github.com/werf/lockgate v0.2.2-0.20261216134831-9bae019c5ebc/go.mod h1:eMGs2s5GXhvgRlh6uHfoSauT/mN51w/D5amGTnJlvH0=
+github.com/werf/lockgate v0.2.2 h1:j2oJSmJone8XHv3dMRDWpYSgNfcpJyAzaOGIeKCuAEc=
+github.com/werf/lockgate v0.2.2/go.mod h1:eMGs2s5GXhvgRlh6uHfoSauT/mN51w/D5amGTnJlvH0=
 github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52 h1:CoOmnsPYj0F3sZ4rN7mrEy+MDujzbKKOqiwvIkyCE2o=
 github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52/go.mod h1:nzesQpnnUsaZKYvHlf21SSXdPKMQXzLpyEn2DAIOmr0=
-github.com/werf/nelm/v2 v2.5.1-0.20261216161242-1121e170109d h1:7/WaAzYGq4OVc59I174makcgsg4Z0XzJ+KD9KgLWxVE=
-github.com/werf/nelm/v2 v2.5.1-0.20261216161242-1121e170109d/go.mod h1:6wPo9l0QQG1F7toW5cPYK8YFkEsKzOBZ1e3+rO3HS0Q=
+github.com/werf/nelm/v2 v2.5.1-0.20261217004855-b7f52c22b801 h1:X1iHljhn7OGgcQqnTwoQwEjnuMZRpmP4j0M0lAH+A0M=
+github.com/werf/nelm/v2 v2.5.1-0.20261217004855-b7f52c22b801/go.mod h1:YDb/nwh/qw9tNthIWGU2ERq1ZRmxr291Xpe3YEDegHQ=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
 github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM=
@@ -1352,8 +1352,8 @@ mvdan.cc/sh/v3 v3.13.2-0.20260817215856-d6550df7ed8d h1:LlqUgrIy872/RmROjVtmRg3o
 mvdan.cc/sh/v3 v3.13.2-0.20260817215856-d6550df7ed8d/go.mod h1:3tr4oDy8eX1SeblVXiVLVGk0PbLzqwQqOAEdu9yKWBM=
 mvdan.cc/xurls v1.1.0 h1:kj0j2lonKseISJCiq1Tfk+iTv65dDGCl0rTbanXJGGc=
 mvdan.cc/xurls v1.1.0/go.mod h1:TNWuhvo+IqbUCmtUIb/3LJSQdrzel8loVpgFm0HikbI=
-oras.land/oras-go/v2 v2.6.2 h1:N04RXngAp1LJKTG6ifz3xHPipasEkWr+hFmInja5YKo=
-oras.land/oras-go/v2 v2.6.2/go.mod h1:PlTtg4JTDJkDe8yVHpM2wz7/YDc00GVas+i4jAW2TZ4=
+oras.land/oras-go/v2 v2.7.1 h1:Yq8qSNu/9VC8XmQlpSoyYDOi8vNVfFIRvmoTqus+OCU=
+oras.land/oras-go/v2 v2.7.1/go.mod h1:HmE1D3nJjHFn9gRuJ+rlkqwsVfV8FPWPTZhuhDZGzbs=
 pgregory.net/rapid v1.2.0 h1:keKAYRcjm+e1F0oAuU5F5+YPAWcyxNNRK2wud503Gnk=
 pgregory.net/rapid v1.2.0/go.mod h1:PY5XlDGj0+V1FCq0o192FdRhpKHGTRIWBgqjDBTrq04=
 sigs.k8s.io/controller-runtime v0.23.3 h1:VjB/vhoPoA9l1kEKZHBMnQF33tdCLQKJtydy4iqwZ80=
