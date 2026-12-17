@@ -52,7 +52,7 @@ type oldClientResponse struct {
 }
 
 var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", func() {
-	const clientID = "/4d2c8f0e-8a1b-4c55-9d3e-0f6a7b8c9d10"
+	const clientID = "/client-id-set-by-hand"
 
 	post := func(server http.Handler, path, request string) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
@@ -69,6 +69,8 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 		const cacheMiss, done = "{\"err\":\"\",\"found\":false,\"stages\":null}\n", "{\"err\":\"\"}\n"
 		// Clients read before they store; the reads after a store show that nothing was stored.
 		for _, call := range []struct{ path, request, response string }{
+			{"/stages-storage-cache/v1/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
+			{"/stages-storage-cache/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
 			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, cacheMiss},
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d1","stages":[{"digest":"d1","uniqueID":1}]}`, done},
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d2","stages":null}`, done},
