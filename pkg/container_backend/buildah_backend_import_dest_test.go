@@ -192,6 +192,7 @@ var _ = Describe("BuildahBackend dependency import destination resolution", func
 			}
 		},
 		Entry("excluded file in a directory", nil, []string{"lib/skip"}, []string{"lib/ok", "top"}, []string{"lib/skip"}),
+		Entry("excluded directory", nil, []string{"skip"}, []string{"lib/ok", "top"}, []string{"skip/file"}),
 		Entry("excluded glob in nested directories", nil, []string{"**/*.log"}, []string{"lib/ok", "lib/sub/ok"}, []string{"lib/a.log", "lib/sub/b.log"}),
 		Entry("excluded file in an included directory 12 levels deep", []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/skip"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/ok"}, []string{"d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11/d12/skip"}),
 	)

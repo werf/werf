@@ -1036,8 +1036,8 @@ github.com/werf/3p-container-libs/storage v1.63.1-0.20261008114302-204b1b85b362 
 github.com/werf/3p-container-libs/storage v1.63.1-0.20261008114302-204b1b85b362/go.mod h1:z4Z9K+7GhKjWL/Y1O17+4f8a1KGijVeC9hr3tymhSOs=
 github.com/werf/common-go v0.0.0-20261216134716-10e48403b0e0 h1:FyPqscFektUfNfx78z7/gBW7N0Rwgvz9LEBMeSCk5lE=
 github.com/werf/common-go v0.0.0-20261216134716-10e48403b0e0/go.mod h1:qyBvIQrSC2w6CMHitItGXJa1k3GF+wWLyz1ZL5dlhR0=
-github.com/werf/copy-recurse v0.3.2-0.20261217005150-42f47f5a7879 h1:4dwWZTmyWrIh+Jq9TrMssqdttnp3ZN01b13HqHdCFNo=
-github.com/werf/copy-recurse v0.3.2-0.20261217005150-42f47f5a7879/go.mod h1:tDeKgQn39oEmE0ZID9DzeC4Gb5DDWo6lAjtIbmnub4U=
+github.com/werf/copy-recurse v0.3.2 h1:ogJnhWL9tze4RJ+5GHdY0Bz9XGinenG2eS5KRAfDJ8A=
+github.com/werf/copy-recurse v0.3.2/go.mod h1:tDeKgQn39oEmE0ZID9DzeC4Gb5DDWo6lAjtIbmnub4U=
 github.com/werf/kubedog v0.13.1-0.20261216155911-abaf7de89119 h1:tYFnmEhPgIsosjy1/PuyJgy6mYBxqYas/PRUhYsZT/Q=
 github.com/werf/kubedog v0.13.1-0.20261216155911-abaf7de89119/go.mod h1:AWuc8N7oOqJNbdEV2gnPaw6jZgxM/jWdFROW7ETuyg8=
 github.com/werf/lockgate v0.2.2-0.20261216134831-9bae019c5ebc h1:EIjs//Bs2X0WFYoplWo3zJ8azqTF+8i9iGiGuP9VC70=
