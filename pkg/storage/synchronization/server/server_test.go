@@ -53,34 +53,51 @@ type oldClientResponse struct {
 }
 
 var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", func() {
-	ginkgo.DescribeTable("answers reads with a cache miss and writes with success", func(path, request string) {
+	ginkgo.It("answers reads with a cache miss and writes with success, storing nothing", func() {
 		server := httptest.NewServer(newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
 			return distributed_locker.NewOptimisticLockingStorageBasedBackend(optimistic_locking_store.NewInMemoryStore()), nil
 		}))
 		ginkgo.DeferCleanup(server.Close)
 
-		response, err := http.Post(server.URL+"/4d2c8f0e-8a1b-4c55-9d3e-0f6a7b8c9d10"+path, "", strings.NewReader(request))
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		defer response.Body.Close()
-		body, err := io.ReadAll(response.Body)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(response.StatusCode).To(gomega.Equal(http.StatusOK), string(body))
+		const cacheMiss, done = "{\"err\":\"\",\"found\":false,\"stages\":null}\n", "{\"err\":\"\"}\n"
+		// Each store comes before the reads of the same stages, so the reads show that nothing was stored.
+		for _, call := range []struct{ path, request, response string }{
+			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d1","stages":[{"digest":"d1","uniqueID":1}]}`, done},
+			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, cacheMiss},
+			{"/stages-storage-cache/v1/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
+			{"/stages-storage-cache/v1/delete-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, done},
+			{"/stages-storage-cache/v1/delete-all-stages", `{"projectName":"demo"}`, done},
+			{"/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s1","stages":[{"signature":"s1","uniqueID":1}]}`, done},
+			{"/stages-storage-cache/get-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, cacheMiss},
+			{"/stages-storage-cache/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
+			{"/stages-storage-cache/delete-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, done},
+			{"/stages-storage-cache/delete-all-stages", `{"projectName":"demo"}`, done},
+		} {
+			response, err := http.Post(server.URL+"/4d2c8f0e-8a1b-4c55-9d3e-0f6a7b8c9d10"+call.path, "", strings.NewReader(call.request))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			body, err := io.ReadAll(response.Body)
+			response.Body.Close()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(response.StatusCode).To(gomega.Equal(http.StatusOK), call.path)
+			gomega.Expect(string(body)).To(gomega.Equal(call.response), call.path)
 
-		var decoded oldClientResponse
-		gomega.Expect(json.Unmarshal(body, &decoded)).To(gomega.Succeed())
-		gomega.Expect(decoded.Err.Error).NotTo(gomega.HaveOccurred())
-		gomega.Expect(decoded.Found).To(gomega.BeFalse())
-		gomega.Expect(decoded.Stages).To(gomega.BeEmpty())
-	},
-		ginkgo.Entry("1.2 get-all-stages", "/stages-storage-cache/v1/get-all-stages", `{"projectName":"demo"}`),
-		ginkgo.Entry("1.2 get-stages-by-digest", "/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`),
-		ginkgo.Entry("1.2 store-stages-by-digest", "/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d1","stages":[{"digest":"d1","uniqueID":1,"isMultiplatform":false}]}`),
-		ginkgo.Entry("1.2 delete-stages-by-digest", "/stages-storage-cache/v1/delete-stages-by-digest", `{"projectName":"demo","digest":"d1"}`),
-		ginkgo.Entry("1.2 delete-all-stages", "/stages-storage-cache/v1/delete-all-stages", `{"projectName":"demo"}`),
-		ginkgo.Entry("1.1 get-all-stages", "/stages-storage-cache/get-all-stages", `{"projectName":"demo"}`),
-		ginkgo.Entry("1.1 get-stages-by-signature", "/stages-storage-cache/get-stages-by-signature", `{"projectName":"demo","signature":"s1"}`),
-		ginkgo.Entry("1.1 store-stages-by-signature", "/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s1","stages":[{"signature":"s1","uniqueID":1}]}`),
-		ginkgo.Entry("1.1 delete-stages-by-signature", "/stages-storage-cache/delete-stages-by-signature", `{"projectName":"demo","signature":"s1"}`),
-		ginkgo.Entry("1.1 delete-all-stages", "/stages-storage-cache/delete-all-stages", `{"projectName":"demo"}`),
-	)
+			var decoded oldClientResponse
+			gomega.Expect(json.Unmarshal(body, &decoded)).To(gomega.Succeed(), call.path)
+			gomega.Expect(decoded.Err.Error).NotTo(gomega.HaveOccurred(), call.path)
+		}
+	})
+
+	ginkgo.It("does not answer other stages storage cache paths", func() {
+		server := httptest.NewServer(newHandler(func(string) (distributed_locker.DistributedLockerBackend, error) {
+			return distributed_locker.NewOptimisticLockingStorageBasedBackend(optimistic_locking_store.NewInMemoryStore()), nil
+		}))
+		ginkgo.DeferCleanup(server.Close)
+
+		for _, path := range []string{"/stages-storage-cache/v1/get-images", "/stages-storage-cache/get-images"} {
+			response, err := http.Post(server.URL+"/4d2c8f0e-8a1b-4c55-9d3e-0f6a7b8c9d10"+path, "", strings.NewReader(`{"projectName":"demo"}`))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			response.Body.Close()
+			gomega.Expect(response.StatusCode).To(gomega.Equal(http.StatusNotFound), path)
+		}
+	})
 })

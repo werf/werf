@@ -40,6 +40,25 @@ func newHandler(distributedLockerBackendFactoryFunc func(clientID string) (distr
 	srv.HandleFunc("/health", srv.handleHealth)
 	srv.HandleFunc("/new-client-id", srv.handleNewClientID)
 	srv.HandleFunc("/", srv.handleRequestByClientID)
+
+	// werf 1.1 and werf 1.2 up to v1.2.76 also call the stages storage cache API, which this server no longer keeps.
+	// Reads get a cache miss and writes succeed, so these clients take stages from the registry.
+	const cacheMiss, done = `{"err":"","found":false,"stages":null}`, `{"err":""}`
+	for path, response := range map[string]string{
+		"/stages-storage-cache/v1/get-all-stages":          cacheMiss,
+		"/stages-storage-cache/v1/get-stages-by-digest":    cacheMiss,
+		"/stages-storage-cache/v1/store-stages-by-digest":  done,
+		"/stages-storage-cache/v1/delete-stages-by-digest": done,
+		"/stages-storage-cache/v1/delete-all-stages":       done,
+		"/stages-storage-cache/get-all-stages":             cacheMiss,
+		"/stages-storage-cache/get-stages-by-signature":    cacheMiss,
+		"/stages-storage-cache/store-stages-by-signature":  done,
+		"/stages-storage-cache/delete-stages-by-signature": done,
+		"/stages-storage-cache/delete-all-stages":          done,
+	} {
+		srv.HandleFunc("/{clientID}"+path, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, response) })
+	}
+
 	return srv
 }
 
@@ -160,25 +179,6 @@ func newClientHandler(clientID string, distributedLockerBackend distributed_lock
 		DistributedLockerBackend: distributedLockerBackend,
 	}
 	srv.Handle("/locker/", http.StripPrefix("/locker", distributed_locker.NewHttpBackendHandler(srv.DistributedLockerBackend)))
-
-	// werf 1.1 and werf 1.2 up to v1.2.76 also call the stages storage cache API, which this server no longer keeps.
-	// Reads get a cache miss and writes succeed, so these clients take stages from the registry.
-	const cacheMiss, done = `{"err":"","found":false,"stages":null}`, `{"err":""}`
-	for path, response := range map[string]string{
-		"/stages-storage-cache/v1/get-all-stages":          cacheMiss,
-		"/stages-storage-cache/v1/get-stages-by-digest":    cacheMiss,
-		"/stages-storage-cache/v1/store-stages-by-digest":  done,
-		"/stages-storage-cache/v1/delete-stages-by-digest": done,
-		"/stages-storage-cache/v1/delete-all-stages":       done,
-		"/stages-storage-cache/get-all-stages":             cacheMiss,
-		"/stages-storage-cache/get-stages-by-signature":    cacheMiss,
-		"/stages-storage-cache/store-stages-by-signature":  done,
-		"/stages-storage-cache/delete-stages-by-signature": done,
-		"/stages-storage-cache/delete-all-stages":          done,
-	} {
-		srv.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, response) })
-	}
-
 	return srv
 }
 
