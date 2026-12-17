@@ -70,8 +70,8 @@ type StagesStorage interface {
 	RejectStage(ctx context.Context, projectName, digest string, creationTs int64) error
 	// ForgetStage leaves a stage the storage lists but does not have out of the tag listings of this
 	// process, including ones already in progress, until the stage is published to the storage again.
-	// A stage the process published after readStartedAt, when the read that found it missing started,
-	// is not left out. Nothing is written to the storage.
+	// A stage the process published or found available after readStartedAt, when the read that found
+	// it missing started, is not left out. Nothing is written to the storage.
 	ForgetStage(ctx context.Context, projectName, digest string, creationTs int64, readStartedAt time.Time)
 	GetRejectedStageIDs(ctx context.Context, opts ...Option) ([]image.StageID, error)
 	DeleteRejectedStageImage(ctx context.Context, stageID image.StageID, options DeleteImageOptions) error
