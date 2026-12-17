@@ -908,11 +908,18 @@ func (m *StorageManager) CopySuitableStageDescByDigest(ctx context.Context, stag
 		return nil, fmt.Errorf("unable to store %s to %s: %w", stageDesc.Info.Name, destinationStagesStorage.String(), err)
 	}
 
-	if destinationStageDesc, err := getStageDesc(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, m.CacheStagesStorageList, getStageDescOptions{WithLocalManifestCache: m.getWithLocalManifestCacheOption()}); err != nil {
+	// Describe the stage as pushed, like a copy between registries: a cache repository or the local manifest
+	// cache may describe it by another manifest.
+	destinationStageDesc, err := destinationStagesStorage.GetStageDesc(ctx, m.ProjectName, *stageDesc.StageID)
+	if err != nil {
 		return nil, fmt.Errorf("unable to get stage %s description from %s: %w", stageDesc.StageID.String(), destinationStagesStorage.String(), err)
-	} else {
-		return destinationStageDesc, nil
 	}
+	if isDestinationRepo {
+		if err := storeStageDescIntoLocalManifestCache(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, destinationStageDesc); err != nil {
+			return nil, fmt.Errorf("store stage %s description into local manifest cache: %w", stageDesc.StageID.String(), err)
+		}
+	}
+	return destinationStageDesc, nil
 }
 
 func debugStagesStorage() bool {

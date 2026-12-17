@@ -1,15 +1,18 @@
 package manager
 
 import (
+	"context"
 	"errors"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 
+	"github.com/werf/werf/v3/pkg/container_backend"
 	"github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/storage"
 	"github.com/werf/werf/v3/pkg/werf"
@@ -102,6 +105,33 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		desc, err = getStageDesc(ctx, manager.ProjectName, *stageID, manager.StagesStorage, []storage.StagesStorage{secondary}, getStageDescOptions{})
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(desc.Info.Name).To(gomega.Equal(manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)))
+	})
+
+	ginkgo.It("describes a stage pushed from the local storage as pushed, not as a cache repository has it", func(ctx ginkgo.SpecContext) {
+		manager.CacheStagesStorageList = []storage.StagesStorage{secondary}
+		backend := manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend.(*mock.MockContainerBackend)
+		destinationName := manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
+		backend.EXPECT().RenameImage(gomock.Any(), gomock.Any(), destinationName, false).DoAndReturn(func(_ context.Context, img container_backend.LegacyImageInterface, newName string, _ bool) error {
+			img.SetName(newName)
+			return nil
+		})
+		var pushedDigest string
+		backend.EXPECT().Push(gomock.Any(), destinationName, gomock.Any()).DoAndReturn(func(ctx context.Context, ref string, _ container_backend.PushOpts) error {
+			tag, err := name.NewTag(ref)
+			gomega.Expect(err).To(gomega.Succeed())
+			img, err := random.Image(1, 1)
+			gomega.Expect(err).To(gomega.Succeed())
+			digest, err := img.Digest()
+			gomega.Expect(err).To(gomega.Succeed())
+			pushedDigest = digest.String()
+			return remote.Write(tag, img, remote.WithContext(ctx))
+		})
+
+		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(desc.Info.Name).To(gomega.Equal(destinationName))
+		gomega.Expect(pushedDigest).NotTo(gomega.Equal(manifestDigest))
+		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(pushedDigest))
 	})
 
 	ginkgo.It("keeps the stage the repository already has when the source storage is local, and lists it again", func(ctx ginkgo.SpecContext) {
