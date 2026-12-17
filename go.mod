@@ -55,7 +55,7 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/werf/common-go v0.0.0-20261216134716-10e48403b0e0
 	github.com/werf/copy-recurse v0.3.2-0.20261216171758-a4251cf2fd7c
-	github.com/werf/lockgate v0.2.2-0.20261216134831-9bae019c5ebc
+	github.com/werf/lockgate v0.2.2
 	github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52
 	github.com/werf/nelm/v2 v2.5.1-0.20261217004855-b7f52c22b801
 	go.opentelemetry.io/otel v1.48.0

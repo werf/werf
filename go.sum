@@ -1040,8 +1040,8 @@ github.com/werf/copy-recurse v0.3.2-0.20261216171758-a4251cf2fd7c h1:Z3aKpa29bK4
 github.com/werf/copy-recurse v0.3.2-0.20261216171758-a4251cf2fd7c/go.mod h1:tDeKgQn39oEmE0ZID9DzeC4Gb5DDWo6lAjtIbmnub4U=
 github.com/werf/kubedog v0.13.1-0.20261216155911-abaf7de89119 h1:tYFnmEhPgIsosjy1/PuyJgy6mYBxqYas/PRUhYsZT/Q=
 github.com/werf/kubedog v0.13.1-0.20261216155911-abaf7de89119/go.mod h1:AWuc8N7oOqJNbdEV2gnPaw6jZgxM/jWdFROW7ETuyg8=
-github.com/werf/lockgate v0.2.2-0.20261216134831-9bae019c5ebc h1:EIjs//Bs2X0WFYoplWo3zJ8azqTF+8i9iGiGuP9VC70=
-github.com/werf/lockgate v0.2.2-0.20261216134831-9bae019c5ebc/go.mod h1:eMGs2s5GXhvgRlh6uHfoSauT/mN51w/D5amGTnJlvH0=
+github.com/werf/lockgate v0.2.2 h1:j2oJSmJone8XHv3dMRDWpYSgNfcpJyAzaOGIeKCuAEc=
+github.com/werf/lockgate v0.2.2/go.mod h1:eMGs2s5GXhvgRlh6uHfoSauT/mN51w/D5amGTnJlvH0=
 github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52 h1:CoOmnsPYj0F3sZ4rN7mrEy+MDujzbKKOqiwvIkyCE2o=
 github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52/go.mod h1:nzesQpnnUsaZKYvHlf21SSXdPKMQXzLpyEn2DAIOmr0=
 github.com/werf/nelm/v2 v2.5.1-0.20261217004855-b7f52c22b801 h1:X1iHljhn7OGgcQqnTwoQwEjnuMZRpmP4j0M0lAH+A0M=
