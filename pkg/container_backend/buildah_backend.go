@@ -517,12 +517,9 @@ func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, con
 			if err != nil {
 				return err
 			}
-			absTo, err := resolveContainerRootPath(container.RootMount, imp.ToPath)
+			absTo, err := dependencyImportDestination(container.RootMount, absFrom, imp.ToPath)
 			if err != nil {
-				return err
-			}
-			if absTo, err = normalizeDependencyImportDestination(absFrom, absTo); err != nil {
-				return fmt.Errorf("normalize destination path for dependency import from %q to %q: %w", imp.FromPath, imp.ToPath, err)
+				return fmt.Errorf("resolve destination path for dependency import from %q to %q: %w", imp.FromPath, imp.ToPath, err)
 			}
 
 			var uid, gid *uint32
@@ -530,32 +527,7 @@ func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, con
 				return fmt.Errorf("error getting UID/GID: %w", err)
 			}
 
-			pathMatcher := path_matcher.NewPathMatcher(path_matcher.PathMatcherOptions{
-				IncludeGlobs: imp.IncludePaths,
-				ExcludeGlobs: imp.ExcludePaths,
-			})
-
-			copyRec, err := copyrec.New(absFrom, absTo, copyrec.Options{
-				MatchDir: func(path string) (copyrec.DirAction, error) {
-					relPath := util.GetRelativeToBaseFilepath(absFrom, path)
-
-					switch {
-					case pathMatcher.IsPathMatched(relPath):
-						return copyrec.DirMatch, nil
-					case pathMatcher.ShouldGoThrough(relPath):
-						return copyrec.DirFallThrough, nil
-					default:
-						return copyrec.DirSkip, nil
-					}
-				},
-				MatchFile: func(path string) (bool, error) {
-					relPath := util.GetRelativeToBaseFilepath(absFrom, path)
-					return pathMatcher.IsPathMatched(relPath), err
-				},
-				UID:         uid,
-				GID:         gid,
-				Parallelism: dependencyImportParallelism(),
-			})
+			copyRec, err := copyrec.New(absFrom, absTo, dependencyImportCopyOptions(absFrom, imp.IncludePaths, imp.ExcludePaths, uid, gid))
 			if err != nil {
 				return fmt.Errorf("error creating recursive copy command: %w", err)
 			}
@@ -567,6 +539,40 @@ func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, con
 	}
 
 	return nil
+}
+
+func dependencyImportCopyOptions(absFrom string, includePaths, excludePaths []string, uid, gid *uint32) copyrec.Options {
+	pathMatcher := path_matcher.NewPathMatcher(path_matcher.PathMatcherOptions{
+		IncludeGlobs: includePaths,
+		ExcludeGlobs: excludePaths,
+	})
+
+	return copyrec.Options{
+		MatchDir: func(path string) (copyrec.DirAction, error) {
+			relPath := util.GetRelativeToBaseFilepath(absFrom, path)
+
+			// A matched directory with paths inside it that are still excluded or included one by one
+			// is created and walked through: copying it whole would ignore them, and walking through
+			// alone would drop it when nothing inside it is copied.
+			matched, goThrough := pathMatcher.IsPathMatched(relPath), pathMatcher.ShouldGoThrough(relPath)
+			switch {
+			case matched && goThrough:
+				return copyrec.DirMatchFallThrough, nil
+			case goThrough:
+				return copyrec.DirFallThrough, nil
+			case matched:
+				return copyrec.DirMatch, nil
+			default:
+				return copyrec.DirSkip, nil
+			}
+		},
+		MatchFile: func(path string) (bool, error) {
+			return pathMatcher.IsPathMatched(util.GetRelativeToBaseFilepath(absFrom, path)), nil
+		},
+		UID:         uid,
+		GID:         gid,
+		Parallelism: dependencyImportParallelism(),
+	}
 }
 
 func dependencyImportParallelism() int {
@@ -585,7 +591,16 @@ func dependencyImportParallelism() int {
 	return n
 }
 
-func normalizeDependencyImportDestination(absFrom, absTo string) (string, error) {
+// dependencyImportDestination returns the host path an import of absFrom is copied to. A directory is
+// copied into what to: points to. A file or symlink is copied into to: when it is a directory, and
+// otherwise replaces to: itself: an image symlink there is replaced, not followed, as with a git file
+// mapping.
+func dependencyImportDestination(rootMount, absFrom, toPath string) (string, error) {
+	absTo, err := resolveContainerRootPath(rootMount, toPath)
+	if err != nil {
+		return "", err
+	}
+
 	fileInfo, err := os.Lstat(absFrom)
 	if err != nil {
 		return "", fmt.Errorf("lstat source path %q: %w", absFrom, err)
@@ -601,14 +616,12 @@ func normalizeDependencyImportDestination(absFrom, absTo string) (string, error)
 
 	destInfo, err := os.Stat(absTo)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return absTo, nil
-	case err != nil:
-		return "", fmt.Errorf("stat destination path %q: %w", absTo, err)
-	case destInfo.IsDir():
+	case err == nil && destInfo.IsDir():
 		return filepath.Join(absTo, filepath.Base(absFrom)), nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("stat destination path %q: %w", absTo, err)
 	default:
-		return absTo, nil
+		return resolveContainerRootPathNoFollow(rootMount, toPath)
 	}
 }
 
