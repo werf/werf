@@ -276,17 +276,23 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 		gomega.Expect(storage.GetStagesIDsByDigest(ctx, "", stageID.Digest, 0)).To(gomega.BeEmpty())
 	})
 
-	// Checked by the race detector: the filter runs without the logging and registry calls that would
-	// otherwise order it after the observations.
+	// Checked by the race detector: one goroutine keeps observing the stage while another keeps filtering
+	// a listing.
 	ginkgo.It("filters a listing while the stage is observed", func(ctx ginkgo.SpecContext) {
 		storage, stages, _ := newListedStagesStorage(ctx, 1)
 		reference := stageReference(storage, 0)
 		base := NewStageObservation()
 		var wg sync.WaitGroup
-		for i := range 100 {
-			wg.Go(func() { storage.observeStageTag(ctx, reference, i%2 == 0, base+uint64(i)+1) })
-			wg.Go(func() { storage.withoutUnavailableStageTags(stages) })
-		}
+		wg.Go(func() {
+			for i := range 1000 {
+				storage.observeStageTag(ctx, reference, i%2 == 0, base+uint64(i)+1)
+			}
+		})
+		wg.Go(func() {
+			for range 1000 {
+				storage.withoutUnavailableStageTags(stages)
+			}
+		})
 		wg.Wait()
 	})
 
