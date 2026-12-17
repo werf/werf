@@ -465,6 +465,10 @@ func (storage *LocalStagesStorage) DeleteStageCustomTag(_ context.Context, _ str
 	return fmt.Errorf("not implemented")
 }
 
+// ForgetStage does nothing: a stage is found missing only in a repository, see StagesStorage.ForgetStage.
+func (storage *LocalStagesStorage) ForgetStage(_ context.Context, _, _ string, _ int64, _ uint64) {
+}
+
 func (storage *LocalStagesStorage) RejectStage(_ context.Context, _, _ string, _ int64) error {
 	return nil
 }
