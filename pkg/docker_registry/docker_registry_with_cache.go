@@ -89,6 +89,43 @@ func AddCachedTag(ctx context.Context, registry Interface, reference string) {
 	logboek.Context(ctx).Debug().LogF("Added published tag %q to the tags cache of %q\n", referenceParts.tag, cachedTagsID)
 }
 
+// DeleteCachedTag drops a tag the registry no longer has from an already cached listing, so that the
+// next cached tags lookup does not return it. A reference that is not a tagged one is ignored.
+func DeleteCachedTag(ctx context.Context, registry Interface, reference string) {
+	r, ok := registry.(*DockerRegistryWithCache)
+	if !ok {
+		return
+	}
+
+	referenceParts, err := r.parseReferenceParts(reference)
+	if err != nil || referenceParts.tag == "" || referenceParts.digest != "" {
+		logboek.Context(ctx).Debug().LogF("Not deleting reference %q from the tags cache: not a tagged reference\n", reference)
+		return
+	}
+	cachedTagsID := strings.Join([]string{referenceParts.registry, referenceParts.repository}, "/")
+
+	r.cacheWriteMu.Lock()
+	defer r.cacheWriteMu.Unlock()
+
+	value, ok := r.cachedTagsMap.Load(cachedTagsID)
+	if !ok {
+		return
+	}
+
+	entry, err := castTagsEntry(value)
+	if err != nil {
+		return
+	}
+
+	tags := slices.DeleteFunc(slices.Clone(entry.tags), func(tag string) bool { return tag == referenceParts.tag })
+	pushedTags := maps.Clone(entry.pushedTags)
+	delete(pushedTags, referenceParts.tag)
+
+	r.cachedTagsMap.Store(cachedTagsID, tagsCacheEntry{tags: tags, updatedAt: entry.updatedAt, pushedTags: pushedTags})
+
+	logboek.Context(ctx).Debug().LogF("Deleted tag %q from the tags cache of %q\n", referenceParts.tag, cachedTagsID)
+}
+
 func newDockerRegistryWithCache(ctx context.Context, dockerRegistry Interface) *DockerRegistryWithCache {
 	r := &DockerRegistryWithCache{
 		Interface:          dockerRegistry,

@@ -67,6 +67,9 @@ type StagesStorage interface {
 	DeleteStageCustomTag(ctx context.Context, tag string) error
 
 	RejectStage(ctx context.Context, projectName, digest string, creationTs int64) error
+	// ForgetStage drops a stage the storage no longer has from the tag listings cached by this process,
+	// so that it is not selected again. Nothing is written to the storage.
+	ForgetStage(ctx context.Context, projectName, digest string, creationTs int64)
 	GetRejectedStageIDs(ctx context.Context, opts ...Option) ([]image.StageID, error)
 	DeleteRejectedStageImage(ctx context.Context, stageID image.StageID, options DeleteImageOptions) error
 	DeleteRejectedStageRecord(ctx context.Context, stageID image.StageID, options DeleteImageOptions) error

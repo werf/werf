@@ -15,6 +15,7 @@ import (
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/storage"
 	"github.com/werf/werf/v3/pkg/storage/manager"
+	"github.com/werf/werf/v3/pkg/werf"
 )
 
 var _ = ginkgo.Describe("Content tag of an image whose digest other images import", func() {
@@ -75,6 +76,7 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 	)
 
 	ginkgo.It("does not select the stage again when the primary repository lost it and a cache repository still has it", func(ctx ginkgo.SpecContext) {
+		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
 		previousCache := imagePkg.CommonManifestCache
 		imagePkg.CommonManifestCache = imagePkg.NewManifestCache(ginkgo.GinkgoT().TempDir())
 		ginkgo.DeferCleanup(func() { imagePkg.CommonManifestCache = previousCache })
@@ -113,6 +115,9 @@ var _ = ginkgo.Describe("Content tag of an image whose digest other images impor
 		gomega.Expect(manager.IsErrUnexpectedStagesStorageState(err)).To(gomega.BeTrue())
 
 		gomega.Expect(selectedStageIDs()).To(gomega.ConsistOf(otherStageID))
+
+		ginkgo.By("writing nothing to the primary repository")
+		gomega.Expect(storageManager.StagesStorage.GetRejectedStageIDs(ctx)).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("takes the manifest digest from the primary repository when the image is reused by its content-based tag", func(ctx ginkgo.SpecContext) {

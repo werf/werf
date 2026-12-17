@@ -310,6 +310,10 @@ func (storage *RepoStagesStorage) RejectStage(ctx context.Context, projectName, 
 	return nil
 }
 
+func (storage *RepoStagesStorage) ForgetStage(ctx context.Context, projectName, digest string, creationTs int64) {
+	docker_registry.DeleteCachedTag(ctx, storage.DockerRegistry, storage.ConstructStageImageName(projectName, digest, creationTs))
+}
+
 func (storage *RepoStagesStorage) CreateRepo(ctx context.Context) error {
 	return storage.DockerRegistry.CreateRepo(ctx, storage.RepoAddress)
 }

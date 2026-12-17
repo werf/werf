@@ -465,6 +465,8 @@ func (storage *LocalStagesStorage) DeleteStageCustomTag(_ context.Context, _ str
 	return fmt.Errorf("not implemented")
 }
 
+func (storage *LocalStagesStorage) ForgetStage(_ context.Context, _, _ string, _ int64) {}
+
 func (storage *LocalStagesStorage) RejectStage(_ context.Context, _, _ string, _ int64) error {
 	return nil
 }
