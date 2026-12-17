@@ -71,6 +71,8 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 		for _, call := range []struct{ path, request, response string }{
 			{"/stages-storage-cache/v1/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
 			{"/stages-storage-cache/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
+			{"/stages-storage-cache/v1/delete-stages-by-digest", `{"projectName":"demo","digest":"d0"}`, done},
+			{"/stages-storage-cache/delete-stages-by-signature", `{"projectName":"demo","signature":"s0"}`, done},
 			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, cacheMiss},
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d1","stages":[{"digest":"d1","uniqueID":1}]}`, done},
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d2","stages":null}`, done},
@@ -91,6 +93,7 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			response := post(server, clientID+call.path, call.request)
 			gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK), call.path)
 			gomega.Expect(response.Header().Get("Content-Type")).To(gomega.Equal("text/plain; charset=utf-8"), call.path)
+			gomega.Expect(response.Result().ContentLength).To(gomega.BeElementOf(int64(-1), int64(len(call.response))), call.path)
 			gomega.Expect(response.Body.String()).To(gomega.Equal(call.response), call.path)
 
 			var decoded oldClientResponse
@@ -104,7 +107,14 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			return distributed_locker.NewOptimisticLockingStorageBasedBackend(optimistic_locking_store.NewInMemoryStore()), nil
 		})
 
-		response := post(server, "/new-client-id", `{}`)
+		response := post(server, "/health", `{"echo":"ping"}`)
+		gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK))
+		var health healthResponse
+		gomega.Expect(json.Unmarshal(response.Body.Bytes(), &health)).To(gomega.Succeed())
+		gomega.Expect(health.Status).To(gomega.Equal("OK"))
+		gomega.Expect(health.Echo).To(gomega.Equal("ping"))
+
+		response = post(server, "/new-client-id", `{}`)
 		gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK))
 		var newClientID NewClientIDResponse
 		gomega.Expect(json.Unmarshal(response.Body.Bytes(), &newClientID)).To(gomega.Succeed())
@@ -124,6 +134,10 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			clientID + "/stages-storage-cache/get-images",
 			clientID + "/stages-storage-cache/v1/get-stages-by-signature",
 			clientID + "/stages-storage-cache/get-stages-by-digest",
+			clientID + "/stages-storage-cache/v1/store-stages-by-signature",
+			clientID + "/stages-storage-cache/v1/delete-stages-by-signature",
+			clientID + "/stages-storage-cache/store-stages-by-digest",
+			clientID + "/stages-storage-cache/delete-stages-by-digest",
 			clientID + "/stages-storage-cache/v1/get-all-stages/",
 			clientID + "/stages-storage-cache/v1/get-all-stages/extra",
 			"/stages-storage-cache/v1/get-all-stages",
