@@ -54,7 +54,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/werf/common-go v0.0.0-20261217112537-812ca22caa45
-	github.com/werf/copy-recurse v0.3.2
+	github.com/werf/copy-recurse v0.3.3
 	github.com/werf/lockgate v0.2.2
 	github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52
 	github.com/werf/nelm/v2 v2.5.1-0.20261217004855-b7f52c22b801
