@@ -72,18 +72,21 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d1","stages":[{"digest":"d1","uniqueID":1}]}`, done},
 			{"/stages-storage-cache/v1/store-stages-by-digest", `{"projectName":"demo","digest":"d2","stages":null}`, done},
 			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, cacheMiss},
+			{"/stages-storage-cache/v1/get-stages-by-digest", `{"projectName":"demo","digest":"d2"}`, cacheMiss},
 			{"/stages-storage-cache/v1/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
 			{"/stages-storage-cache/v1/delete-stages-by-digest", `{"projectName":"demo","digest":"d1"}`, done},
 			{"/stages-storage-cache/v1/delete-all-stages", `{"projectName":"demo"}`, done},
 			{"/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s1","stages":[{"signature":"s1","uniqueID":1}]}`, done},
 			{"/stages-storage-cache/store-stages-by-signature", `{"projectName":"demo","signature":"s2","stages":null}`, done},
 			{"/stages-storage-cache/get-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, cacheMiss},
+			{"/stages-storage-cache/get-stages-by-signature", `{"projectName":"demo","signature":"s2"}`, cacheMiss},
 			{"/stages-storage-cache/get-all-stages", `{"projectName":"demo"}`, cacheMiss},
 			{"/stages-storage-cache/delete-stages-by-signature", `{"projectName":"demo","signature":"s1"}`, done},
 			{"/stages-storage-cache/delete-all-stages", `{"projectName":"demo"}`, done},
 		} {
 			response := post(server, clientID+call.path, call.request)
 			gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK), call.path)
+			gomega.Expect(response.Header().Get("Content-Type")).To(gomega.Equal("text/plain; charset=utf-8"), call.path)
 			gomega.Expect(response.Body.String()).To(gomega.Equal(call.response), call.path)
 
 			var decoded oldClientResponse
@@ -97,9 +100,19 @@ var _ = ginkgo.Describe("Stages storage cache API of werf 1.1 and 1.2 clients", 
 			return distributed_locker.NewOptimisticLockingStorageBasedBackend(optimistic_locking_store.NewInMemoryStore()), nil
 		})
 
-		response := post(server, clientID+"/locker/acquire", `{"lockName":"demo","opts":{"shared":false}}`)
+		response := post(server, "/new-client-id", `{}`)
 		gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK))
-		gomega.Expect(response.Body.String()).To(gomega.ContainSubstring(`"err":""`))
+		var newClientID NewClientIDResponse
+		gomega.Expect(json.Unmarshal(response.Body.Bytes(), &newClientID)).To(gomega.Succeed())
+		gomega.Expect(newClientID.ClientID).NotTo(gomega.BeEmpty())
+
+		response = post(server, clientID+"/locker/acquire", `{"lockName":"demo","opts":{"shared":false}}`)
+		gomega.Expect(response.Code).To(gomega.Equal(http.StatusOK))
+		var acquired distributed_locker.AcquireResponse
+		gomega.Expect(json.Unmarshal(response.Body.Bytes(), &acquired)).To(gomega.Succeed())
+		gomega.Expect(acquired.Err.Error).NotTo(gomega.HaveOccurred())
+		gomega.Expect(acquired.LockHandle.LockName).To(gomega.Equal("demo"))
+		gomega.Expect(acquired.LockHandle.UUID).NotTo(gomega.BeEmpty())
 
 		for _, path := range []string{
 			clientID + "/stages-storage-cache/v2/get-all-stages",
