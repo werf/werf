@@ -1261,9 +1261,10 @@ func (phase *BuildPhase) authoritativeContentTagDesc(ctx context.Context, img *i
 
 	primaryDesc, err := stagesStorage.GetStageDesc(ctx, phase.Conveyor.ProjectName(), *desc.StageID)
 	if storage.IsErrStageUnavailable(err) {
-		// The stage was selected by a cached tag listing and a cached description, which a cache
-		// repository that still has the stage keeps providing. Forget both, so that the stage is not
-		// selected again; nothing is written to the repository, which a check of built images must not do.
+		// The stage was selected by a tag listing and a cached description, which a cache repository
+		// that still has the stage keeps providing. Forget both, so that the stage is not selected again
+		// until it is published to the repository; nothing is written to the repository, which a check
+		// of built images must not do.
 		stageImageName := stagesStorage.ConstructStageImageName(phase.Conveyor.ProjectName(), desc.StageID.Digest, desc.StageID.CreationTs)
 		if deleteErr := imagePkg.CommonManifestCache.DeleteImageInfo(ctx, stagesStorage.String(), stageImageName); deleteErr != nil {
 			return nil, fmt.Errorf("delete stage %s description from local manifest cache: %w", desc.StageID.String(), deleteErr)

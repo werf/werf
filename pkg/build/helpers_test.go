@@ -37,10 +37,16 @@ import (
 	"github.com/werf/werf/v3/pkg/storage/synchronization/lock_manager"
 )
 
-func newFinalRepoBuildPhase(ctx context.Context) (*BuildPhase, *manager.StorageManager) {
+// newFinalRepoBuildPhase serves the primary repository and two more through in-memory registries.
+// A non-nil wrapPrimary wraps the handler of the primary one.
+func newFinalRepoBuildPhase(ctx context.Context, wrapPrimary func(http.Handler) http.Handler) (*BuildPhase, *manager.StorageManager) {
 	var storages []storage.StagesStorage
-	for range 3 {
-		server := httptest.NewServer(registry.New())
+	for i := range 3 {
+		handler := registry.New()
+		if i == 0 && wrapPrimary != nil {
+			handler = wrapPrimary(handler)
+		}
+		server := httptest.NewServer(handler)
 		ginkgo.DeferCleanup(server.Close)
 		address := strings.TrimPrefix(server.URL, "http://") + "/project"
 		client, err := docker_registry.NewDockerRegistry(ctx, address, docker_registry.DefaultImplementationName, docker_registry.DockerRegistryOptions{InsecureRegistry: true})

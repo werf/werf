@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,6 +89,11 @@ type RepoStagesStorage struct {
 	cleanupDisabled                bool
 	gitHistoryBasedCleanupDisabled bool
 	skipMetaCheck                  bool
+
+	// unavailableStageTags holds the tags of stages this process found listed but unavailable. They are
+	// left out of every tags listing, including one started before, until the stage is published again.
+	unavailableStageTagsMu sync.Mutex
+	unavailableStageTags   map[string]struct{}
 }
 
 type NewRepoStagesStorageOptions struct {
@@ -304,14 +310,50 @@ func (storage *RepoStagesStorage) RejectStage(ctx context.Context, projectName, 
 		return fmt.Errorf("unable to push rejected stage image record %s: %w", rejectedImageName, err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, rejectedImageName)
+	storage.addCachedTag(ctx, rejectedImageName)
 
 	logboek.Context(ctx).Info().LogF("Rejected stage by digest %s creation timestamp %d\n", digest, creationTs)
 	return nil
 }
 
 func (storage *RepoStagesStorage) ForgetStage(ctx context.Context, projectName, digest string, creationTs int64) {
-	docker_registry.DeleteCachedTag(ctx, storage.DockerRegistry, storage.ConstructStageImageName(projectName, digest, creationTs))
+	tag, _ := strings.CutPrefix(storage.ConstructStageImageName(projectName, digest, creationTs), storage.RepoAddress+":")
+
+	storage.unavailableStageTagsMu.Lock()
+	defer storage.unavailableStageTagsMu.Unlock()
+	if storage.unavailableStageTags == nil {
+		storage.unavailableStageTags = map[string]struct{}{}
+	}
+	storage.unavailableStageTags[tag] = struct{}{}
+
+	logboek.Context(ctx).Debug().LogF("Excluding unavailable stage tag %q from the tags listings of %q\n", tag, storage.RepoAddress)
+}
+
+// addCachedTag records a reference published to the repository in the cached tags listing and makes
+// a stage tag previously found unavailable listed again.
+func (storage *RepoStagesStorage) addCachedTag(ctx context.Context, reference string) {
+	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, reference)
+
+	if tag, ok := strings.CutPrefix(reference, storage.RepoAddress+":"); ok {
+		storage.unavailableStageTagsMu.Lock()
+		delete(storage.unavailableStageTags, tag)
+		storage.unavailableStageTagsMu.Unlock()
+	}
+}
+
+func (storage *RepoStagesStorage) withoutUnavailableStageTags(tags []string) []string {
+	storage.unavailableStageTagsMu.Lock()
+	defer storage.unavailableStageTagsMu.Unlock()
+
+	if len(storage.unavailableStageTags) == 0 {
+		return tags
+	}
+
+	// The listing may be the cached slice, so it is not modified in place.
+	return slices.DeleteFunc(slices.Clone(tags), func(tag string) bool {
+		_, ok := storage.unavailableStageTags[tag]
+		return ok
+	})
 }
 
 func (storage *RepoStagesStorage) CreateRepo(ctx context.Context) error {
@@ -459,7 +501,7 @@ func (storage *RepoStagesStorage) AddStageCustomTag(ctx context.Context, stageDe
 		return fmt.Errorf("unable to tag repo image %s as %q: %w", stageDesc.Info.Name, tag, err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, strings.Join([]string{stageDesc.Info.Repository, tag}, ":"))
+	storage.addCachedTag(ctx, strings.Join([]string{stageDesc.Info.Repository, tag}, ":"))
 
 	return nil
 }
@@ -494,7 +536,7 @@ func (storage *RepoStagesStorage) addStageCustomTagMetadata(ctx context.Context,
 		return fmt.Errorf("unable to push image %s: %w", fullImageName, err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, fullImageName)
+	storage.addCachedTag(ctx, fullImageName)
 
 	return nil
 }
@@ -584,7 +626,7 @@ func (storage *RepoStagesStorage) AddManagedImage(ctx context.Context, projectNa
 		return fmt.Errorf("unable to push image %s: %w", fullImageName, err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, fullImageName)
+	storage.addCachedTag(ctx, fullImageName)
 
 	return nil
 }
@@ -670,7 +712,7 @@ func (storage *RepoStagesStorage) StoreImage(ctx context.Context, img container_
 		return fmt.Errorf("unable to push image %q: %w", img.Name(), err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, img.Name())
+	storage.addCachedTag(ctx, img.Name())
 
 	return nil
 }
@@ -704,7 +746,7 @@ func (storage *RepoStagesStorage) PutImageMetadata(ctx context.Context, projectN
 		return fmt.Errorf("unable to push image %s: %w", fullImageName, err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, fullImageName)
+	storage.addCachedTag(ctx, fullImageName)
 
 	logboek.Context(ctx).Info().LogF("Put image %s commit %s stage ID %s\n", imageNameOrManagedImageName, commit, stageID)
 
@@ -1001,7 +1043,7 @@ func (storage *RepoStagesStorage) CopyFromStorage(ctx context.Context, src Stage
 	if err := storage.DockerRegistry.CopyImage(ctx, srcRef, dstRef, docker_registry.CopyImageOptions{}); err != nil {
 		return nil, fmt.Errorf("unable to copy image into registry: %w", err)
 	}
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, dstRef)
+	storage.addCachedTag(ctx, dstRef)
 
 	desc, err = storage.GetStageDesc(ctx, projectName, stageID)
 	if err != nil {
@@ -1090,7 +1132,7 @@ func (storage *RepoStagesStorage) Tags(ctx context.Context, reference string, op
 		}
 	}
 
-	return tags, nil
+	return storage.withoutUnavailableStageTags(tags), nil
 }
 
 func (storage *RepoStagesStorage) GetLastCleanupRecord(ctx context.Context, projectName string, opts ...Option) (*CleanupRecord, error) {
@@ -1176,7 +1218,7 @@ func (storage *RepoStagesStorage) PostLastCleanupRecord(ctx context.Context, pro
 		return fmt.Errorf("unable to push image %s: %w", fullImageName, err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, fullImageName)
+	storage.addCachedTag(ctx, fullImageName)
 
 	logboek.Context(ctx).Info().LogF("-- Posted new cleanup record for project %s\n", projectName)
 
@@ -1206,7 +1248,7 @@ func (storage *RepoStagesStorage) PostManifest(ctx context.Context, ref string, 
 		return fmt.Errorf("push manifest image %s: %w", ref, err)
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, ref)
+	storage.addCachedTag(ctx, ref)
 
 	return nil
 }
@@ -1236,7 +1278,7 @@ func (storage *RepoStagesStorage) MutateAndPushImage(ctx context.Context, src, d
 		return err
 	}
 
-	docker_registry.AddCachedTag(ctx, storage.DockerRegistry, dest)
+	storage.addCachedTag(ctx, dest)
 
 	return nil
 }

@@ -198,24 +198,3 @@ var _ = ginkgo.Describe("AddCachedTag concurrent with a tags listing", func() {
 		gomega.Expect(cachedEntry(r, repo).tags).To(gomega.ConsistOf("stage-a", "stage-b"))
 	})
 })
-
-var _ = ginkgo.Describe("DeleteCachedTag", func() {
-	const repo = "registry.example/project"
-
-	ginkgo.It("drops a listed and a published tag from the cached listing without listing again", func(ctx ginkgo.SpecContext) {
-		inner := newListingRegistryStub("stage-a", "stage-b")
-		r := newCachedRegistryStub(inner)
-
-		_, err := r.Tags(ctx, repo)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		AddCachedTag(ctx, r, repo+":stage-c")
-
-		DeleteCachedTag(ctx, r, repo+":stage-b")
-		DeleteCachedTag(ctx, r, repo+":stage-c")
-
-		tags, err := r.Tags(ctx, repo, WithCachedTags())
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(tags).To(gomega.Equal([]string{"stage-a"}))
-		gomega.Expect(inner.callCount()).To(gomega.Equal(1))
-	})
-})
