@@ -19,7 +19,7 @@ const (
 	harborRepositoryNotFoundErrPrefix = "harbor repository not found: "
 )
 
-var harborPatterns = []string{"^harbor\\..*", "demo\\.goharbor\\.io"}
+var harborPatterns = []string{"^harbor\\..*", "^demo\\.goharbor\\.io(:[0-9]+)?$"}
 
 type HarborRepositoryNotFoundError apiError
 

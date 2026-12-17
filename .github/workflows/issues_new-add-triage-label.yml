@@ -5,6 +5,9 @@ on:
       - reopened
       - opened
 
+permissions:
+  contents: read
+
 jobs:
   label_issues:
     runs-on: ubuntu-22.04

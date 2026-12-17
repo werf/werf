@@ -48,7 +48,6 @@ buildah-test
 /build
 /dist
 /node_modules/
-/.github/actions/get-commit-message/node_modules/
 .task
 /playground/s3_registry/data
 
