@@ -112,7 +112,7 @@ The configuration of a typical project in this case might look like this:
 {% tree_file_viewer 'examples/includes/app' default_file='werf-includes.yaml' %}
 
 * Source with common configuration:
-{% tree_file_viewer 'examples/includes/werf-common' default_file='.werf/cleanup.tpl' %}
+{% tree_file_viewer 'examples/includes/werf-common' default_file='.werf/cleanup.tmpl' %}
 
 * Source with configuration specific to your project type:
 {% tree_file_viewer 'examples/includes/common_js' default_file='backend.Dockerfile' %}
