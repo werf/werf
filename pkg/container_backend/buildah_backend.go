@@ -527,7 +527,12 @@ func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, con
 				return fmt.Errorf("error getting UID/GID: %w", err)
 			}
 
-			copyRec, err := copyrec.New(absFrom, absTo, dependencyImportCopyOptions(absFrom, imp.IncludePaths, imp.ExcludePaths, uid, gid))
+			copyOpts := dependencyImportCopyOptions(absFrom, imp.IncludePaths, imp.ExcludePaths, uid, gid)
+			// An image symlink to a directory on the way of an imported path is kept and resolved inside
+			// the container root, and nothing is written outside of it.
+			copyOpts.DestRoot = container.RootMount
+
+			copyRec, err := copyrec.New(absFrom, absTo, copyOpts)
 			if err != nil {
 				return fmt.Errorf("error creating recursive copy command: %w", err)
 			}
