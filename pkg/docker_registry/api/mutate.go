@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -144,8 +147,9 @@ func mutateImage(ctx context.Context, image v1.Image, dest name.Reference, isDes
 		}
 	}
 
-	if manifest.Subject != nil {
-		image = mutate.Subject(image, *manifest.Subject).(v1.Image)
+	image, err = restoreManifestMetadata(image, manifest)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	digest, err := image.Digest()
@@ -289,6 +293,69 @@ func convertImageToOCI(image v1.Image) (v1.Image, error) {
 	ociImage = mutate.Annotations(ociImage, manifest.Annotations).(v1.Image)
 
 	return ociImage, nil
+}
+
+// restoreManifestMetadata reattaches the artifact type, subject and config descriptor metadata
+// of the source manifest, which a rebuilt image does not keep.
+func restoreManifestMetadata(image v1.Image, source *v1.Manifest) (v1.Image, error) {
+	final, err := image.Manifest()
+	if err != nil {
+		return nil, fmt.Errorf("read image manifest: %w", err)
+	}
+
+	lost := source.ArtifactType != final.ArtifactType ||
+		!reflect.DeepEqual(source.Subject, final.Subject) ||
+		!reflect.DeepEqual(source.Config.Annotations, final.Config.Annotations) ||
+		!reflect.DeepEqual(source.Config.URLs, final.Config.URLs) ||
+		(source.Config.Data != nil && final.Config.Data == nil)
+	if !lost {
+		return image, nil
+	}
+
+	rawConfig, err := image.RawConfigFile()
+	if err != nil {
+		return nil, fmt.Errorf("read raw config file: %w", err)
+	}
+
+	manifest := *final
+	manifest.ArtifactType = source.ArtifactType
+	manifest.Subject = source.Subject
+	manifest.Config.Annotations = source.Config.Annotations
+	manifest.Config.URLs = source.Config.URLs
+	if source.Config.Data != nil {
+		manifest.Config.Data = rawConfig
+	}
+
+	raw, err := json.Marshal(&manifest)
+	if err != nil {
+		return nil, fmt.Errorf("marshal image manifest: %w", err)
+	}
+
+	return &manifestOverrideImage{Image: image, raw: raw, manifest: &manifest}, nil
+}
+
+// manifestOverrideImage serves a raw manifest that carries fields the wrapped image does not.
+type manifestOverrideImage struct {
+	v1.Image
+	raw      []byte
+	manifest *v1.Manifest
+}
+
+func (i *manifestOverrideImage) RawManifest() ([]byte, error) {
+	return i.raw, nil
+}
+
+func (i *manifestOverrideImage) Manifest() (*v1.Manifest, error) {
+	return i.manifest, nil
+}
+
+func (i *manifestOverrideImage) Size() (int64, error) {
+	return int64(len(i.raw)), nil
+}
+
+func (i *manifestOverrideImage) Digest() (v1.Hash, error) {
+	hash, _, err := v1.SHA256(bytes.NewReader(i.raw))
+	return hash, err
 }
 
 func ociLayerMediaType(mediaType types.MediaType) types.MediaType {

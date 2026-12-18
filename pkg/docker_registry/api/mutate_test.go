@@ -328,3 +328,99 @@ var _ = It("mutateIndex rejects manifest annotations", func() {
 	)
 	Expect(err).To(MatchError(ContainSubstring("not supported for image indexes")))
 })
+
+// manifestMetadataImage reports manifest fields that a rebuilt image does not keep.
+type manifestMetadataImage struct {
+	v1.Image
+	artifactType      string
+	subject           *v1.Descriptor
+	configAnnotations map[string]string
+	configURLs        []string
+	configData        []byte
+}
+
+func (i manifestMetadataImage) Manifest() (*v1.Manifest, error) {
+	manifest, err := i.Image.Manifest()
+	if err != nil {
+		return nil, err
+	}
+	manifest.ArtifactType = i.artifactType
+	manifest.Subject = i.subject
+	manifest.Config.Annotations = i.configAnnotations
+	manifest.Config.URLs = i.configURLs
+	manifest.Config.Data = i.configData
+	return manifest, nil
+}
+
+var _ = It("mutateImage keeps the metadata of a mixed OCI manifest with a Docker layer", func() {
+	dockerSource, err := random.Image(64, 2)
+	Expect(err).NotTo(HaveOccurred())
+	layers, err := dockerSource.Layers()
+	Expect(err).NotTo(HaveOccurred())
+	cf, err := dockerSource.ConfigFile()
+	Expect(err).NotTo(HaveOccurred())
+
+	source, err := mutate.Append(empty.Image,
+		mutate.Addendum{
+			Layer:       layers[0],
+			MediaType:   types.DockerLayer,
+			URLs:        []string{"https://example.com/layer"},
+			Annotations: map[string]string{"com.example.layer": "keep"},
+		},
+		mutate.Addendum{Layer: layers[1], MediaType: types.OCILayer},
+	)
+	Expect(err).NotTo(HaveOccurred())
+	source, err = mutate.ConfigFile(source, cf)
+	Expect(err).NotTo(HaveOccurred())
+	source = mutate.MediaType(source, types.OCIManifestSchema1)
+	source = mutate.ConfigMediaType(source, types.OCIConfigJSON)
+	rawConfig, err := source.RawConfigFile()
+	Expect(err).NotTo(HaveOccurred())
+
+	subject := v1.Descriptor{MediaType: types.OCIManifestSchema1, Size: 1, Digest: v1.Hash{Algorithm: "sha256", Hex: strings.Repeat("b", 64)}}
+	const artifactType = "application/vnd.example.artifact.v1"
+	withMetadata := manifestMetadataImage{
+		Image:             source,
+		artifactType:      artifactType,
+		subject:           &subject,
+		configAnnotations: map[string]string{"com.example.config": "keep"},
+		configURLs:        []string{"https://example.com/config"},
+		configData:        rawConfig,
+	}
+
+	sourceManifest, err := withMetadata.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(sourceManifest.Layers).To(HaveLen(2))
+	Expect(sourceManifest.Layers[0].MediaType).To(Equal(types.DockerLayer))
+
+	dest, err := name.NewTag("registry.example.com/repo:tag")
+	Expect(err).NotTo(HaveOccurred())
+
+	mutated, _, err := mutateImage(context.Background(), withMetadata, dest, false,
+		WithManifestAnnotationsFunc(func(_ context.Context, _ *v1.Manifest) (map[string]string, error) {
+			return map[string]string{"add": "value"}, nil
+		}),
+	)
+	Expect(err).NotTo(HaveOccurred())
+
+	manifest, err := mutated.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(manifest.MediaType).To(Equal(types.OCIManifestSchema1))
+	Expect(manifest.Config.MediaType).To(Equal(types.OCIConfigJSON))
+	Expect(manifest.ArtifactType).To(Equal(artifactType))
+	Expect(manifest.Subject).To(Equal(&subject))
+	Expect(manifest.Annotations).To(Equal(map[string]string{"add": "value"}))
+	Expect(manifest.Config.Annotations).To(Equal(map[string]string{"com.example.config": "keep"}))
+	Expect(manifest.Config.URLs).To(Equal([]string{"https://example.com/config"}))
+	Expect(manifest.Config.Data).To(Equal(rawConfig))
+	Expect(manifest.Config.Digest).To(Equal(sourceManifest.Config.Digest))
+	Expect(manifest.Config.Size).To(Equal(sourceManifest.Config.Size))
+
+	Expect(manifest.Layers).To(HaveLen(2))
+	Expect(manifest.Layers[0].MediaType).To(Equal(types.OCILayer))
+	Expect(manifest.Layers[0].Digest).To(Equal(sourceManifest.Layers[0].Digest))
+	Expect(manifest.Layers[0].URLs).To(Equal([]string{"https://example.com/layer"}))
+	Expect(manifest.Layers[0].Annotations).To(Equal(map[string]string{"com.example.layer": "keep"}))
+	Expect(manifest.Layers[1].MediaType).To(Equal(types.OCILayer))
+	Expect(manifest.Layers[1].Digest).To(Equal(sourceManifest.Layers[1].Digest))
+})
