@@ -24,6 +24,7 @@ var _ = Describe("Dependencies of images reused from a secondary repo", Label("e
 
 		devRepo := suite_init.TestRepo(SuiteData.ProjectName)
 		prodRepo := suite_init.TestRepo(SuiteData.ProjectName + "-prod")
+		SuiteData.CleanupRepositories = append(SuiteData.CleanupRepositories, prodRepo)
 
 		By("building into the dev repo")
 		_, devReport := project.BuildWithReport(ctx, SuiteData.GetBuildReportPath("dev.json"), nil)

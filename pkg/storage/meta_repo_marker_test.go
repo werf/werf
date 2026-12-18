@@ -43,6 +43,7 @@ var markerUnguardedMethods = []string{
 	"ExportStage",
 	"FetchImage",
 	"FilterStageDescSetAndProcessRelatedData",
+	"ForgetStage",
 	"GetAllAndGroupImageMetadataByImageName",
 	"GetClientIDRecords",
 	"GetSyncServerRecords",

@@ -95,8 +95,6 @@ func (p *recordingPhase) Report() *ImagesReport { return nil }
 
 var _ = Describe("Build output", func() {
 	DescribeTable("controls skipped-image visibility", func(parallelBuild bool, acceptedLevel level.Level, skippedLog string, skippedMentions int) {
-		Expect(werf.Init(GinkgoT().TempDir(), "")).To(Succeed())
-
 		base := &image.Image{Name: "base", TargetPlatform: "linux/amd64", Skipped: true}
 		base.ForceTargetPlatformLogging = true
 		app := &image.Image{Name: "app", TargetPlatform: "linux/amd64", IsFinal: true}
@@ -140,8 +138,6 @@ var _ = Describe("Build output", func() {
 
 	DescribeTable("controls reused non-final image visibility",
 		func(acceptedLevel level.Level, anchorReused bool, baseMentions int, baseProgress, appProgress string) {
-			Expect(werf.Init(GinkgoT().TempDir(), "")).To(Succeed())
-
 			base := &image.Image{Name: "base", TargetPlatform: "linux/amd64", AnchorReused: anchorReused}
 			base.ForceTargetPlatformLogging = true
 			app := &image.Image{Name: "app", TargetPlatform: "linux/amd64", IsFinal: true, Requested: true}

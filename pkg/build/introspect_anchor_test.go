@@ -7,15 +7,10 @@ import (
 	"github.com/werf/werf/v3/pkg/build/image"
 	"github.com/werf/werf/v3/pkg/build/stage"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
-	"github.com/werf/werf/v3/pkg/werf"
 )
 
 var _ = ginkgo.Describe("Introspecting a stage of an image reused by its content anchor", func() {
 	var record *introspectPipelineRecord
-
-	ginkgo.BeforeEach(func() {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
-	})
 
 	newPhase := func(targets ...IntrospectTarget) (*BuildPhase, *image.Image) {
 		record = &introspectPipelineRecord{}
