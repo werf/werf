@@ -466,6 +466,20 @@
         },
         "config": {
           "$ref": "#/definitions/imageSpecConfig"
+        },
+        "manifest": {
+          "description": "OCI image manifest settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "annotations": {
+              "description": "OCI annotations of the published image manifest. For multi-platform images they are also set on the image index. Values must be quoted strings.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

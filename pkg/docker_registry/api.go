@@ -746,7 +746,12 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 
 	var ii v1.ImageIndex
 	ii = empty.Index
-	ii = mutate.IndexMediaType(ii, types.DockerManifestList)
+	if len(opts.Annotations) > 0 {
+		ii = mutate.IndexMediaType(ii, types.OCIImageIndex)
+		ii = mutate.Annotations(ii, opts.Annotations).(v1.ImageIndex)
+	} else {
+		ii = mutate.IndexMediaType(ii, types.DockerManifestList)
+	}
 
 	adds := make([]mutate.IndexAddendum, 0, len(opts.Manifests))
 
@@ -791,6 +796,10 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 			return fmt.Errorf("unable to create image descriptor of %q: %w", info.Name, err)
 		}
 		newdesc.Platform = cf.Platform()
+		if len(opts.Annotations) > 0 {
+			// An annotated index entry must not repeat the child manifest annotations.
+			newdesc.Annotations = nil
+		}
 
 		adds = append(adds, mutate.IndexAddendum{
 			Add:        img,

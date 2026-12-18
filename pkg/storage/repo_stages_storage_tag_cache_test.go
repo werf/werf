@@ -61,7 +61,7 @@ var _ = ginkgo.Describe("RepoStagesStorage published stage tags", func() {
 
 		destinationReference := storage.ConstructStageImageName("", stageID.Digest, stageID.CreationTs)
 		stageImage := container_backend.NewLegacyStageImage(nil, destinationReference, storage.ContainerBackend, "")
-		gomega.Expect(storage.MutateAndPushImage(ctx, sourceReference, destinationReference, image.SpecConfig{}, stageImage)).To(gomega.Succeed())
+		gomega.Expect(storage.MutateAndPushImage(ctx, sourceReference, destinationReference, image.SpecConfig{}, stageImage, MutateAndPushImageOptions{})).To(gomega.Succeed())
 
 		gomega.Expect(cachedStageIDs(ctx, storage)).To(gomega.Equal([]string{stageID.String()}))
 		gomega.Expect(tagsListRequests.Load()).To(gomega.Equal(int32(1)))
@@ -93,7 +93,7 @@ var _ = ginkgo.Describe("RepoStagesStorage published stage tags", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		stageImage := container_backend.NewLegacyStageImage(nil, destinationReference, storage.ContainerBackend, "")
-		err = storage.MutateAndPushImage(ctx, fmt.Sprintf("%s:missing", storage.RepoAddress), destinationReference, image.SpecConfig{}, stageImage)
+		err = storage.MutateAndPushImage(ctx, fmt.Sprintf("%s:missing", storage.RepoAddress), destinationReference, image.SpecConfig{}, stageImage, MutateAndPushImageOptions{})
 		gomega.Expect(err).To(gomega.HaveOccurred())
 
 		gomega.Expect(cachedStageIDs(ctx, storage)).To(gomega.BeEmpty())
@@ -234,7 +234,7 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 			// Another repository, so that the source is not in the listings.
 			source := strings.TrimSuffix(storage.RepoAddress, "/werf") + "/source:latest"
 			pushRandomImage(source)
-			return storage.MutateAndPushImage(ctx, source, reference, image.SpecConfig{}, container_backend.NewLegacyStageImage(nil, reference, storage.ContainerBackend, ""))
+			return storage.MutateAndPushImage(ctx, source, reference, image.SpecConfig{}, container_backend.NewLegacyStageImage(nil, reference, storage.ContainerBackend, ""), MutateAndPushImageOptions{})
 		}),
 		ginkgo.Entry("by posting its manifest", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
 			return storage.PostManifest(ctx, reference, container_backend.PostManifestOpts{})
