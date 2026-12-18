@@ -57,7 +57,7 @@ require (
 	github.com/werf/copy-recurse v0.3.3
 	github.com/werf/lockgate v0.2.2
 	github.com/werf/logboek v0.7.2-0.20261216134357-920e1fa76f52
-	github.com/werf/nelm/v2 v2.5.1-0.20261217004855-b7f52c22b801
+	github.com/werf/nelm/v2 v2.5.1-0.20261218082314-afb4fda0ac29
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
