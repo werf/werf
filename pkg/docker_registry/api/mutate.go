@@ -303,28 +303,37 @@ func restoreManifestMetadata(image v1.Image, source *v1.Manifest) (v1.Image, err
 		return nil, fmt.Errorf("read image manifest: %w", err)
 	}
 
-	lost := source.ArtifactType != final.ArtifactType ||
-		!reflect.DeepEqual(source.Subject, final.Subject) ||
-		!reflect.DeepEqual(source.Config.Annotations, final.Config.Annotations) ||
-		!reflect.DeepEqual(source.Config.URLs, final.Config.URLs) ||
-		(source.Config.Data != nil && final.Config.Data == nil)
-	if !lost {
-		return image, nil
-	}
-
 	rawConfig, err := image.RawConfigFile()
 	if err != nil {
 		return nil, fmt.Errorf("read raw config file: %w", err)
+	}
+
+	// config URLs point at the source config blob, so they are kept only for the same digest.
+	configUnchanged := source.Config.Digest == final.Config.Digest
+	var urls []string
+	if configUnchanged {
+		urls = source.Config.URLs
+	}
+	data := final.Config.Data
+	if source.Config.Data != nil {
+		data = rawConfig
+	}
+
+	lost := source.ArtifactType != final.ArtifactType ||
+		!reflect.DeepEqual(source.Subject, final.Subject) ||
+		!reflect.DeepEqual(source.Config.Annotations, final.Config.Annotations) ||
+		!reflect.DeepEqual(urls, final.Config.URLs) ||
+		!bytes.Equal(data, final.Config.Data)
+	if !lost {
+		return image, nil
 	}
 
 	manifest := *final
 	manifest.ArtifactType = source.ArtifactType
 	manifest.Subject = source.Subject
 	manifest.Config.Annotations = source.Config.Annotations
-	manifest.Config.URLs = source.Config.URLs
-	if source.Config.Data != nil {
-		manifest.Config.Data = rawConfig
-	}
+	manifest.Config.URLs = urls
+	manifest.Config.Data = data
 
 	raw, err := json.Marshal(&manifest)
 	if err != nil {

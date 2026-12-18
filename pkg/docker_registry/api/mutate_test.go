@@ -424,3 +424,73 @@ var _ = It("mutateImage keeps the metadata of a mixed OCI manifest with a Docker
 	Expect(manifest.Layers[1].MediaType).To(Equal(types.OCILayer))
 	Expect(manifest.Layers[1].Digest).To(Equal(sourceManifest.Layers[1].Digest))
 })
+
+var _ = DescribeTable("mutateImage keeps config URLs only while the config digest is unchanged",
+	func(changeConfig, expectURLs bool) {
+		dockerSource, err := random.Image(64, 1)
+		Expect(err).NotTo(HaveOccurred())
+		layers, err := dockerSource.Layers()
+		Expect(err).NotTo(HaveOccurred())
+		cf, err := dockerSource.ConfigFile()
+		Expect(err).NotTo(HaveOccurred())
+
+		source, err := mutate.Append(empty.Image, mutate.Addendum{Layer: layers[0], MediaType: types.OCILayer})
+		Expect(err).NotTo(HaveOccurred())
+		source, err = mutate.ConfigFile(source, cf)
+		Expect(err).NotTo(HaveOccurred())
+		source = mutate.MediaType(source, types.OCIManifestSchema1)
+		source = mutate.ConfigMediaType(source, types.OCIConfigJSON)
+		rawConfig, err := source.RawConfigFile()
+		Expect(err).NotTo(HaveOccurred())
+
+		withURLs := manifestMetadataImage{
+			Image:      source,
+			configURLs: []string{"https://example.com/old-config"},
+			configData: rawConfig,
+		}
+		sourceManifest, err := withURLs.Manifest()
+		Expect(err).NotTo(HaveOccurred())
+
+		dest, err := name.NewTag("registry.example.com/repo:tag")
+		Expect(err).NotTo(HaveOccurred())
+
+		opts := []MutateOption{
+			WithManifestAnnotationsFunc(func(_ context.Context, _ *v1.Manifest) (map[string]string, error) {
+				return map[string]string{"add": "value"}, nil
+			}),
+		}
+		if changeConfig {
+			opts = append(opts, WithConfigMutation(func(_ context.Context, config v1.Config) (v1.Config, error) {
+				config.Labels = map[string]string{"com.example.changed": "yes"}
+				return config, nil
+			}))
+		}
+
+		mutated, _, err := mutateImage(context.Background(), withURLs, dest, false, opts...)
+		Expect(err).NotTo(HaveOccurred())
+
+		manifest, err := mutated.Manifest()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(manifest.Annotations).To(Equal(map[string]string{"add": "value"}))
+
+		if !expectURLs {
+			Expect(manifest.Config.Digest).NotTo(Equal(sourceManifest.Config.Digest))
+			Expect(manifest.Config.URLs).To(BeEmpty())
+
+			configName, err := mutated.ConfigName()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(manifest.Config.Digest).To(Equal(configName))
+
+			newRawConfig, err := mutated.RawConfigFile()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(manifest.Config.Data).To(Equal(newRawConfig))
+			Expect(manifest.Config.Size).To(Equal(int64(len(newRawConfig))))
+			return
+		}
+
+		Expect(manifest.Config.Digest).To(Equal(sourceManifest.Config.Digest))
+		Expect(manifest.Config.URLs).To(Equal([]string{"https://example.com/old-config"}))
+	},
+	Entry("annotation only keeps the config URLs", false, true),
+	Entry("config and annotation change drops the old config URLs and carries the new config", true, false),
+)
