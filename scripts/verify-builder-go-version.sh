@@ -11,27 +11,25 @@ cd "$script_dir/.."
 # (go mod tidy drops an equal one).
 want=$(awk '{sub(/\/\/.*/, "")} $1 == "toolchain" && $2 != "default" {t = $2; sub(/^go/, "", t)} $1 == "go" {g = $2} END {print (t != "" ? t : g)}' go.mod)
 # The Go versions of the base images of all stages ("go<version>"), or the images that are
-# neither golang:<version> nor an earlier stage ("?<image>"). Like Docker, skip comment and
-# empty lines, join lines ending with a backslash and skip FROM flags such as --platform.
+# neither golang:<version> nor an earlier stage ("?<image>"). This reads lines, not the whole
+# Dockerfile syntax: a FROM continued on the next line fails the check.
 dockerfile=$(awk '
-  /^[ \t]*(#|$)/ {next}
-  sub(/\\[ \t]*$/, "") {line = line $0 " "; next}
-  {$0 = line $0; line = ""}
   toupper($1) == "FROM" {
     for (i = 2; $i ~ /^--/; i++);
     image = $i; sub(/^(docker\.io\/)?(library\/)?/, "", image)
     if (image ~ /^golang:/) {v = substr(image, 8); sub(/[-@].*/, "", v); print "go" v}
-    else if (!(tolower(image) in stages)) print "?" image
+    else if (!(tolower($i) in stages)) print "?" $i
     if (tolower($(i + 1)) == "as") stages[tolower($(i + 2))] = 1
   }' scripts/werf-builder/Dockerfile | sort -u | paste -sd' ' -)
-image=$(awk '/^docker_image:/ {print $2}' trdl.yaml | tr -d "\"'")
+# The value may be in quotes and have a comment after it.
+image=$(sed -nE "s/^docker_image:[[:space:]]+([\"']?)([^\"'[:space:]]+)\1([[:space:]]+#.*)?[[:space:]]*$/\2/p" trdl.yaml)
 
 if [[ -z $want ]]; then
   echo "go.mod has no go directive." >&2
   exit 1
 fi
 if [[ -z $dockerfile || $dockerfile == *'?'* ]]; then
-  echo "Base images of scripts/werf-builder/Dockerfile must be golang:<version> images or earlier stages, got '$dockerfile'." >&2
+  echo "Every FROM in scripts/werf-builder/Dockerfile must name a golang:<version> image or an earlier stage on one line, got '$dockerfile'." >&2
   exit 1
 fi
 if [[ $image != *@sha256:* ]]; then
