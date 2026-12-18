@@ -234,7 +234,7 @@ var _ = ginkgo.Describe("RepoStagesStorage unavailable stage tags", func() {
 			// Another repository, so that the source is not in the listings.
 			source := strings.TrimSuffix(storage.RepoAddress, "/werf") + "/source:latest"
 			pushRandomImage(source)
-			return storage.MutateAndPushImage(ctx, source, reference, image.SpecConfig{}, container_backend.NewLegacyStageImage(nil, reference, storage.ContainerBackend, ""))
+			return storage.MutateAndPushImage(ctx, source, reference, image.SpecConfig{}, container_backend.NewLegacyStageImage(nil, reference, storage.ContainerBackend, ""), MutateAndPushImageOptions{})
 		}),
 		ginkgo.Entry("by posting its manifest", func(ctx context.Context, storage *RepoStagesStorage, reference string) error {
 			return storage.PostManifest(ctx, reference, container_backend.PostManifestOpts{})
