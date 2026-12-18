@@ -144,6 +144,10 @@ func mutateImage(ctx context.Context, image v1.Image, dest name.Reference, isDes
 		}
 	}
 
+	if manifest.Subject != nil {
+		image = mutate.Subject(image, *manifest.Subject).(v1.Image)
+	}
+
 	digest, err := image.Digest()
 	if err != nil {
 		return nil, nil, fmt.Errorf("unable to get new image digest: %w", err)
@@ -155,6 +159,10 @@ func mutateImage(ctx context.Context, image v1.Image, dest name.Reference, isDes
 }
 
 func mutateIndex(ctx context.Context, index v1.ImageIndex, dest name.Reference, isDestRefByDigest bool, opts ...MutateOption) (v1.ImageIndex, name.Reference, error) {
+	if applyMutateOptions(opts...).mutateManifestAnnotationsFunc != nil {
+		return nil, nil, fmt.Errorf("manifest annotations are not supported for image indexes")
+	}
+
 	indexManifest, err := index.IndexManifest()
 	if err != nil {
 		return nil, nil, fmt.Errorf("getting image index manifest: %w", err)
@@ -252,11 +260,14 @@ func convertImageToOCI(image v1.Image) (v1.Image, error) {
 		mediaType := manifest.Layers[i].MediaType
 		ociMediaType := ociLayerMediaType(mediaType)
 		layersChanged = layersChanged || ociMediaType != mediaType
-		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: ociMediaType})
+		addenda = append(addenda, mutate.Addendum{Layer: layer, MediaType: ociMediaType, URLs: manifest.Layers[i].URLs, Annotations: manifest.Layers[i].Annotations})
 	}
 
 	if manifest.MediaType == types.OCIManifestSchema1 && !layersChanged {
-		return image, nil
+		if manifest.Config.MediaType == types.OCIConfigJSON {
+			return image, nil
+		}
+		return mutate.ConfigMediaType(image, types.OCIConfigJSON), nil
 	}
 
 	cf, err := image.ConfigFile()
@@ -275,7 +286,9 @@ func convertImageToOCI(image v1.Image) (v1.Image, error) {
 	ociImage = mutate.MediaType(ociImage, types.OCIManifestSchema1)
 	ociImage = mutate.ConfigMediaType(ociImage, types.OCIConfigJSON)
 
-	return mutate.Annotations(ociImage, manifest.Annotations).(v1.Image), nil
+	ociImage = mutate.Annotations(ociImage, manifest.Annotations).(v1.Image)
+
+	return ociImage, nil
 }
 
 func ociLayerMediaType(mediaType types.MediaType) types.MediaType {
