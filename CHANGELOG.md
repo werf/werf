@@ -1,5 +1,35 @@
 # Changelog
 
+## [3.16.0](https://github.com/werf/werf/compare/v3.15.0...v3.16.0) (2026-12-18)
+
+
+### Features
+
+* **bundle:** let Helm, Argo CD and Flux get image values of bundles ([#8236](https://github.com/werf/werf/issues/8236)) ([d3e0211](https://github.com/werf/werf/commit/d3e021117baf82afac7dd3e0c746b607c71d094d))
+* **deploy:** deploy releases whose stored revision exceeds 1 MiB ([#8241](https://github.com/werf/werf/issues/8241)) ([ce651cb](https://github.com/werf/werf/commit/ce651cb2eaaa434ee0e5465e63888b33b338acef))
+* **deploy:** plan lists resources without a significant diff together under "Other changes" ([#8234](https://github.com/werf/werf/issues/8234)) ([5b43d15](https://github.com/werf/werf/commit/5b43d15d972ba230203b72827ded680e969ddc4a))
+
+
+### Bug Fixes
+
+* **build, buildah:** keep git owner/group on paths behind image symlinks ([#8265](https://github.com/werf/werf/issues/8265)) ([4998666](https://github.com/werf/werf/commit/49986663c3ba8173442f71b200df68e21b75f6af))
+* **build, buildah:** keep image symlinks to directories in import paths ([#8284](https://github.com/werf/werf/issues/8284)) ([90821c3](https://github.com/werf/werf/commit/90821c3f6c6dae95db6c04c35690971aa7e5d4a7))
+* **build, buildah:** replace image symlinks at file import destinations ([#8273](https://github.com/werf/werf/issues/8273)) ([d426ad7](https://github.com/werf/werf/commit/d426ad7e3f3168fa754528ee151ef957ca80b84a))
+* **build, buildah:** stop file mappings deleting image symlink targets ([#8271](https://github.com/werf/werf/issues/8271)) ([dda8dfa](https://github.com/werf/werf/commit/dda8dfa45be114a31db6d2e9e02e7ec51bd1cb8b))
+* **build, buildah:** stop git files escaping the container root on build ([#8260](https://github.com/werf/werf/issues/8260)) ([06723d6](https://github.com/werf/werf/commit/06723d667523a0ab6a126d6096c00622074438f8))
+* **build, deploy:** avoid long delays after losing a lock ([#8283](https://github.com/werf/werf/issues/8283)) ([e575506](https://github.com/werf/werf/commit/e5755060b52a02725b48dfd3623ce1ed799c16da))
+* **build, deploy:** keep stage and release locks exclusive ([#8275](https://github.com/werf/werf/issues/8275)) ([c5e8998](https://github.com/werf/werf/commit/c5e8998d5e8df1a2642dfbfc2e420a78df3ea74c))
+* **build, stapel:** bake image digests of --repo, not of --secondary-repo ([#8253](https://github.com/werf/werf/issues/8253)) ([190057d](https://github.com/werf/werf/commit/190057d73c125b661ea460517e01fe3e9b41d7b3))
+* **build, stapel:** protect stapel dependency images from cleanup ([#8254](https://github.com/werf/werf/issues/8254)) ([5210132](https://github.com/werf/werf/commit/521013276a9b74a750561e6a47068f12c97a5c4c))
+* **build:** apply imageSpec to staged Dockerfile images ([#8230](https://github.com/werf/werf/issues/8230)) ([e446758](https://github.com/werf/werf/commit/e446758de9423f68896c5830b1e9f119468ca82f))
+* **build:** detect Harbor demo registry by its exact host ([#8274](https://github.com/werf/werf/issues/8274)) ([991bd81](https://github.com/werf/werf/commit/991bd8128bd1c0481ab28311b1fb7b8f001d5608))
+* **build:** stop reselecting a stage lost from --repo but kept in --cache-repo ([#8272](https://github.com/werf/werf/issues/8272)) ([b597b47](https://github.com/werf/werf/commit/b597b47c7b0973188b7d0fe563dca9f3384b4a62))
+* **deploy, bundle:** limit OCI tag listing and reject local token realms ([#8277](https://github.com/werf/werf/issues/8277)) ([989e758](https://github.com/werf/werf/commit/989e758507d576e256677097a67fd317b4fc76cd))
+* **deploy:** correct the message about a lost release lock ([#8288](https://github.com/werf/werf/issues/8288)) ([bc5066a](https://github.com/werf/werf/commit/bc5066a49a6e556ecf8551cb655eb946be23506e))
+* **deploy:** dependency condition ignores export-values from values.yaml of the charts ([#8238](https://github.com/werf/werf/issues/8238)) ([db274a9](https://github.com/werf/werf/commit/db274a9f194c86f4e00f9f0011a93eb38a422111))
+* **deploy:** don't fail on missing apply managed fields entry in dry-run result (werf/nelm[#837](https://github.com/werf/werf/issues/837)) ([5b43d15](https://github.com/werf/werf/commit/5b43d15d972ba230203b72827ded680e969ddc4a))
+* **deploy:** secret-values.yaml of a nested subchart doesn't override its values.yaml ([#8237](https://github.com/werf/werf/issues/8237)) ([718bd90](https://github.com/werf/werf/commit/718bd90faf98bb70a1248aa5f23333e7d0578085))
+
 ## [3.15.0](https://github.com/werf/werf/compare/v3.14.0...v3.15.0) (2026-12-04)
 
 
