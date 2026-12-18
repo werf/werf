@@ -10,19 +10,21 @@ cd "$script_dir/.."
 # Without a toolchain directive (or with "toolchain default") the go directive names the toolchain
 # (go mod tidy drops an equal one).
 want=$(awk '{sub(/\/\/.*/, "")} $1 == "toolchain" && $2 != "default" {t = $2; sub(/^go/, "", t)} $1 == "go" {g = $2} END {print (t != "" ? t : g)}' go.mod)
-# The Go versions of the base images of all stages ("go<version>"), or the images that are
-# neither golang:<version> nor an earlier stage ("?<image>"). This reads lines, not the whole
-# Dockerfile syntax: a FROM continued on the next line fails the check.
+# The Go versions of the base images of all stages ("go<version>"), and "?" with whatever is
+# neither golang:<version> nor an earlier stage. This reads lines, not the whole Dockerfile
+# syntax: a FROM continued on the next line gets "?" too.
 dockerfile=$(awk '
-  toupper($1) == "FROM" {
+  toupper($1) != "FROM" {next}
+  /\\[ \t]*$/ {print "?" $0; next}
+  {
     for (i = 2; $i ~ /^--/; i++);
     image = $i; sub(/^(docker\.io\/)?(library\/)?/, "", image)
-    if (image ~ /^golang:/) {v = substr(image, 8); sub(/[-@].*/, "", v); print "go" v}
+    if (image ~ /^golang:[^-@]/) {v = substr(image, 8); sub(/[-@].*/, "", v); print "go" v}
     else if (!(tolower($i) in stages)) print "?" $i
     if (tolower($(i + 1)) == "as") stages[tolower($(i + 2))] = 1
   }' scripts/werf-builder/Dockerfile | sort -u | paste -sd' ' -)
 # The value may be in quotes and have a comment after it.
-image=$(sed -nE "s/^docker_image:[[:space:]]+([\"']?)([^\"'[:space:]]+)\1([[:space:]]+#.*)?[[:space:]]*$/\2/p" trdl.yaml)
+image=$(sed -nE "s/^docker_image:[[:space:]]+(\"([^\"'[:space:]]+)\"|'([^\"'[:space:]]+)'|([^\"'[:space:]]+))([[:space:]]+#.*)?[[:space:]]*$/\2\3\4/p" trdl.yaml)
 
 if [[ -z $want ]]; then
   echo "go.mod has no go directive." >&2
