@@ -303,11 +303,6 @@ func restoreManifestMetadata(image v1.Image, source *v1.Manifest) (v1.Image, err
 		return nil, fmt.Errorf("read image manifest: %w", err)
 	}
 
-	rawConfig, err := image.RawConfigFile()
-	if err != nil {
-		return nil, fmt.Errorf("read raw config file: %w", err)
-	}
-
 	// config URLs point at the source config blob, so they are kept only for the same digest.
 	configUnchanged := source.Config.Digest == final.Config.Digest
 	var urls []string
@@ -316,6 +311,10 @@ func restoreManifestMetadata(image v1.Image, source *v1.Manifest) (v1.Image, err
 	}
 	data := final.Config.Data
 	if source.Config.Data != nil {
+		rawConfig, err := image.RawConfigFile()
+		if err != nil {
+			return nil, fmt.Errorf("read raw config file: %w", err)
+		}
 		data = rawConfig
 	}
 
