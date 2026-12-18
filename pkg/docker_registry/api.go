@@ -796,8 +796,10 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 			return fmt.Errorf("unable to create image descriptor of %q: %w", info.Name, err)
 		}
 		newdesc.Platform = cf.Platform()
-		// Remote descriptors carry the child manifest annotations; the index entry must not repeat them.
-		newdesc.Annotations = nil
+		if len(opts.Annotations) > 0 {
+			// An annotated index entry must not repeat the child manifest annotations.
+			newdesc.Annotations = nil
+		}
 
 		adds = append(adds, mutate.IndexAddendum{
 			Add:        img,

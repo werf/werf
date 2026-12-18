@@ -16,7 +16,7 @@ import (
 )
 
 var _ = ginkgo.Describe("PushManifestList", func() {
-	ginkgo.DescribeTable("publishes the index with the requested media type and annotations", func(ctx ginkgo.SpecContext, annotations, childAnnotations map[string]string, expectedMediaType types.MediaType) {
+	ginkgo.DescribeTable("publishes the index with the requested media type and annotations", func(ctx ginkgo.SpecContext, annotations, childAnnotations, expectedChildAnnotations map[string]string, expectedMediaType types.MediaType) {
 		fixture := newWritableBearerRegistryFixture()
 		ginkgo.DeferCleanup(fixture.server.Close)
 		host := strings.TrimPrefix(fixture.server.URL, "http://")
@@ -63,10 +63,11 @@ var _ = ginkgo.Describe("PushManifestList", func() {
 		gomega.Expect(manifest.Manifests).To(gomega.HaveLen(2))
 		for _, desc := range manifest.Manifests {
 			gomega.Expect(desc.Platform).NotTo(gomega.BeNil())
-			gomega.Expect(desc.Annotations).To(gomega.BeEmpty())
+			gomega.Expect(desc.Annotations).To(gomega.Equal(expectedChildAnnotations))
 		}
 	},
-		ginkgo.Entry("with annotations as an OCI image index and OCI child manifests annotated", map[string]string{"com.example.channel": "pilot"}, map[string]string{"com.example.child": "stage"}, types.OCIImageIndex),
-		ginkgo.Entry("without annotations as a Docker manifest list", map[string]string(nil), map[string]string(nil), types.DockerManifestList),
+		ginkgo.Entry("with annotations as an OCI image index and OCI child manifests annotated", map[string]string{"com.example.channel": "pilot"}, map[string]string{"com.example.child": "stage"}, map[string]string(nil), types.OCIImageIndex),
+		ginkgo.Entry("without annotations as a Docker manifest list", map[string]string(nil), map[string]string(nil), map[string]string(nil), types.DockerManifestList),
+		ginkgo.Entry("without index annotations as a Docker manifest list, keeping annotations of OCI child manifests", map[string]string(nil), map[string]string{"com.example.child": "stage"}, map[string]string{"com.example.child": "stage"}, types.DockerManifestList),
 	)
 })
