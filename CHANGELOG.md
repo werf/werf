@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.88.0](https://github.com/werf/werf/compare/v2.87.0...v2.88.0) (2026-12-11)
+
+
+### Features
+
+* **build, buildah:** warn when builds fall back to slow fuse-overlayfs ([#8232](https://github.com/werf/werf/issues/8232)) ([8e64232](https://github.com/werf/werf/commit/8e64232f3b3c66d9cfce06d70f4b66c29c8842b0))
+
+
+### Bug Fixes
+
+* state when werf v2 support ends instead of calling it deprecated ([36ac8b3](https://github.com/werf/werf/commit/36ac8b3e0b0083cb42fb94f697e2571ea31749d3))
+
 ## [2.87.0](https://github.com/werf/werf/compare/v2.86.0...v2.87.0) (2026-12-02)
 
 
