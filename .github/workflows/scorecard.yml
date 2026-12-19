@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+cache-mode: none
 
 concurrency:
   group: ${{ github.workflow }}
