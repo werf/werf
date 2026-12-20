@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -40,9 +41,9 @@ func Auth(ctx context.Context, options Options) (string, error) {
 		}
 	}
 
-	var httpsAnswered atomic.Bool
+	var registryTLS atomic.Bool
 	return backoff.Retry(ctx, func() (string, error) {
-		token, err := login(ctx, options, &httpsAnswered)
+		token, err := login(ctx, options, &registryTLS)
 		if err != nil && !strings.Contains(err.Error(), "failed with status: 429") {
 			return "", backoff.Permanent(err)
 		}
@@ -50,7 +51,7 @@ func Auth(ctx context.Context, options Options) (string, error) {
 	}, backoff.WithMaxElapsedTime(5*time.Minute))
 }
 
-func login(ctx context.Context, options Options, httpsAnswered *atomic.Bool) (string, error) {
+func login(ctx context.Context, options Options, registryTLS *atomic.Bool) (string, error) {
 	host := options.Hostname
 	cfg := tlsconfig.ClientDefault()
 	switch host {
@@ -73,12 +74,19 @@ func login(ctx context.Context, options Options, httpsAnswered *atomic.Bool) (st
 	var lastErr error
 	for _, scheme := range schemes {
 		endpoint := &url.URL{Scheme: scheme, Host: host, Path: "/v2/"}
-		token, err := loginV2(ctx, endpoint.String(), cfg, options, httpsAnswered)
+		loginCtx := ctx
+		if scheme == "https" {
+			// GotConn follows TLS to the registry. TLSHandshakeDone also fires for an HTTPS proxy.
+			loginCtx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				GotConn: func(httptrace.GotConnInfo) { registryTLS.Store(true) },
+			})
+		}
+		token, err := loginV2(loginCtx, endpoint.String(), cfg, options)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || unauthorized(err) {
 			return token, err
 		}
 		log.G(ctx).WithError(err).WithField("endpoint", scheme+"://"+host).Info("Error logging in to endpoint, trying next endpoint")
-		if httpsAnswered.Load() {
+		if registryTLS.Load() {
 			return "", err
 		}
 		lastErr = err
@@ -97,24 +105,7 @@ func unauthorized(err error) bool {
 	return ok && registryErr.Code == errcode.ErrorCodeUnauthorized
 }
 
-// Observe the HTTPS probe at the transport boundary so a failed redirect
-// cannot hide an earlier response. The flag survives rate-limit retries.
-type challengeTransport struct {
-	http.RoundTripper
-	answered *atomic.Bool
-}
-
-var _ http.RoundTripper = (*challengeTransport)(nil)
-
-func (t *challengeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.RoundTripper.RoundTrip(req)
-	if resp != nil {
-		t.answered.Store(true)
-	}
-	return resp, err
-}
-
-func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Options, httpsAnswered *atomic.Bool) (string, error) {
+func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Options) (string, error) {
 	base := tlsclientconfig.NewTransport()
 	base.TLSClientConfig = cfg
 	base.DisableKeepAlives = true
@@ -128,9 +119,6 @@ func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Opti
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return "", err
-	}
-	if req.URL.Scheme == "https" {
-		client.Transport = &challengeTransport{RoundTripper: tr, answered: httpsAnswered}
 	}
 	ping, err := client.Do(req)
 	if err != nil {

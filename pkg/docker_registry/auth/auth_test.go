@@ -255,6 +255,45 @@ var _ = ginkgo.Describe("Auth", func() {
 		ginkgo.Entry("from the token service", true, `Get "http://%s/v2/": denied: access forbidden`),
 	)
 
+	ginkgo.DescribeTable("does not try HTTP after the registry completes TLS", func(ctx ginkgo.SpecContext, earlyHints bool) {
+		var requests atomic.Int32
+		server := newTLSRegistry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			if earlyHints {
+				w.WriteHeader(http.StatusEarlyHints)
+			}
+			panic(http.ErrAbortHandler)
+		}))
+		_, err := Auth(ctx, Options{Hostname: server.Listener.Addr().String(), Insecure: true})
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(server.URL + "/v2/")))
+		gomega.Expect(requests.Load()).To(gomega.Equal(int32(1)))
+	},
+		ginkgo.Entry("connection dropped after 103 Early Hints", true),
+		ginkgo.Entry("connection dropped before any response headers", false),
+	)
+
+	ginkgo.It("still retries an HTTP registry when only its token service uses HTTPS", func(ctx ginkgo.SpecContext) {
+		issuer := newTLSRegistry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"token":"access"}`)
+		}))
+		realm := strings.Replace(issuer.URL, "127.0.0.1", "localhost", 1)
+		var attempts atomic.Int32
+		registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer access" {
+				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s/token",service="registry"`, realm))
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if attempts.Add(1) == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+			}
+		}))
+		defer registry.Close()
+		_, err := Auth(ctx, Options{Hostname: registry.Listener.Addr().String(), Username: "user", Password: "password", Insecure: true})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(attempts.Load()).To(gomega.Equal(int32(2)))
+	})
+
 	ginkgo.It("keeps the HTTPS error when a redirect target closes the connection", func(ctx ginkgo.SpecContext) {
 		server := newTLSRegistry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v2/" {
