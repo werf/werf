@@ -1,7 +1,6 @@
 package login
 
 import (
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -26,14 +25,9 @@ var _ = ginkgo.Describe("Login", func() {
 
 	ginkgo.It("uses only the host and port and replaces only that registry's credentials", func(ctx ginkgo.SpecContext) {
 		dir := ginkgo.GinkgoT().TempDir()
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/v2/" {
-				http.NotFound(w, r)
-			}
-		})
-		first := httptest.NewTLSServer(handler)
+		first := httptest.NewTLSServer(basicRegistry([2]string{"first", "old"}, [2]string{"updated", "new"}))
 		defer first.Close()
-		second := httptest.NewServer(handler)
+		second := httptest.NewServer(basicRegistry([2]string{"second", "unchanged"}))
 		defer second.Close()
 		firstHost, secondHost := first.Listener.Addr().String(), second.Listener.Addr().String()
 
@@ -52,6 +46,9 @@ var _ = ginkgo.Describe("Login", func() {
 		gomega.Expect(Login(ctx, "oci://"+firstHost+"/group/project", LoginOptions{
 			DockerConfigDir: dir, Username: "updated", Password: "new",
 		})).To(gomega.Succeed())
+		gomega.Expect(Login(ctx, firstHost, LoginOptions{
+			DockerConfigDir: dir, Username: "updated", Password: "wrong",
+		})).To(gomega.HaveOccurred())
 		updated, err := config.Load(dir)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(updated.AuthConfigs).To(gomega.HaveLen(2))
@@ -62,12 +59,7 @@ var _ = ginkgo.Describe("Login", func() {
 
 	ginkgo.It("authenticates and stores a long password read from stdin without truncation", func(ctx ginkgo.SpecContext) {
 		password := strings.Repeat("ABcd09+/", 256)
-		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if user, pass, ok := r.BasicAuth(); !ok || user != "AWS" || pass != password {
-				w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
-				w.WriteHeader(http.StatusUnauthorized)
-			}
-		}))
+		server := httptest.NewTLSServer(basicRegistry([2]string{"AWS", password}))
 		defer server.Close()
 		dir := ginkgo.GinkgoT().TempDir()
 		path := filepath.Join(dir, "stdin")
