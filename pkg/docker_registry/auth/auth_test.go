@@ -90,23 +90,20 @@ var _ = ginkgo.Describe("Auth", func() {
 				w.WriteHeader(status)
 			}
 		})
-		server := httptest.NewUnstartedServer(handler)
+		var server *httptest.Server
 		if tls {
-			server.StartTLS()
+			server = newTLSRegistry(handler)
 		} else {
-			server.Start()
+			server = httptest.NewServer(handler)
+			defer server.Close()
 		}
-		defer server.Close()
 		address := strings.Replace(server.Listener.Addr().String(), "127.0.0.1", host, 1)
 		token, err := Auth(ctx, Options{Hostname: address, Username: "user", Password: "password", UserAgent: "test-agent"})
 		gomega.Expect(token).To(gomega.BeEmpty())
-		switch {
-		case tls && status != 200:
-			// A second, plain HTTP request to the TLS listener gets Go's 400.
-			gomega.Expect(err).To(gomega.MatchError("login attempt to http://" + address + "/v2/ failed with status: 400 Bad Request"))
-		case status == 401:
-			gomega.Expect(err).To(gomega.MatchError("login attempt to http://" + address + "/v2/ failed with status: 401 Unauthorized"))
-		case status == 429:
+		switch status {
+		case 401:
+			gomega.Expect(err).To(gomega.MatchError("login attempt to " + server.URL + "/v2/ failed with status: 401 Unauthorized"))
+		case 429:
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(attempts.Load()).To(gomega.Equal(int32(2)))
 			return
@@ -119,13 +116,31 @@ var _ = ginkgo.Describe("Auth", func() {
 		ginkgo.Entry("allows localhost over HTTP", "localhost", false, 200),
 		ginkgo.Entry("does not retry the last 401", "127.0.0.1", false, 401),
 		ginkgo.Entry("retries the last 429", "127.0.0.1", false, 429),
-		ginkgo.Entry("tries HTTP after an HTTPS Basic refusal", "127.0.0.1", true, 401),
-		ginkgo.Entry("tries HTTP before deciding whether to retry a 429", "127.0.0.1", true, 429),
+		ginkgo.Entry("returns the HTTPS Basic refusal without trying HTTP", "127.0.0.1", true, 401),
+		ginkgo.Entry("retries a 429 over HTTPS without trying HTTP", "127.0.0.1", true, 429),
 	)
+
+	ginkgo.It("does not try HTTP if the next HTTPS connection fails after a 429", func(ctx ginkgo.SpecContext) {
+		var requests atomic.Int32
+		server := newTLSRegistry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch requests.Add(1) {
+			case 1:
+				w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			case 2:
+				w.WriteHeader(http.StatusTooManyRequests)
+			default:
+				panic(http.ErrAbortHandler)
+			}
+		}))
+		_, err := Auth(ctx, Options{Hostname: server.Listener.Addr().String(), Username: "user", Password: "password", Insecure: true})
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(server.URL + "/v2/")))
+		gomega.Expect(requests.Load()).To(gomega.Equal(int32(3)))
+	})
 
 	ginkgo.DescribeTable("requests an offline Bearer token", func(ctx ginkgo.SpecContext, response, wantError string) {
 		var exchanges atomic.Int32
-		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newTLSRegistry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer ginkgo.GinkgoRecover()
 			gomega.Expect(r.UserAgent()).To(gomega.Equal("test-agent"))
 			switch r.URL.Path {
@@ -156,7 +171,6 @@ var _ = ginkgo.Describe("Auth", func() {
 				http.NotFound(w, r)
 			}
 		}))
-		defer server.Close()
 		address := server.Listener.Addr().String()
 		token, err := Auth(ctx, Options{Hostname: address, Username: "user", Password: "password", UserAgent: "test-agent"})
 		gomega.Expect(exchanges.Load()).To(gomega.Equal(int32(1)))
@@ -170,7 +184,7 @@ var _ = ginkgo.Describe("Auth", func() {
 	},
 		ginkgo.Entry("returns the refresh token", `{"token":"access","refresh_token":"identity"}`, ""),
 		ginkgo.Entry("stops on a plain unauthorized token error", "bad login", `Get "https://%s/v2/": unauthorized: bad login`),
-		ginkgo.Entry("tries HTTP for a registry error list", `{"errors":[{"code":"UNAUTHORIZED","message":"bad login"}]}`, "login attempt to http://%s/v2/ failed with status: 400 Bad Request"),
+		ginkgo.Entry("returns the HTTPS token error list without trying HTTP", `{"errors":[{"code":"UNAUTHORIZED","message":"bad login"}]}`, `Get "https://%s/v2/": unauthorized: bad login`),
 	)
 
 	ginkgo.It("exchanges an identity token without a username and returns its replacement", func(ctx ginkgo.SpecContext) {
@@ -240,6 +254,18 @@ var _ = ginkgo.Describe("Auth", func() {
 		ginkgo.Entry("from the registry", false, "login attempt to http://%s/v2/ failed with status: 403 Forbidden"),
 		ginkgo.Entry("from the token service", true, `Get "http://%s/v2/": denied: access forbidden`),
 	)
+
+	ginkgo.It("keeps the HTTPS error when a redirect target closes the connection", func(ctx ginkgo.SpecContext) {
+		server := newTLSRegistry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v2/" {
+				http.Redirect(w, r, "/unavailable", http.StatusFound)
+				return
+			}
+			panic(http.ErrAbortHandler)
+		}))
+		_, err := Auth(ctx, Options{Hostname: server.Listener.Addr().String(), Insecure: true})
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(server.URL + "/unavailable")))
+	})
 
 	ginkgo.It("follows redirects on both requests", func(ctx ginkgo.SpecContext) {
 		var visits atomic.Int32

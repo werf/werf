@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v5"
@@ -39,8 +40,9 @@ func Auth(ctx context.Context, options Options) (string, error) {
 		}
 	}
 
+	var httpsAnswered atomic.Bool
 	return backoff.Retry(ctx, func() (string, error) {
-		token, err := login(ctx, options)
+		token, err := login(ctx, options, &httpsAnswered)
 		if err != nil && !strings.Contains(err.Error(), "failed with status: 429") {
 			return "", backoff.Permanent(err)
 		}
@@ -48,7 +50,7 @@ func Auth(ctx context.Context, options Options) (string, error) {
 	}, backoff.WithMaxElapsedTime(5*time.Minute))
 }
 
-func login(ctx context.Context, options Options) (string, error) {
+func login(ctx context.Context, options Options, httpsAnswered *atomic.Bool) (string, error) {
 	host := options.Hostname
 	cfg := tlsconfig.ClientDefault()
 	switch host {
@@ -71,11 +73,14 @@ func login(ctx context.Context, options Options) (string, error) {
 	var lastErr error
 	for _, scheme := range schemes {
 		endpoint := &url.URL{Scheme: scheme, Host: host, Path: "/v2/"}
-		token, err := loginV2(ctx, endpoint.String(), cfg, options)
+		token, err := loginV2(ctx, endpoint.String(), cfg, options, httpsAnswered)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || unauthorized(err) {
 			return token, err
 		}
 		log.G(ctx).WithError(err).WithField("endpoint", scheme+"://"+host).Info("Error logging in to endpoint, trying next endpoint")
+		if httpsAnswered.Load() {
+			return "", err
+		}
 		lastErr = err
 	}
 	return "", lastErr
@@ -92,7 +97,24 @@ func unauthorized(err error) bool {
 	return ok && registryErr.Code == errcode.ErrorCodeUnauthorized
 }
 
-func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Options) (string, error) {
+// Observe the HTTPS probe at the transport boundary so a failed redirect
+// cannot hide an earlier response. The flag survives rate-limit retries.
+type challengeTransport struct {
+	http.RoundTripper
+	answered *atomic.Bool
+}
+
+var _ http.RoundTripper = (*challengeTransport)(nil)
+
+func (t *challengeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if resp != nil {
+		t.answered.Store(true)
+	}
+	return resp, err
+}
+
+func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Options, httpsAnswered *atomic.Bool) (string, error) {
 	base := tlsclientconfig.NewTransport()
 	base.TLSClientConfig = cfg
 	base.DisableKeepAlives = true
@@ -106,6 +128,9 @@ func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Opti
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return "", err
+	}
+	if req.URL.Scheme == "https" {
+		client.Transport = &challengeTransport{RoundTripper: tr, answered: httpsAnswered}
 	}
 	ping, err := client.Do(req)
 	if err != nil {
