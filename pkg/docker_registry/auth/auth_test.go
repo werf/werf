@@ -15,8 +15,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/containerd/log"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+	"github.com/sirupsen/logrus"
 	"k8s.io/client-go/util/cert"
 )
 
@@ -162,6 +164,30 @@ var _ = ginkgo.Describe("Auth", func() {
 		ginkgo.Entry("returns the refresh token", `{"token":"access","refresh_token":"identity"}`, ""),
 		ginkgo.Entry("stops on a plain unauthorized token error", "bad login", `Get "https://%s/v2/": unauthorized: bad login`),
 		ginkgo.Entry("tries HTTP for a registry error list", `{"errors":[{"code":"UNAUTHORIZED","message":"bad login"}]}`, "login attempt to http://%s/v2/ failed with status: 400 Bad Request"),
+	)
+
+	ginkgo.DescribeTable("reports a forbidden login", func(ctx ginkgo.SpecContext, tokenChallenge bool, message string) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if tokenChallenge && r.URL.Path == "/v2/" {
+				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="http://%s/token"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"errors":[{"code":"DENIED","message":"access forbidden"}]}`)
+		}))
+		defer server.Close()
+		var output strings.Builder
+		logger := logrus.New()
+		logger.SetOutput(&output)
+		host := server.Listener.Addr().String()
+		_, err := Auth(log.WithLogger(ctx, logrus.NewEntry(logger)), Options{Hostname: host, Username: "user", Password: "password"})
+		gomega.Expect(err).To(gomega.MatchError(fmt.Sprintf(message, host)))
+		gomega.Expect(output.String()).To(gomega.MatchRegexp("trying next endpoint.*(403 Forbidden|denied: access forbidden)"))
+	},
+		ginkgo.Entry("from the registry", false, "login attempt to http://%s/v2/ failed with status: 403 Forbidden"),
+		ginkgo.Entry("from the token service", true, `Get "http://%s/v2/": denied: access forbidden`),
 	)
 
 	ginkgo.It("follows redirects on both requests", func(ctx ginkgo.SpecContext) {
