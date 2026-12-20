@@ -1,7 +1,12 @@
 package auth
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/pem"
 	"fmt"
 	"net"
@@ -14,12 +19,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/containerd/log"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"github.com/sirupsen/logrus"
 	"k8s.io/client-go/util/cert"
+	"k8s.io/client-go/util/keyutil"
 )
 
 const registryIP = "192.0.2.3"
@@ -166,6 +173,50 @@ var _ = ginkgo.Describe("Auth", func() {
 		ginkgo.Entry("tries HTTP for a registry error list", `{"errors":[{"code":"UNAUTHORIZED","message":"bad login"}]}`, "login attempt to http://%s/v2/ failed with status: 400 Bad Request"),
 	)
 
+	ginkgo.It("exchanges an identity token without a username and returns its replacement", func(ctx ginkgo.SpecContext) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer ginkgo.GinkgoRecover()
+			if r.URL.Path == "/token" {
+				gomega.Expect(r.Method).To(gomega.Equal(http.MethodPost))
+				gomega.Expect(r.PostFormValue("grant_type")).To(gomega.Equal("refresh_token"))
+				gomega.Expect(r.PostFormValue("refresh_token")).To(gomega.Equal("original"))
+				gomega.Expect(r.PostFormValue("client_id")).To(gomega.Equal("docker"))
+				fmt.Fprint(w, `{"access_token":"access","refresh_token":"rotated"}`)
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer access" {
+				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="https://%s/token",service="registry"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		}))
+		defer server.Close()
+		token, err := Auth(ctx, Options{Hostname: server.Listener.Addr().String(), Password: "original"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(token).To(gomega.Equal("rotated"))
+	})
+
+	ginkgo.It("cancels the initial challenge request while the registry is still waiting", func(ctx ginkgo.SpecContext) {
+		loginCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		release := make(chan struct{})
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cancel()
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer server.Close()
+		defer close(release)
+
+		result := make(chan error, 1)
+		go func() {
+			_, err := Auth(loginCtx, Options{Hostname: server.Listener.Addr().String()})
+			result <- err
+		}()
+		gomega.Eventually(result).WithTimeout(3 * time.Second).Should(gomega.Receive(gomega.MatchError(context.Canceled)))
+	})
+
 	ginkgo.DescribeTable("reports a forbidden login", func(ctx ginkgo.SpecContext, tokenChallenge bool, message string) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if tokenChallenge && r.URL.Path == "/v2/" {
@@ -224,7 +275,7 @@ var _ = ginkgo.Describe("Auth", func() {
 		gomega.Expect(err).To(gomega.MatchError(`unable to initiatiate registry service: insecure registry registry.test:65536 is not valid: invalid port "65536"`))
 	})
 
-	ginkgo.It("trusts a registry only after its CA is installed in rootless Docker certs.d", func(ctx ginkgo.SpecContext) {
+	ginkgo.DescribeTable("loads certificates from rootless Docker certs.d", func(ctx ginkgo.SpecContext, mutualTLS bool) {
 		if runtime.GOOS != "linux" {
 			ginkgo.Skip("RootlessKit certs.d is Linux-only")
 		}
@@ -239,6 +290,20 @@ var _ = ginkgo.Describe("Auth", func() {
 			}
 		}))
 		server.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+		var clientCert, clientKey []byte
+		if mutualTLS {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			client, err := cert.NewSelfSignedCACert(cert.Config{CommonName: "test-client"}, key)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			server.TLS.ClientAuth = tls.RequireAndVerifyClientCert
+			server.TLS.ClientCAs = x509.NewCertPool()
+			server.TLS.ClientCAs.AddCert(client)
+			clientCert, err = cert.EncodeCertificates(client)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			clientKey, err = keyutil.MarshalPrivateKeyToPEM(key)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		}
 		server.StartTLS()
 		defer server.Close()
 
@@ -250,11 +315,21 @@ var _ = ginkgo.Describe("Auth", func() {
 
 		dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "docker", "certs.d", opts.Hostname)
 		gomega.Expect(os.MkdirAll(dir, 0o700)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(os.RemoveAll, dir)
 		_, ca := pem.Decode(chain)
 		gomega.Expect(os.WriteFile(filepath.Join(dir, "ca.crt"), ca, 0o600)).To(gomega.Succeed())
+		if mutualTLS {
+			_, err = Auth(ctx, opts)
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("certificate required")))
+			gomega.Expect(os.WriteFile(filepath.Join(dir, "client.cert"), clientCert, 0o600)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(filepath.Join(dir, "client.key"), clientKey, 0o600)).To(gomega.Succeed())
+		}
 		_, err = Auth(ctx, opts)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	})
+	},
+		ginkgo.Entry("trusts a registry only after its CA is installed", false),
+		ginkgo.Entry("presents the client certificate and key for mutual TLS", true),
+	)
 
 	ginkgo.It("reports an incomplete client key pair in rootless Docker certs.d", func(ctx ginkgo.SpecContext) {
 		if runtime.GOOS != "linux" {

@@ -103,7 +103,11 @@ func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Opti
 	tr := transport.NewTransport(otelhttp.NewTransport(base), headers...)
 	client := &http.Client{Transport: tr, Timeout: 15 * time.Second}
 
-	ping, err := client.Get(endpoint)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
+	if err != nil {
+		return "", err
+	}
+	ping, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -121,11 +125,7 @@ func loginV2(ctx context.Context, endpoint string, cfg *tls.Config, options Opti
 		Transport: tr, Credentials: creds, OfflineAccess: true, ClientID: "docker",
 	})
 	client.Transport = transport.NewTransport(tr, auth.NewAuthorizer(challenges, bearer, auth.NewBasicHandler(creds)))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
-	if err != nil {
-		return "", err
-	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req.Clone(ctx))
 	if err != nil {
 		return "", err
 	}
