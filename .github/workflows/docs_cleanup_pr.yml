@@ -25,13 +25,13 @@ jobs:
     runs-on: prod-github-runner-0
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.event.pull_request.base.ref }}
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@v0.14.2
         with:
           preset: werf
           group: "3"
