@@ -30,6 +30,9 @@ type Options struct {
 }
 
 func Auth(ctx context.Context, options Options) (string, error) {
+	if options.Hostname == "" || strings.ContainsAny(options.Hostname, "/\\?#@") {
+		return "", errors.New("expected registry host[:port]")
+	}
 	if options.Insecure {
 		if err := validateInsecureHost(options.Hostname); err != nil {
 			return "", fmt.Errorf("unable to initiatiate registry service: %w", err)
@@ -42,22 +45,14 @@ func Auth(ctx context.Context, options Options) (string, error) {
 			return "", backoff.Permanent(err)
 		}
 		return token, err
-	}, backoff.WithBackOff(backoff.NewExponentialBackOff()), backoff.WithMaxElapsedTime(5*time.Minute))
+	}, backoff.WithMaxElapsedTime(5*time.Minute))
 }
 
 func login(ctx context.Context, options Options) (string, error) {
 	host := options.Hostname
-	if !strings.HasPrefix(host, "https://") && !strings.HasPrefix(host, "http://") {
-		host = "https://" + host
-	}
-	u, err := url.Parse(host)
-	if err != nil {
-		return "", fmt.Errorf("unable to parse server address: %w", err)
-	}
-	host = u.Host
 	cfg := tlsconfig.ClientDefault()
 	switch host {
-	case "", "docker.io", "index.docker.io":
+	case "docker.io", "index.docker.io":
 		// Login credentials belong to the Hub itself, never a pull mirror.
 		host = "registry-1.docker.io"
 	default:
@@ -73,16 +68,17 @@ func login(ctx context.Context, options Options) (string, error) {
 	if cfg.InsecureSkipVerify {
 		schemes = append(schemes, "http")
 	}
+	var lastErr error
 	for _, scheme := range schemes {
 		endpoint := &url.URL{Scheme: scheme, Host: host, Path: "/v2/"}
-		var token string
-		token, err = loginV2(ctx, endpoint.String(), cfg, options)
+		token, err := loginV2(ctx, endpoint.String(), cfg, options)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || unauthorized(err) {
 			return token, err
 		}
 		log.G(ctx).WithError(err).WithField("endpoint", scheme+"://"+host).Info("Error logging in to endpoint, trying next endpoint")
+		lastErr = err
 	}
-	return "", err
+	return "", lastErr
 }
 
 // Docker stops endpoint selection only for a single unauthorized token error,

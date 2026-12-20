@@ -25,7 +25,6 @@ func validateInsecureHost(address string) error {
 	if strings.HasPrefix(address, "-") || strings.HasSuffix(address, "-") {
 		return fmt.Errorf("invalid index name (%s). Cannot begin or end with a hyphen", address)
 	}
-	address = strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://")
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		host = address

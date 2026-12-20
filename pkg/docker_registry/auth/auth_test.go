@@ -1,7 +1,10 @@
 package auth
 
 import (
+	"crypto/tls"
+	"encoding/pem"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,12 +17,22 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+	"k8s.io/client-go/util/cert"
 )
+
+const registryIP = "192.0.2.3"
+
+var proxyRequests atomic.Int32
 
 func TestAuth(t *testing.T) {
 	// Both ProxyFromEnvironment and Docker's certs.d lookup cache the environment.
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyRequests.Add(1)
 		if r.Method == http.MethodConnect {
+			if host, port, err := net.SplitHostPort(r.Host); err == nil && host == registryIP {
+				tunnelToRegistry(w, port)
+				return
+			}
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -38,6 +51,18 @@ func TestAuth(t *testing.T) {
 }
 
 var _ = ginkgo.Describe("Auth", func() {
+	ginkgo.DescribeTable("rejects invalid registry hosts before connecting", func(ctx ginkgo.SpecContext, host string, insecure bool) {
+		before := proxyRequests.Load()
+		_, err := Auth(ctx, Options{Hostname: host, Insecure: insecure})
+		gomega.Expect(proxyRequests.Load()).To(gomega.Equal(before))
+		gomega.Expect(err).To(gomega.MatchError("expected registry host[:port]"))
+	},
+		ginkgo.Entry("empty host", "", false),
+		ginkgo.Entry("URL without a host", "https://", false),
+		ginkgo.Entry("URL with a host", "https://docker.io", false),
+		ginkgo.Entry("insecure URL", "http://192.0.2.1:5000", true),
+	)
+
 	ginkgo.DescribeTable("checks Basic credentials over the selected transport", func(ctx ginkgo.SpecContext, host string, tls bool, status int) {
 		var attempts atomic.Int32
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +196,38 @@ var _ = ginkgo.Describe("Auth", func() {
 	ginkgo.It("rejects an invalid insecure registry before connecting", func(ctx ginkgo.SpecContext) {
 		_, err := Auth(ctx, Options{Hostname: "registry.test:65536", Insecure: true})
 		gomega.Expect(err).To(gomega.MatchError(`unable to initiatiate registry service: insecure registry registry.test:65536 is not valid: invalid port "65536"`))
+	})
+
+	ginkgo.It("trusts a registry only after its CA is installed in rootless Docker certs.d", func(ctx ginkgo.SpecContext) {
+		if runtime.GOOS != "linux" {
+			ginkgo.Skip("RootlessKit certs.d is Linux-only")
+		}
+		chain, key, err := cert.GenerateSelfSignedCertKey(registryIP, nil, nil)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		pair, err := tls.X509KeyPair(chain, key)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if user, password, ok := r.BasicAuth(); !ok || user != "user" || password != "password" {
+				w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		}))
+		server.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+		server.StartTLS()
+		defer server.Close()
+
+		_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		opts := Options{Hostname: net.JoinHostPort(registryIP, port), Username: "user", Password: "password"}
+		_, err = Auth(ctx, opts)
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("certificate signed by unknown authority")))
+
+		dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "docker", "certs.d", opts.Hostname)
+		gomega.Expect(os.MkdirAll(dir, 0o700)).To(gomega.Succeed())
+		_, ca := pem.Decode(chain)
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "ca.crt"), ca, 0o600)).To(gomega.Succeed())
+		_, err = Auth(ctx, opts)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	})
 
 	ginkgo.It("reports an incomplete client key pair in rootless Docker certs.d", func(ctx ginkgo.SpecContext) {
