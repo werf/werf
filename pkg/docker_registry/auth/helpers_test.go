@@ -1,10 +1,29 @@
 package auth
 
 import (
+	"bytes"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
+
+func newTLSRegistry(handler http.Handler) *httptest.Server {
+	server := httptest.NewUnstartedServer(handler)
+	var handshakeErrors bytes.Buffer
+	server.Config.ErrorLog = log.New(&handshakeErrors, "", 0)
+	server.StartTLS()
+	ginkgo.DeferCleanup(func() {
+		server.Close()
+		// Plain HTTP never reaches a TLS server's handler.
+		gomega.Expect(handshakeErrors.String()).To(gomega.BeEmpty())
+	})
+	return server
+}
 
 // Keep the registry on loopback without triggering Docker's implicit insecure policy.
 func tunnelToRegistry(w http.ResponseWriter, port string) {

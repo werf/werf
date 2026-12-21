@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v5"
@@ -39,8 +41,9 @@ func Auth(ctx context.Context, options Options) (string, error) {
 		}
 	}
 
+	var registryTLS atomic.Bool
 	return backoff.Retry(ctx, func() (string, error) {
-		token, err := login(ctx, options)
+		token, err := login(ctx, options, &registryTLS)
 		if err != nil && !strings.Contains(err.Error(), "failed with status: 429") {
 			return "", backoff.Permanent(err)
 		}
@@ -48,7 +51,7 @@ func Auth(ctx context.Context, options Options) (string, error) {
 	}, backoff.WithMaxElapsedTime(5*time.Minute))
 }
 
-func login(ctx context.Context, options Options) (string, error) {
+func login(ctx context.Context, options Options, registryTLS *atomic.Bool) (string, error) {
 	host := options.Hostname
 	cfg := tlsconfig.ClientDefault()
 	switch host {
@@ -71,11 +74,21 @@ func login(ctx context.Context, options Options) (string, error) {
 	var lastErr error
 	for _, scheme := range schemes {
 		endpoint := &url.URL{Scheme: scheme, Host: host, Path: "/v2/"}
-		token, err := loginV2(ctx, endpoint.String(), cfg, options)
+		loginCtx := ctx
+		if scheme == "https" {
+			// GotConn follows TLS to the registry. TLSHandshakeDone also fires for an HTTPS proxy.
+			loginCtx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				GotConn: func(httptrace.GotConnInfo) { registryTLS.Store(true) },
+			})
+		}
+		token, err := loginV2(loginCtx, endpoint.String(), cfg, options)
 		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || unauthorized(err) {
 			return token, err
 		}
 		log.G(ctx).WithError(err).WithField("endpoint", scheme+"://"+host).Info("Error logging in to endpoint, trying next endpoint")
+		if registryTLS.Load() {
+			return "", err
+		}
 		lastErr = err
 	}
 	return "", lastErr
