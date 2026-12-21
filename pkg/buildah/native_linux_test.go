@@ -1129,15 +1129,15 @@ location = "dropin-mirror.example.com"
 })
 
 var _ = Describe("NewBuildah", func() {
-	It("rejects an unknown compression format before initializing the backend", func() {
-		_, err := NewBuildah(ModeNative, BuildahOpts{
+	It("rejects an unknown compression format before initializing the backend", func(ctx SpecContext) {
+		_, err := NewBuildah(ctx, ModeNative, BuildahOpts{
 			CommonBuildahOpts: CommonBuildahOpts{TmpDir: GinkgoT().TempDir(), LayerCompression: image.LayerCompression{Format: "lz4"}},
 		})
 		Expect(err).To(MatchError(ContainSubstring(`unable to configure layer compression: unexpected compression format "lz4"`)))
 	})
 
-	It("rejects an out of range compression level before initializing the backend", func() {
-		_, err := NewBuildah(ModeNative, BuildahOpts{
+	It("rejects an out of range compression level before initializing the backend", func(ctx SpecContext) {
+		_, err := NewBuildah(ctx, ModeNative, BuildahOpts{
 			CommonBuildahOpts: CommonBuildahOpts{TmpDir: GinkgoT().TempDir(), LayerCompression: image.LayerCompression{Format: image.LayerCompressionZstd, Level: lo.ToPtr(100)}},
 		})
 		Expect(err).To(MatchError(ContainSubstring("unexpected compression level 100: expected 1-22 for the zstd compression format")))
