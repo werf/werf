@@ -466,6 +466,17 @@
         },
         "config": {
           "$ref": "#/definitions/imageSpecConfig"
+        },
+        "manifest": {
+          "description": "OCI image manifest settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "annotations": {
+              "description": "OCI annotations to add to the image manifest and, for multi-platform images, the image index.",
+              "$ref": "#/definitions/scalarMap"
+            }
+          }
         }
       }
     },

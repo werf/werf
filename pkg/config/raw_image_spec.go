@@ -7,12 +7,21 @@ import (
 )
 
 type rawImageSpec struct {
-	Author       string              `yaml:"author,omitempty"`
-	ClearHistory bool                `yaml:"clearHistory,omitempty"`
-	Config       *rawImageSpecConfig `yaml:"config,omitempty"`
+	Author       string                `yaml:"author,omitempty"`
+	ClearHistory bool                  `yaml:"clearHistory,omitempty"`
+	Config       *rawImageSpecConfig   `yaml:"config,omitempty"`
+	Manifest     *rawImageSpecManifest `yaml:"manifest,omitempty"`
 
 	rawStapelImage         *rawStapelImage         `yaml:"-"` // possible parent
 	rawImageFromDockerfile *rawImageFromDockerfile `yaml:"-"` // possible parent
+
+	UnsupportedAttributes map[string]interface{} `yaml:",inline"`
+}
+
+type rawImageSpecManifest struct {
+	Annotations map[string]string `yaml:"annotations,omitempty"`
+
+	rawImageSpec *rawImageSpec `yaml:"-"` // parent
 
 	UnsupportedAttributes map[string]interface{} `yaml:",inline"`
 }
@@ -87,6 +96,22 @@ func (s *rawImageSpec) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	return nil
 }
 
+func (s *rawImageSpecManifest) UnmarshalYAML(unmarshal func(interface{}) error) error {
+	if parent, ok := parentStack.Peek().(*rawImageSpec); ok {
+		s.rawImageSpec = parent
+	}
+
+	parentStack.Push(s)
+	type plain rawImageSpecManifest
+	err := unmarshal((*plain)(s))
+	parentStack.Pop()
+	if err != nil {
+		return err
+	}
+
+	return checkOverflow(s.UnsupportedAttributes, nil, s.rawImageSpec.doc())
+}
+
 func (s *rawImageSpecConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	if parent, ok := parentStack.Peek().(*rawImageSpec); ok {
 		s.rawImageSpec = parent
@@ -140,6 +165,10 @@ func (s *rawImageSpec) toDirective() *ImageSpec {
 		imageSpec.Expose = s.Config.Expose
 
 		imageSpec.Healthcheck = s.Config.Healthcheck
+	}
+
+	if s.Manifest != nil {
+		imageSpec.ManifestAnnotations = s.Manifest.Annotations
 	}
 
 	return imageSpec

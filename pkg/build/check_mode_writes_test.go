@@ -95,6 +95,16 @@ var _ = ginkgo.Describe("Check mode image publication", func() {
 		gomega.Expect(stagesStorage.writes).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("passes the image manifest annotations to the multiplatform publication", func(ctx ginkgo.SpecContext) {
+		phase, stagesStorage := newPhase(false)
+		img := singlePlatformImage()
+		img.SetManifestAnnotationsForTests(map[string]string{"com.example.channel": "pilot"})
+		multiplatform := image.NewMultiplatformImage("image0", []*image.Image{img}, 0, 1)
+
+		gomega.Expect(phase.publishMultiplatformImageMetadata(ctx, "image0", multiplatform)).To(gomega.Succeed())
+		gomega.Expect(stagesStorage.postMultiplatformOpts.ManifestAnnotations).To(gomega.Equal(map[string]string{"com.example.channel": "pilot"}))
+	})
+
 	ginkgo.DescribeTable("publishes outside check mode", func(ctx ginkgo.SpecContext, publish func(phase *BuildPhase) error, expectedWrites []string) {
 		phase, stagesStorage := newPhase(false)
 		gomega.Expect(publish(phase)).To(gomega.Succeed())

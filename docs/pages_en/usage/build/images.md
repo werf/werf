@@ -481,6 +481,29 @@ imageSpec:
 
 > **Note:** Configuration for a specific image takes precedence over global configuration. String values will be overwritten, and for multi-valued directives, the data will be merged based on priority.
 
+### Manifest annotations
+
+Use `imageSpec.manifest.annotations` to set [OCI annotations](https://github.com/opencontainers/image-spec/blob/v1.1.1/annotations.md#rules) on the published image manifest. Annotations are stored in the registry next to the image and can be read with `crane manifest`. They are not image labels: labels are stored in the image config and are set with `imageSpec.config.labels`.
+
+```yaml
+image: app
+dockerfile: Dockerfile
+imageSpec:
+  manifest:
+    annotations:
+      org.opencontainers.image.title: "Example application"
+      com.example.channel: "pilot"
+```
+
+- As with `imageSpec.config.labels`, werf reads numbers and booleans as strings. For example, `com.example.build: 42` sets the value `"42"`. An empty string is a valid value.
+- Existing annotations of the image are kept. A key set in `werf.yaml` overrides the same key.
+- For a single platform, the annotations are set on the [OCI Image Manifest](https://github.com/opencontainers/image-spec/blob/v1.1.1/manifest.md). The manifest is published with OCI media types.
+- For multiple platforms, the annotations are set on each platform manifest and on the top-level [OCI Image Index](https://github.com/opencontainers/image-spec/blob/v1.1.1/image-index.md). The index receives only the annotations from `werf.yaml`, not the platform metadata of the first platform.
+- Changing annotations changes the image tag and digest. Redeploy the image to apply the change. If the image already has an `imageSpec` stage and the preceding stages are cached, werf rebuilds only `imageSpec`. Adding `imageSpec` for the first time changes the cache key of the previous final stage and may cause werf to rebuild it.
+- Avoid values that change on every commit, such as a revision or a build date: each commit then produces a new tag and republishes the image.
+- The local stages storage (without `--repo`) cannot store manifest annotations, so the build fails with an error. Set a container registry with `--repo` to use this directive.
+- The directive is supported only for a specific image. The global `build.imageSpec` does not accept `manifest`.
+
 ### Build process changes
 
 Changing the image configuration does not directly affect the build process but allows you to configure aspects such as removing unnecessary volumes or adding environment variables for the base image. Example:

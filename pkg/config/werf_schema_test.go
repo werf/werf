@@ -57,6 +57,8 @@ imageSpec:
     stopSignal: 9
     healthcheck:
       test: [CMD, curl, --retry, 3, http://localhost/]
+  manifest:
+    annotations: {com.example.count: 3, com.example.enabled: true}
 `),
 		Entry("numeric git refs", `
 image: app
@@ -102,6 +104,23 @@ project: 123
 deploy:
   helmChartConfig:
     appVersion: 1.2
+`),
+		Entry("manifest annotations with quoted values and an empty value", `
+image: app
+dockerfile: Dockerfile
+imageSpec:
+  manifest:
+    annotations:
+      org.opencontainers.image.title: "Example application"
+      com.example.channel: "pilot"
+      com.example.empty: ""
+`),
+		Entry("empty manifest annotations", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    annotations: {}
 `),
 	)
 
@@ -638,6 +657,38 @@ build:
   imageSpec:
     config:
       cmd: [run]
+`),
+		Entry("global imageSpec with manifest annotations", `
+configVersion: 1
+project: app
+build:
+  imageSpec:
+    manifest:
+      annotations:
+        com.example.channel: "pilot"
+`),
+		Entry("manifest annotation with a list", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    annotations:
+      com.example.items: [a, b]
+`),
+		Entry("manifest annotation with a nested map", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    annotations:
+      com.example.nested: {key: value}
+`),
+		Entry("manifest with unknown directive", `
+image: app
+from: alpine
+imageSpec:
+  manifest:
+    labels: {a: b}
 `),
 	)
 
