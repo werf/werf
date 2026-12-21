@@ -1902,9 +1902,8 @@ func introspectStage(ctx context.Context, s stage.Interface) error {
 type calculateDigestOptions struct {
 	TargetPlatform    string
 	BuildCacheVersion string
-	// LayerCompression is empty for gzip, keeping the digests of stages without compression settings.
-	LayerCompression string
-	BaseImage        string
+	LayerCompression  string
+	BaseImage         string
 	// Anchor switches calculateDigest to the anchor path:
 	// Sha3_224(BuildCacheVersion, TargetPlatform, HolisticInputs...).
 	Anchor         bool

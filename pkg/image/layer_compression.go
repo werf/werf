@@ -62,13 +62,11 @@ func (c LayerCompression) IsDefault() bool {
 	return (c.Format == "" || c.Format == LayerCompressionGzip) && c.Level == nil
 }
 
-// DigestInput is the stage digest input for the compression: the format only, empty for gzip, so that
-// stages built without compression settings keep their digests. The level is left out: when publishing,
-// container backends reuse a layer already compressed with the same format regardless of its level.
+// DigestInput separates explicit gzip from unspecified compression because Docker may reuse
+// layers in another format by default. Backends reuse blobs of the same format at any level.
 func (c LayerCompression) DigestInput() string {
-	if c.Format == "" || c.Format == LayerCompressionGzip {
-		return ""
+	if c.Format == "" && c.Level != nil {
+		return LayerCompressionGzip
 	}
-
 	return c.Format
 }

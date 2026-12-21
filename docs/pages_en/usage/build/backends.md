@@ -145,7 +145,7 @@ Whether a format pays off depends on the layer contents and on the consumers: `z
 
 ### Cache
 
-The `zstd` and `none` formats are part of the stage digests: stages of an image with such a format are built and published separately from the stages of images with other formats, and changing the format of an image rebuilds its stages. The `gzip` format and the level are not part of the stage digests: images without compression settings keep their digests and their cache, and changing only the level does not rebuild stages.
+Images without compression settings keep their existing stage digests and cache. Setting a format, including `gzip`, gives the stages a separate cache for that format. Specifying only a level selects `gzip`. Changing the level within a format does not rebuild stages.
 
 All layers of such an image, including the layers of its base image, are published with the selected format: layers that the container registry already has in another format are compressed anew instead of being reused.
 
