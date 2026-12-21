@@ -156,7 +156,7 @@ jobs:
     needs: manage
     permissions:
       actions: read
-    uses: werf/common-ci/.github/workflows/notification.yml@main
+    uses: werf/common-ci/.github/workflows/notification.yml@02b0f39f547b0465217a0b9bf780616a81e1c87a # main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}
       webhook: ${{ secrets.LOOP_NOTIFICATION_WEBHOOK }}
