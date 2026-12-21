@@ -62,7 +62,7 @@ jobs:
 
       - name: Fuzz ${{ matrix.name }}
         shell: bash
-        run: go test -run='^$' -fuzz='^${{ matrix.name }}$' -fuzztime=5m ./${{ matrix.pkg }}
+        run: CGO_ENABLED=0 go test -tags="dfrunsecurity dfrunnetwork dfrunmount dfssh containers_image_openpgp" -run='^$' -fuzz='^${{ matrix.name }}$' -fuzztime=5m ./${{ matrix.pkg }}
 
       - name: Upload failing fuzz corpus
         if: failure()
