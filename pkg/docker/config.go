@@ -2,21 +2,28 @@ package docker
 
 import (
 	"fmt"
+	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
 
 	"github.com/docker/cli/cli/config"
 	"github.com/docker/cli/cli/config/credentials"
 	"github.com/docker/cli/cli/config/types"
-	"github.com/docker/docker/pkg/homedir"
 	"github.com/google/go-containerregistry/pkg/authn"
 )
 
 func GetDockerConfigCredentialsFile(configDir string) string {
 	if configDir == "" {
-		return filepath.Join(homedir.Get(), ".docker", config.ConfigFileName)
-	} else {
-		return filepath.Join(configDir, config.ConfigFileName)
+		home, err := os.UserHomeDir()
+		if err != nil && runtime.GOOS != "windows" {
+			if current, err := user.Current(); err == nil {
+				home = current.HomeDir
+			}
+		}
+		configDir = filepath.Join(home, ".docker")
 	}
+	return filepath.Join(configDir, config.ConfigFileName)
 }
 
 // StoreCredentials
