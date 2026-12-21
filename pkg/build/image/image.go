@@ -519,8 +519,9 @@ const (
 )
 
 type FetchBaseImageInfo struct {
-	BaseImagePulled bool
-	BaseImageSource string
+	BaseImagePulled  bool
+	BaseImageSource  string
+	LocalBaseImageID string
 }
 
 func debugStagesStorage() bool {
@@ -566,8 +567,7 @@ func (i *Image) FetchBaseImage(ctx context.Context) (FetchBaseImageInfo, error) 
 				} else {
 					logboek.Context(ctx).Info().LogF("No pull needed for base image %s of image %q: image by digest %s is up to date\n", i.baseImageReference, i.Name, i.baseImageRepoDigest)
 				}
-				// No image pull
-				return FetchBaseImageInfo{BaseImagePulled: false}, nil
+				return FetchBaseImageInfo{LocalBaseImageID: info.ID}, nil
 			}
 		}
 
