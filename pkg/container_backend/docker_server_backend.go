@@ -296,22 +296,33 @@ func (backend *DockerServerBackend) needsRecompression(ctx context.Context, comp
 	return true, nil
 }
 
+func temporaryCompressionRef() string {
+	return fmt.Sprintf("werf-layer-compression-%s:latest", util.GenerateConsistentRandomString(10))
+}
+
+func removeCompressionTag(ctx context.Context, ref string) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := docker.CliRmi(cleanupCtx, ref); err != nil {
+		logboek.Context(ctx).Error().LogF("ERROR: unable to remove temporary image tag %s: %s\n", ref, err)
+	}
+}
+
 // recompressImage re-exports a local image through BuildKit with the requested layer compression and
 // returns the ID of the new image. Images committed from containers bypass BuildKit, so this is the only
 // way to compress their layers: docker push uploads the layers as the daemon stores them. Layers that
 // the daemon already holds in the requested format are reused, so only new layers get compressed.
 func (backend *DockerServerBackend) recompressImage(ctx context.Context, imageID string, compression image.LayerCompression, targetPlatform string) (string, error) {
 	// BuildKit resolves an image ID in FROM as a docker.io repository, so the image needs a local tag.
-	tmpRef := fmt.Sprintf("werf-layer-compression-%s:latest", util.GenerateConsistentRandomString(10))
+	tmpRef := temporaryCompressionRef()
 	if err := docker.CliTag(ctx, imageID, tmpRef); err != nil {
 		return "", fmt.Errorf("unable to tag image %s: %w", imageID, err)
 	}
-	defer func() {
-		if err := docker.CliRmi(ctx, tmpRef); err != nil {
-			logboek.Context(ctx).Error().LogF("ERROR: unable to remove temporary image tag %s: %s\n", tmpRef, err)
-		}
-	}()
+	defer removeCompressionTag(ctx, tmpRef)
+	return recompressTaggedImage(ctx, tmpRef, compression, targetPlatform)
+}
 
+func recompressTaggedImage(ctx context.Context, tmpRef string, compression image.LayerCompression, targetPlatform string) (string, error) {
 	dockerfile := []byte(fmt.Sprintf("FROM %s\n", tmpRef))
 	var contextArchive bytes.Buffer
 	tw := tar.NewWriter(&contextArchive)
@@ -337,7 +348,7 @@ func (backend *DockerServerBackend) recompressImage(ctx context.Context, imageID
 		ExportAttrs:    compressionExportAttrs(compression),
 	})
 	if err != nil {
-		return "", fmt.Errorf("unable to compress the layers of image %s: %w", imageID, err)
+		return "", fmt.Errorf("unable to compress the layers of image %s: %w", tmpRef, err)
 	}
 
 	return newID, nil
@@ -608,13 +619,18 @@ func (backend *DockerServerBackend) PostManifest(ctx context.Context, ref string
 	if err != nil {
 		return err
 	}
-	if err := docker.CreateImage(ctx, ref, docker.CreateImageOptions{Labels: opts.Labels, TargetPlatform: opts.TargetPlatform}); err != nil {
-		return err
-	}
+	createOpts := docker.CreateImageOptions{Labels: opts.Labels, TargetPlatform: opts.TargetPlatform}
 	if !recompress {
-		return nil
+		return docker.CreateImage(ctx, ref, createOpts)
 	}
-	id, err := backend.recompressImage(ctx, ref, opts.LayerCompression, opts.TargetPlatform)
+
+	// A stage tag is discoverable by the next build even after a failed export.
+	tmpRef := temporaryCompressionRef()
+	if err := docker.CreateImage(ctx, tmpRef, createOpts); err != nil {
+		return fmt.Errorf("import scratch image for %q: %w", ref, err)
+	}
+	defer removeCompressionTag(ctx, tmpRef)
+	id, err := recompressTaggedImage(ctx, tmpRef, opts.LayerCompression, opts.TargetPlatform)
 	if err != nil {
 		return fmt.Errorf("compress scratch image %q: %w", ref, err)
 	}

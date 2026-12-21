@@ -3,6 +3,7 @@ package e2e_build_test
 import (
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1"
@@ -80,7 +81,12 @@ var _ = ginkgo.It("exports compressed Docker layers from local storage", ginkgo.
 	SuiteData.CleanupRepositories = []string{repo}
 	project.Export(ctx, &werf.ExportOptions{CommonOptions: werf.CommonOptions{ExtraArgs: []string{"--insecure-registry", "--tag", repo + ":%image%"}}})
 	for imgName, want := range map[string]types.MediaType{
-		"history-none": types.OCIUncompressedLayer, "history-zstd": types.OCILayerZStd, "scratch-none": types.OCIUncompressedLayer, "scratch-zstd": types.OCILayerZStd, "scratch-gzip": types.DockerLayer,
+		"history-default": types.DockerLayer,
+		"history-none":    types.OCIUncompressedLayer,
+		"history-zstd":    types.OCILayerZStd,
+		"scratch-none":    types.OCIUncompressedLayer,
+		"scratch-zstd":    types.OCILayerZStd,
+		"scratch-gzip":    types.DockerLayer,
 	} {
 		ginkgo.By("checking " + imgName)
 		ref, err := name.ParseReference(repo+":"+imgName, name.Insecure)
@@ -93,6 +99,9 @@ var _ = ginkgo.It("exports compressed Docker layers from local storage", ginkgo.
 		gomega.Expect(manifest.Layers[0].MediaType).To(gomega.Equal(want), imgName)
 		cfg, err := img.ConfigFile()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		if strings.HasPrefix(imgName, "history-") {
+			gomega.Expect(cfg.History).To(gomega.BeEmpty(), imgName)
+		}
 		gomega.Expect(cfg.RootFS.DiffIDs).To(gomega.HaveLen(1))
 		layer, err := img.LayerByDigest(manifest.Layers[0].Digest)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())

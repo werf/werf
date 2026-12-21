@@ -29,11 +29,17 @@ var _ = ginkgo.DescribeTable("Docker layer compression exporter attributes", fun
 
 var _ = ginkgo.DescribeTable("Docker layer compression requires the containerd image store", func(driver string, driverStatus [][2]string, expectedError string) {
 	var infoRequests atomic.Int32
+	var importRef atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer ginkgo.GinkgoRecover()
 		if r.URL.Path == "/_ping" {
 			w.Header().Set("API-Version", "1.47")
 			w.Header().Set("OSType", "linux")
+			return
+		}
+		if r.URL.Path == "/v1.47/images/create" {
+			importRef.Store(r.URL.Query().Get("repo"))
+			http.Error(w, "stop at import", http.StatusInternalServerError)
 			return
 		}
 		gomega.Expect(r.URL.Path).To(gomega.Equal("/v1.47/info"))
@@ -61,8 +67,21 @@ var _ = ginkgo.DescribeTable("Docker layer compression requires the containerd i
 	recompress, err := backend.needsRecompression(ctx, image.LayerCompression{Format: image.LayerCompressionGzip})
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	gomega.Expect(recompress).To(gomega.Equal(expectedError == ""))
+	if recompress {
+		const stageRef = "test-project:stage"
+		err = backend.PostManifest(ctx, stageRef, PostManifestOpts{LayerCompression: image.LayerCompression{Format: image.LayerCompressionZstd}})
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("stop at import")))
+		gomega.Expect(importRef.Load()).To(gomega.HavePrefix("werf-layer-compression-"))
+	}
 	gomega.Expect(infoRequests.Load()).To(gomega.Equal(int32(1)))
 },
 	ginkgo.Entry("containerd image store", "overlayfs", [][2]string{{"driver-type", "io.containerd.snapshotter.v1"}}, ""),
 	ginkgo.Entry("classic image store", "overlay2", [][2]string{{"Backing Filesystem", "extfs"}, {"Supports d_type", "true"}}, `require the containerd image store with the Docker container backend, but the Docker daemon uses the "overlay2" storage driver`),
 )
+
+var _ = ginkgo.It("retains the format and level when copying a stage for publication", func() {
+	stage := NewLegacyStageImage(nil, "repo:tag", NewDockerServerBackend(nil, DockerServerBackendOptions{}), "linux/amd64")
+	compression := image.LayerCompression{Format: image.LayerCompressionZstd, Level: lo.ToPtr(7)}
+	stage.SetLayerCompression(compression)
+	gomega.Expect(stage.GetCopy().GetLayerCompression()).To(gomega.Equal(compression))
+})
