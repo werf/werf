@@ -90,8 +90,8 @@ werf bundle publish [IMAGE_NAME...] [options]
             Compress image layers pushed to the container registry with the specified format: gzip, 
             zstd or none for uncompressed layers ($WERF_COMPRESSION_FORMAT or gzip by default).     
             Images with zstd or none layers are published with the OCI manifest format. The         
-            compression settings in werf.yaml take precedence. The Docker container backend         
-            supports this option only with the containerd image store
+            compression settings in werf.yaml take precedence. Docker requires the containerd image 
+            store for zstd and none
       --compression-level=""
             Compress image layers pushed to the container registry with the specified level: 0-9    
             for gzip, 1-22 for zstd ($WERF_COMPRESSION_LEVEL or the default level of the            

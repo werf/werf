@@ -610,7 +610,7 @@ func SetupContainerRegistryMirror(cmdData *CmdData, cmd *cobra.Command) {
 
 func SetupCompressionFormat(cmdData *CmdData, cmd *cobra.Command) {
 	cmdData.CompressionFormat = new(string)
-	cmd.Flags().StringVarP(cmdData.CompressionFormat, "compression-format", "", os.Getenv("WERF_COMPRESSION_FORMAT"), fmt.Sprintf("Compress image layers pushed to the container registry with the specified format: %s, %s or %s for uncompressed layers ($WERF_COMPRESSION_FORMAT or %[1]s by default). Images with %[2]s or %[3]s layers are published with the OCI manifest format. The compression settings in werf.yaml take precedence. The Docker container backend supports this option only with the containerd image store", image.LayerCompressionGzip, image.LayerCompressionZstd, image.LayerCompressionNone))
+	cmd.Flags().StringVarP(cmdData.CompressionFormat, "compression-format", "", os.Getenv("WERF_COMPRESSION_FORMAT"), fmt.Sprintf("Compress image layers pushed to the container registry with the specified format: %s, %s or %s for uncompressed layers ($WERF_COMPRESSION_FORMAT or %[1]s by default). Images with %[2]s or %[3]s layers are published with the OCI manifest format. The compression settings in werf.yaml take precedence. Docker requires the containerd image store for %[2]s and %[3]s", image.LayerCompressionGzip, image.LayerCompressionZstd, image.LayerCompressionNone))
 }
 
 func SetupCompressionLevel(cmdData *CmdData, cmd *cobra.Command) {

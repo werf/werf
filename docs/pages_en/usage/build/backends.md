@@ -133,7 +133,7 @@ compression:
 
 The available formats:
 
-* `gzip` (default): levels `0`-`9`, the Docker image format;
+* `gzip` (default): levels `0`-`9`, the Docker image format by default. A `from: scratch` stage created directly in the registry uses an OCI manifest with a gzip layer;
 * `zstd`: levels `1`-`22`, the OCI image format with the `application/vnd.oci.image.layer.v1.tar+zstd` layers;
 * `none`: uncompressed layers, the OCI image format with the `application/vnd.oci.image.layer.v1.tar` layers; no level.
 
@@ -151,9 +151,9 @@ All layers of such an image, including the layers of its base image, are publish
 
 ### Container backends
 
-With Buildah, layers are compressed when the image is published.
+With Buildah, layers are compressed when the image is published. When exporting a local image with `werf export --use-build-report`, Buildah uses the current compression settings from werf.yaml and the command line. The report does not store them. Copying an image already published in a registry preserves its layers.
 
-With Docker, layers are compressed when the image is built, so the Docker daemon has to use the [containerd image store](https://docs.docker.com/engine/storage/containerd/). With the classic image store, which always publishes gzip layers, werf fails before building an image that has compression settings. Stapel stages are built by committing a container, which bypasses BuildKit, so with compression settings werf re-exports every committed stage through BuildKit with the selected compression; layers that are already in this format are reused, so only the new layer of the stage is compressed.
+With Docker, layers are compressed when the image is built, so `zstd`, `none` and explicit compression levels require the [containerd image store](https://docs.docker.com/engine/storage/containerd/). With the classic image store, which always publishes gzip layers, werf fails before building an image that requests one of these settings. Explicit `gzip` without a level works with both stores. Stapel stages are built by committing a container, which bypasses BuildKit, so with compression settings werf re-exports every committed stage through BuildKit with the selected compression; layers that are already in this format are reused, so only the new layer of the stage is compressed.
 
 With the containerd image store, an image built without compression settings keeps the daemon default: BuildKit may reuse a zstd or uncompressed variant of a layer that the daemon already has for another image. Set `format: gzip` for images that must be published with gzip layers on such a daemon.
 
@@ -161,6 +161,6 @@ With the containerd image store, an image built without compression settings kee
 
 `zstd` and `none` layers require the OCI image format. Before switching, verify that the container registry, registry proxies, and every container runtime and tool that pulls these images accept OCI manifests and these layer media types. There is no fallback: if the registry rejects them, publishing fails.
 
-The OCI image format has no `HEALTHCHECK`, `ONBUILD` or `SHELL` image config fields. Rather than dropping them silently, werf with Buildah refuses to publish an image that uses any of them with the `zstd` or `none` format, naming the fields and the image in the error. Use `gzip` for such images.
+The OCI image specification does not define `HEALTHCHECK`, `ONBUILD` or `SHELL`. When Buildah converts a Docker image to OCI for a `zstd` or `none` push, werf rejects these fields and names them in the error. Changes made directly in a registry through `imageSpec` bypass this conversion. A health check added there may be ignored by OCI consumers. Use `gzip` if you rely on these fields.
 
 `zstd` and uncompressed layers cannot be written into a docker archive: the archive format records every layer as gzip. werf therefore rejects writing such an image to a docker archive with `werf stages copy --to archive:PATH`. Copying between container registries is not affected.
