@@ -552,7 +552,7 @@ func (storage *LocalStagesStorage) PostClientIDRecord(_ context.Context, _ strin
 	panic("not implemented")
 }
 
-func (storage *LocalStagesStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*image.Info, _ []string) error {
+func (storage *LocalStagesStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*image.Info, _ []string, _ PostMultiplatformImageOptions) error {
 	return nil
 }
 
@@ -608,7 +608,11 @@ func (storage *LocalStagesStorage) PostManifest(ctx context.Context, ref string,
 	return nil
 }
 
-func (storage *LocalStagesStorage) MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface) error {
+func (storage *LocalStagesStorage) MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface, opts MutateAndPushImageOptions) error {
+	if len(opts.ManifestAnnotations) > 0 {
+		return fmt.Errorf("imageSpec.manifest.annotations cannot be applied to the local stages storage: use --repo to set a container registry")
+	}
+
 	if debugImageSpec() {
 		if err := logboek.Context(ctx).Debug().LogBlock("-- LocalStagesStorage.MutateAndPushImage imageSpecConfig").DoError(func() error {
 			newConfigData, err := yaml.Marshal(newConfig)
