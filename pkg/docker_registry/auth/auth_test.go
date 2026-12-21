@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -122,20 +123,27 @@ var _ = ginkgo.Describe("Auth", func() {
 
 	ginkgo.It("does not try HTTP if the next HTTPS connection fails after a 429", func(ctx ginkgo.SpecContext) {
 		var requests atomic.Int32
-		server := newTLSRegistry(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewUnstartedServer(nil)
+		server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			defer ginkgo.GinkgoRecover()
 			switch requests.Add(1) {
 			case 1:
 				w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
 				w.WriteHeader(http.StatusUnauthorized)
 			case 2:
 				w.WriteHeader(http.StatusTooManyRequests)
-			default:
-				panic(http.ErrAbortHandler)
+				// Fail the retry before GotConn can mark TLS as established again.
+				gomega.Expect(server.Listener.Close()).To(gomega.Succeed())
 			}
-		}))
+		})
+		server.StartTLS()
+		defer server.Close()
+
 		_, err := Auth(ctx, Options{Hostname: server.Listener.Addr().String(), Username: "user", Password: "password", Insecure: true})
-		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(server.URL + "/v2/")))
-		gomega.Expect(requests.Load()).To(gomega.Equal(int32(3)))
+		gomega.Expect(requests.Load()).To(gomega.Equal(int32(2)))
+		var requestErr *url.Error
+		gomega.Expect(errors.As(err, &requestErr)).To(gomega.BeTrue(), "expected a failed retry, got %v", err)
+		gomega.Expect(requestErr.URL).To(gomega.Equal(server.URL + "/v2/"))
 	})
 
 	ginkgo.DescribeTable("requests an offline Bearer token", func(ctx ginkgo.SpecContext, response, wantError string) {
