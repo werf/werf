@@ -1424,6 +1424,7 @@ func (phase *BuildPhase) fetchBaseImageForStage(ctx context.Context, img *image.
 		if err != nil {
 			return fetchBaseImageForStageInfo{}, fmt.Errorf("unable to fetch base image %q for stage %s: %w", img.GetBaseStageImage().Image.Name(), stg.LogDetailedName(), err)
 		}
+		stg.GetStageImage().LocalBaseImageID = info.LocalBaseImageID
 		return fetchBaseImageForStageInfo{
 			BaseImagePulled: info.BaseImagePulled,
 			BaseImageSource: info.BaseImageSource,
@@ -1752,6 +1753,7 @@ func (phase *BuildPhase) atomicBuildStageImage(ctx context.Context, img *image.I
 		if err := logboek.Context(ctx).Streams().DoErrorWithTag(fmt.Sprintf("%s/%s", img.LogName(), stg.Name()), img.LogTagStyle(), func() error {
 			opts := phase.ImageBuildOptions
 			opts.TargetPlatform = img.TargetPlatform
+			opts.LocalBaseImageID = stageImage.LocalBaseImageID
 			if err := stageImage.Builder.Build(ctx, opts); err != nil {
 				err = container_backend.SanitizeError(err)
 				return fmt.Errorf("error building stage %s: %w", stg.Name(), err)

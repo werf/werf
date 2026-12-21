@@ -62,6 +62,7 @@ func (b *DockerfileStageBuilder) Build(ctx context.Context, opts container_backe
 	instructions := append(append(b.preInstructions, b.instructions...), b.postInstructions...)
 	backendOpts := container_backend.BuildDockerfileStageOptions{
 		CommonOpts:          container_backend.CommonOpts{TargetPlatform: opts.TargetPlatform},
+		LocalBaseImageID:    opts.LocalBaseImageID,
 		BuildContextArchive: b.buildContextArchive,
 	}
 

@@ -386,6 +386,18 @@ var _ container_backend.LegacyImageInterface = (*publicationImage)(nil)
 
 func (i *publicationImage) SetName(name string) { i.name = name }
 
+func newLocalBaseImage(ctx context.Context, phase *BuildPhase, backend container_backend.ContainerBackend, ref, digest string) *buildImage.Image {
+	phase.Conveyor.ContainerBackend = backend
+	phase.Conveyor.baseImagesRepoIdsCache = map[string]string{ref: "known/" + digest}
+	img, err := buildImage.NewImage(ctx, "linux/arm64", "app", buildImage.ImageFromRegistryAsBaseImage, buildImage.ImageOptions{
+		CommonImageOptions: buildImage.CommonImageOptions{Conveyor: phase.Conveyor, ContainerBackend: backend},
+		BaseImageReference: ref,
+	})
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(img.SetupBaseImage(ctx, phase.Conveyor.StorageManager, manager.StorageOptions{})).To(gomega.Succeed())
+	return img
+}
+
 func newPublicationPhase(ctx context.Context, m *publicationStorageManager, address string, anchor bool, parentTs int64) (*BuildPhase, *buildImage.Image, stage.Interface) {
 	phase := newTestBuildPhase(m, nil)
 	phase.Conveyor.werfConfig = &config.WerfConfig{Meta: &config.Meta{Project: "publication-project"}}

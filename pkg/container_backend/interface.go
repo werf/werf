@@ -49,10 +49,12 @@ type BuildDockerfileOpts struct {
 
 type BuildDockerfileStageOptions struct {
 	CommonOpts
+	LocalBaseImageID    string
 	BuildContextArchive BuildContextArchiver
 }
 
 type BuildOptions struct {
+	LocalBaseImageID      string
 	TargetPlatform        string
 	Network               string
 	IntrospectBeforeError bool
