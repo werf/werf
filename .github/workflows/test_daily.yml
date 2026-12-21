@@ -27,6 +27,51 @@ jobs:
     with:
       coverage: true
 
+  fuzz:
+    needs: gate
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEBIAN_FRONTEND: "noninteractive"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: pkg/config
+            name: FuzzParseWerfConfigYAML
+          - pkg: pkg/config
+            name: FuzzRenderAndParseWerfConfig
+          - pkg: pkg/giterminism_manager/config
+            name: FuzzNewGiterminismConfig
+          - pkg: pkg/dockerfile/frontend
+            name: FuzzParseDockerfileWithBuildkit
+    steps:
+      - name: Install werf build dependencies
+        run: sudo apt-get install -y libbtrfs-dev
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: true
+          go-version-file: go.mod
+
+      - name: Fuzz ${{ matrix.name }}
+        shell: bash
+        run: go test -run='^$' -fuzz='^${{ matrix.name }}$' -fuzztime=5m ./${{ matrix.pkg }}
+
+      - name: Upload failing fuzz corpus
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.name }}
+          path: ${{ matrix.pkg }}/testdata/fuzz/${{ matrix.name }}/
+          if-no-files-found: ignore
+
   e2e_simple:
     needs: gate
     uses: ./.github/workflows/_test_e2e_regular.yml
@@ -119,6 +164,7 @@ jobs:
     needs:
       - gate
       - lint
+      - fuzz
       - coverage_report
     permissions:
       actions: read

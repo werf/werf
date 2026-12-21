@@ -128,6 +128,9 @@ func (c *rawImageFromDockerfile) toImageFromDockerfileDirective(giterminismManag
 	image.SSH = c.SSH
 
 	for _, rawDep := range c.RawDependencies {
+		if rawDep == nil {
+			return nil, newDetailedConfigError("dependency item cannot be empty!", nil, c.doc)
+		}
 		dependencyDirective, err := rawDep.toDirective()
 		if err != nil {
 			return nil, err
