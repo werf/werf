@@ -79,6 +79,9 @@ func (d *rawDependency) toDirective() (*Dependency, error) {
 	}
 
 	for _, rawDepImport := range d.Imports {
+		if rawDepImport == nil {
+			return nil, newDetailedConfigError("dependency import item cannot be empty!", d, d.doc())
+		}
 		depImport, err := rawDepImport.toDirective()
 		if err != nil {
 			return nil, err

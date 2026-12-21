@@ -28,6 +28,10 @@ func (v *imagePlatformValidator) Validate(rawStapelImages []*rawStapelImage, raw
 
 	for _, img := range rawStapelImages {
 		for _, dep := range img.RawDependencies {
+			if dep == nil {
+				continue
+			}
+
 			_, rightDiff := lo.Difference(allImagesPlatforms, v.crossJoinImagesPlatforms([]string{dep.From}, img.Platform))
 
 			if len(rightDiff) > 0 {
@@ -36,6 +40,10 @@ func (v *imagePlatformValidator) Validate(rawStapelImages []*rawStapelImage, raw
 		}
 
 		for _, dep := range img.RawImport {
+			if dep == nil {
+				continue
+			}
+
 			if v.isExternalImage(allImagesPlatforms, dep.From) {
 				continue
 			}
@@ -49,7 +57,15 @@ func (v *imagePlatformValidator) Validate(rawStapelImages []*rawStapelImage, raw
 	}
 
 	for _, img := range rawImagesFromDockerfile {
+		if len(img.Images) == 0 {
+			continue
+		}
+
 		for _, dep := range img.RawDependencies {
+			if dep == nil {
+				continue
+			}
+
 			_, rightDiff := lo.Difference(allImagesPlatforms, v.crossJoinImagesPlatforms([]string{dep.From}, img.Platform))
 
 			if len(rightDiff) > 0 {

@@ -144,7 +144,7 @@ type goTemplateRendering struct {
 func (r goTemplateRendering) IsEnvNameAccepted(name string) (bool, error) {
 	for _, pattern := range r.AllowEnvVariables {
 		match, err := func() (bool, error) {
-			if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
+			if len(pattern) >= 2 && strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
 				expr := fmt.Sprintf("^%s$", pattern[1:len(pattern)-1])
 				r, err := regexp.Compile(expr)
 				if err != nil {
