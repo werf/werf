@@ -34,7 +34,7 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ inputs.githubRefOverride != '' && inputs.githubRefOverride || github.ref }}
@@ -78,7 +78,7 @@ jobs:
           EOF
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@v0.14.2
         with:
           preset: werf
           group: "3"
@@ -87,7 +87,7 @@ jobs:
 
       - name: Authenticate in Seguro
         id: vault
-        uses: hashicorp/vault-action@v4
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
         with:
           url: https://seguro.flant.com
           path: github

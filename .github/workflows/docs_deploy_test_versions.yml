@@ -31,13 +31,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: main
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@v0.14.2
         with:
           preset: werf
           group: "3"
@@ -66,13 +66,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: "2"
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@v0.14.2
         with:
           preset: werf
           group: "3"
@@ -101,13 +101,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: "1.2"
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@v0.14.2
         with:
           preset: werf
           group: "3"
@@ -136,13 +136,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: main
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@v0.14.2
         with:
           preset: werf
           group: "3"

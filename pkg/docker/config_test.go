@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/docker/cli/cli/config"
@@ -22,6 +24,16 @@ var _ = ginkgo.Describe("registry credentials", func() {
 		configDir = ginkgo.GinkgoT().TempDir()
 		ginkgo.GinkgoT().Setenv("DOCKER_CONFIG", configDir)
 		gomega.Expect(os.WriteFile(filepath.Join(configDir, "config.json"), []byte(`{"auths":{}}`), 0o600)).To(gomega.Succeed())
+	})
+
+	ginkgo.It("locates config.json without HOME or an explicit config directory", func() {
+		if runtime.GOOS == "windows" {
+			ginkgo.Skip("Windows uses USERPROFILE")
+		}
+		ginkgo.GinkgoT().Setenv("HOME", "")
+		current, err := user.Current()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(GetDockerConfigCredentialsFile("")).To(gomega.Equal(filepath.Join(current.HomeDir, ".docker", "config.json")))
 	})
 
 	ginkgo.DescribeTable("stores credentials usable by the registry client and removes them on logout",
