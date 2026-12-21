@@ -8,8 +8,7 @@ import (
 
 var _ = ginkgo.Describe("imageSpec.manifest.annotations directive conversion", func() {
 	ginkgo.It("reads scalar annotations as strings", func() {
-		var raw rawImageFromDockerfile
-		gomega.Expect(yaml.UnmarshalStrict([]byte(`
+		data := []byte(`
 imageSpec:
   manifest:
     annotations:
@@ -17,7 +16,9 @@ imageSpec:
       com.example.empty: ""
       com.example.count: 3
       com.example.enabled: true
-`), &raw)).To(gomega.Succeed())
+`)
+		raw := rawImageFromDockerfile{doc: &doc{Content: data}}
+		gomega.Expect(yaml.UnmarshalStrict(data, &raw)).To(gomega.Succeed())
 
 		gomega.Expect(raw.RawImageSpec.toDirective().ManifestAnnotations).To(gomega.Equal(map[string]string{
 			"com.example.channel": "pilot",
