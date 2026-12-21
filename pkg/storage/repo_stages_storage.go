@@ -1281,8 +1281,9 @@ func (storage *RepoStagesStorage) PostManifest(ctx context.Context, ref string, 
 	// The scratch stage is the base of its descendants, and the docker backend with the containerd
 	// image store keeps its layer descriptor under the OCI manifests it assembles for them.
 	if err := storage.DockerRegistry.PushImage(ctx, ref, &docker_registry.PushImageOptions{
-		Labels:         labels,
-		ManifestFormat: container_registry_extensions.ManifestFormatOCI,
+		Labels:           labels,
+		ManifestFormat:   container_registry_extensions.ManifestFormatOCI,
+		LayerCompression: opts.LayerCompression,
 	}); err != nil {
 		return fmt.Errorf("push manifest image %s: %w", ref, err)
 	}

@@ -30,3 +30,15 @@ compression:
 shell:
   install:
   - echo layer-compression > /file
+
+---
+image: scratch-none
+from: scratch
+compression:
+  format: none
+
+---
+image: scratch-zstd
+from: scratch
+compression:
+  format: zstd

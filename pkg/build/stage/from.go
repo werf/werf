@@ -189,7 +189,11 @@ func (s *FromStage) MutateImage(ctx context.Context, mutator ImageMutatorPusher,
 
 	// Scratch starts from an empty image. First create the manifest with service labels, then mutate
 	// the resulting image config so downstream stages see the same metadata as on regular stage images.
-	if err := scratchStorage.PostManifest(ctx, stageImage.Image.Name(), container_backend.PostManifestOpts{CommonOpts: container_backend.CommonOpts{TargetPlatform: s.targetPlatform}, Labels: labelSpecs}); err != nil {
+	if err := scratchStorage.PostManifest(ctx, stageImage.Image.Name(), container_backend.PostManifestOpts{
+		CommonOpts:       container_backend.CommonOpts{TargetPlatform: s.targetPlatform},
+		Labels:           labelSpecs,
+		LayerCompression: stageImage.Image.GetLayerCompression(),
+	}); err != nil {
 		return fmt.Errorf("create scratch stage image: %w", err)
 	}
 

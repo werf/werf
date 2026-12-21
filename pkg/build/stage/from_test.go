@@ -182,6 +182,7 @@ var _ = Describe("FromStage", func() {
 				fmt.Sprintf("%s=%s", imagePkg.WerfProjectRepoCommitLabel, "commit"),
 			))
 			Expect(storage.postManifestOpts.TargetPlatform).To(Equal("linux/amd64"))
+			Expect(storage.postManifestOpts.LayerCompression.Format).To(Equal(imagePkg.LayerCompressionNone))
 			Expect(storage.mutateSrc).To(Equal("scratch-stage"))
 			Expect(storage.mutateDest).To(Equal("scratch-stage"))
 			Expect(storage.mutateConfig.Labels).To(Equal(map[string]string{
@@ -255,7 +256,7 @@ func (i *legacyImageForFromScratchTests) Name() string              { return i.n
 func (i *legacyImageForFromScratchTests) SetName(name string)       { i.name = name }
 func (i *legacyImageForFromScratchTests) GetTargetPlatform() string { return "" }
 func (i *legacyImageForFromScratchTests) GetLayerCompression() imagePkg.LayerCompression {
-	return imagePkg.LayerCompression{}
+	return imagePkg.LayerCompression{Format: imagePkg.LayerCompressionNone}
 }
 func (i *legacyImageForFromScratchTests) Pull(context.Context) error { panic("unexpected call") }
 func (i *legacyImageForFromScratchTests) Push(context.Context) error { panic("unexpected call") }

@@ -461,7 +461,8 @@ func (api *api) CopyImage(ctx context.Context, sourceReference, destinationRefer
 }
 
 type PushImageOptions struct {
-	Labels map[string]string
+	LayerCompression image.LayerCompression
+	Labels           map[string]string
 	// ManifestFormat defaults to container_registry_extensions.ManifestFormatDocker.
 	ManifestFormat container_registry_extensions.ManifestFormat
 }
@@ -480,13 +481,18 @@ func (api *api) pushImage(ctx context.Context, reference string, opts *PushImage
 
 	labels := map[string]string{}
 	format := container_registry_extensions.ManifestFormatDocker
+	var layerCompression image.LayerCompression
 	if opts != nil {
 		labels = opts.Labels
+		layerCompression = opts.LayerCompression
 		if opts.ManifestFormat != "" {
 			format = opts.ManifestFormat
 		}
 	}
-	img := container_registry_extensions.NewManifestOnlyImage(labels, format)
+	img, err := container_registry_extensions.NewManifestOnlyImage(ctx, labels, format, layerCompression)
+	if err != nil {
+		return fmt.Errorf("create manifest image for %s: %w", reference, err)
+	}
 
 	if err := api.writeToRemote(ctx, ref, img); err != nil {
 		return fmt.Errorf("write to the remote %s have failed: %w", ref.String(), err)

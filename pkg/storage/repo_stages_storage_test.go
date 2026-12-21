@@ -128,10 +128,11 @@ var _ = Describe("RepoStagesStorage", func() {
 		storage := &RepoStagesStorage{RepoAddress: "registry.example/project", DockerRegistry: registry}
 
 		ref := "registry.example/project:digest-1700000000"
-		Expect(storage.PostManifest(ctx, ref, container_backend.PostManifestOpts{Labels: []string{"werf=project"}})).To(Succeed())
+		Expect(storage.PostManifest(ctx, ref, container_backend.PostManifestOpts{Labels: []string{"werf=project"}, LayerCompression: image.LayerCompression{Format: image.LayerCompressionZstd}})).To(Succeed())
 		Expect(registry.pushedRef).To(Equal(ref))
 		Expect(registry.pushedOpts.Labels).To(HaveKeyWithValue("werf", "project"))
 		Expect(registry.pushedOpts.ManifestFormat).To(Equal(container_registry_extensions.ManifestFormatOCI))
+		Expect(registry.pushedOpts.LayerCompression.Format).To(Equal(image.LayerCompressionZstd))
 	})
 
 	DescribeTable("managed image name encoding", func(imageName, encodedName string) {

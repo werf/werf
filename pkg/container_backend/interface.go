@@ -80,6 +80,7 @@ type ContainersOptions struct {
 }
 
 type PostManifestOpts struct {
+	LayerCompression image.LayerCompression
 	CommonOpts
 	Labels    []string
 	Manifests []*image.Info
