@@ -24,7 +24,7 @@ jobs:
             ${{ secrets.LOOP_NOTIFICATION_GROUP }} [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) task sign pls
 
       - name: Release with retry
-        uses: werf/trdl-vault-actions/release@a5cad269c95ce30a453359759cb8002d72ec1dfc # main
+        uses: werf/trdl-vault-actions/release@main
         with:
           vault-addr: ${{ secrets.TRDL_VAULT_ADDR }}
           project-name: werf
@@ -87,7 +87,7 @@ jobs:
     needs: release
     permissions:
       actions: read
-    uses: werf/common-ci/.github/workflows/notification.yml@02b0f39f547b0465217a0b9bf780616a81e1c87a # main
+    uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}
       webhook: ${{ secrets.LOOP_NOTIFICATION_WEBHOOK }}
