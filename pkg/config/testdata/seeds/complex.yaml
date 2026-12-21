@@ -1,0 +1,108 @@
+project: werf-test-e2e-build-complex
+configVersion: 1
+
+---
+image: dockerfile
+context: .
+dockerfile: Dockerfile
+target: result
+network: default
+args:
+  CHANGED_ARG: "was_changed"
+  USERNAME: "test-username"
+  PASSWORD: "test-password"
+dependencies:
+- from: stapel-shell
+  imports:
+  - type: ImageName
+    targetBuildArg: STAPEL_SHELL_IMAGE_NAME
+- from: base-stapel-shell
+  imports:
+  - type: ImageName
+    targetBuildArg: BASE_STAPEL_SHELL_IMAGE_NAME
+  - type: ImageRepo
+    targetBuildArg: BASE_STAPEL_SHELL_IMAGE_REPO
+  - type: ImageTag
+    targetBuildArg: BASE_STAPEL_SHELL_IMAGE_TAG
+
+---
+image: base-stapel-shell
+from: registry.werf.io/base/ubuntu:22.04
+shell:
+  setup:
+  - "mkdir -p /basedir"
+  - "echo content > /basedir/file"
+
+---
+image: stapel-shell
+from: base-stapel-shell
+fromCacheVersion: 1
+mount:
+- from: tmp_dir
+  to: /tmp_dir
+git:
+- url: https://github.com/golang/example
+  commit: 2e68773dfca072cb81f219fc3b97ad34fe9d9f94
+  add: /appengine-hello
+  to: /app
+  owner: 1050
+  group: 1051
+  includePaths:
+  - '**/*.js'
+  - '**/*.html'
+  - 'static/*.css'
+  - 'README.md'
+  excludePaths:
+  - 'static/script.js'
+  stageDependencies:
+    beforeSetup:
+    - "README.md"
+    setup:
+    - "*"
+shell:
+  cacheVersion: 1
+  beforeInstallCacheVersion: 1
+  beforeInstall:
+  - "echo beforeInstall >> /triggered-stages"
+  installCacheVersion: 1
+  install:
+  - "echo install >> /triggered-stages"
+  beforeSetupCacheVersion: 1
+  beforeSetup:
+  - "echo beforeSetup >> /triggered-stages"
+  setupCacheVersion: 1
+  setup:
+  - "echo setup >> /triggered-stages"
+  - "echo content > /tmp_dir/file"
+imageSpec:
+  config:
+    user: "0:0"
+    workingDir: /app
+    volumes:
+      - /volume20
+    env:
+      ENV_NAME: env-value
+    labels:
+      LABEL_NAME: label-value
+    expose:
+      - "8010/tcp"
+    entrypoint:
+      - sh
+      - -ec
+    cmd:
+      - "/bin/sh"
+      - "-c"
+      - "sleep infinity"
+    healthcheck:
+      test: ["CMD-SHELL", "echo healthcheck20"]
+import:
+- from: base-stapel-shell
+  before: install
+  add: /basedir
+  to: /basedir-imported
+  owner: 1060
+  group: 1061
+  includePaths:
+    - file
+  excludePaths:
+    - nothing
