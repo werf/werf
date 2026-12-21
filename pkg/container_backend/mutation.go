@@ -124,6 +124,9 @@ func isEnvSuperset(next, base []string) bool {
 }
 
 func MutateAndPushImage(ctx context.Context, imageName, targetPlatform string, newConfig image.SpecConfig, backend BackendLoaderStorer) (string, error) {
+	if wrapped, ok := backend.(*PerfCheckContainerBackend); ok {
+		backend = wrapped.ContainerBackend
+	}
 	if getter, ok := backend.(ImageConfigFileGetter); ok {
 		config, err := getter.GetImageConfigFile(ctx, imageName)
 		if err != nil {
@@ -134,9 +137,22 @@ func MutateAndPushImage(ctx context.Context, imageName, targetPlatform string, n
 		}
 	}
 
+	var usesOCI bool
+	if dockerBackend, ok := backend.(*DockerServerBackend); ok {
+		var err error
+		usesOCI, err = dockerBackend.usesContainerdStore(ctx)
+		if err != nil {
+			return "", err
+		}
+	}
 	imageStream, err := backend.SaveImageToStream(ctx, imageName)
 	if err != nil {
 		return "", fmt.Errorf("failed to save image: %w", err)
+	}
+
+	if usesOCI {
+		defer imageStream.Close()
+		return mutateOCIArchive(ctx, imageStream, targetPlatform, newConfig, backend)
 	}
 
 	tempTarFile, err := tmp_manager.TempFile("werf-image-mutation-*.tar")

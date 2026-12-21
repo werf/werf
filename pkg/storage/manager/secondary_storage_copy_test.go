@@ -122,7 +122,9 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 			return nil
 		})
 		var pushedDigest string
-		backend.EXPECT().Push(gomock.Any(), destinationName, gomock.Any()).DoAndReturn(func(ctx context.Context, ref string, _ container_backend.PushOpts) error {
+		compression := image.LayerCompression{Format: image.LayerCompressionZstd}
+		backend.EXPECT().Push(gomock.Any(), destinationName, gomock.Any()).DoAndReturn(func(ctx context.Context, ref string, opts container_backend.PushOpts) error {
+			gomega.Expect(opts.LayerCompression).To(gomega.Equal(compression))
 			tag, err := name.NewTag(ref)
 			gomega.Expect(err).To(gomega.Succeed())
 			img, err := random.Image(1, 1)
@@ -134,7 +136,7 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		})
 
 		cacheStaleDesc(ctx)
-		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64", image.LayerCompression{})
+		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64", compression)
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(desc.Info.Name).To(gomega.Equal(destinationName))
 		gomega.Expect(pushedDigest).NotTo(gomega.Equal(manifestDigest))

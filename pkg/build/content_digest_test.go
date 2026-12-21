@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/werf/common-go/pkg/util"
+	"github.com/werf/werf/v3/pkg/build/stage"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 )
 
@@ -31,6 +32,37 @@ func anchorDigestWithOptions(opts calculateDigestOptions) string {
 
 var _ = Describe("anchor holistic digest", func() {
 	const targetPlatform = "linux/amd64"
+
+	DescribeTable("includes the image compression in stage and anchor digests", func(ctx SpecContext, format string) {
+		phase := newTestBuildPhase(&publicationStorageManager{primary: &publicationStorage{}}, nil)
+		phase.StagesIterator = NewStagesIterator(phase.Conveyor)
+		img := newTestImage("app", true)
+		img.DefaultLayerCompression = imagePkg.LayerCompression{Format: format}
+		stg := newIntrospectStageStub(stage.Install, "app", false, nil)
+		_, unlock, err := phase.calculateStage(ctx, img, stg)
+		Expect(err).NotTo(HaveOccurred())
+		unlock()
+
+		stageInputs := []string{targetPlatform}
+		anchorInputs := []string{imagePkg.BuildCacheVersion, targetPlatform}
+		if format != "" {
+			stageInputs = append(stageInputs, "layer-compression:v1="+format)
+			anchorInputs = append(anchorInputs, "layer-compression:v1="+format)
+		}
+		Expect(stg.GetDigest()).To(Equal(util.Sha3_224Hash(append(stageInputs, imagePkg.BuildCacheVersion, "install", "")...)))
+		Expect(stg.GetContentDigest()).To(Equal(util.Sha3_224Hash(append(stageInputs, imagePkg.BuildCacheVersion, "install-content", "", stg.GetDigest(), "")...)))
+
+		anchor := newContentDependenciesStub(stage.ImageSpec, "deps")
+		anchor.SetContentAnchor(true)
+		img.SetStages([]stage.Interface{anchor})
+		Expect(phase.calculateAnchorDigest(ctx, img, nil, false)).To(Succeed())
+		Expect(img.GetAnchorDigest()).To(Equal(util.Sha3_224Hash(append(anchorInputs, string(anchor.Name())+":deps")...)))
+	},
+		Entry("unset", ""),
+		Entry("explicit gzip", "gzip"),
+		Entry("zstd", "zstd"),
+		Entry("none", "none"),
+	)
 
 	It("is deterministic for the same contributing stages", func() {
 		deps := []string{"from-digest", "git-archive-digest", "run-digest"}

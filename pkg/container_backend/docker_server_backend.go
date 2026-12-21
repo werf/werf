@@ -48,6 +48,8 @@ type DockerServerBackend struct {
 	layerCompression    image.LayerCompression
 	checkImageStoreOnce sync.Once
 	checkImageStoreErr  error
+	containerdStore     bool
+	storageDriver       string
 }
 
 type DockerServerBackendOptions struct {
@@ -102,6 +104,17 @@ func compressionExportAttrs(compression image.LayerCompression) map[string]strin
 // classic image store keeps layers uncompressed and always pushes them gzip-compressed, ignoring
 // the exporter compression attributes.
 func (backend *DockerServerBackend) checkLayerCompressionSupported(ctx context.Context) error {
+	supported, err := backend.usesContainerdStore(ctx)
+	if err != nil {
+		return err
+	}
+	if !supported {
+		return fmt.Errorf("layer compression settings require the containerd image store with the Docker container backend, but the Docker daemon uses the %q storage driver: enable the containerd image store in the Docker daemon or use the Buildah container backend", backend.storageDriver)
+	}
+	return nil
+}
+
+func (backend *DockerServerBackend) usesContainerdStore(ctx context.Context) (bool, error) {
 	backend.checkImageStoreOnce.Do(func() {
 		daemonInfo, err := docker.Info(ctx)
 		if err != nil {
@@ -109,12 +122,11 @@ func (backend *DockerServerBackend) checkLayerCompressionSupported(ctx context.C
 			return
 		}
 
-		if !isContainerdImageStore(daemonInfo.DriverStatus) {
-			backend.checkImageStoreErr = fmt.Errorf("layer compression settings require the containerd image store with the Docker container backend, but the Docker daemon uses the %q storage driver: enable the containerd image store in the Docker daemon or use the Buildah container backend", daemonInfo.Driver)
-		}
+		backend.containerdStore = isContainerdImageStore(daemonInfo.DriverStatus)
+		backend.storageDriver = daemonInfo.Driver
 	})
 
-	return backend.checkImageStoreErr
+	return backend.containerdStore, backend.checkImageStoreErr
 }
 
 func isContainerdImageStore(driverStatus [][2]string) bool {
@@ -271,17 +283,24 @@ func (backend *DockerServerBackend) BuildDockerfile(ctx context.Context, dockerf
 	return newID, nil
 }
 
-// RecompressImage re-exports a local image through BuildKit with the requested layer compression and
+func (backend *DockerServerBackend) needsRecompression(ctx context.Context, compression image.LayerCompression) (bool, error) {
+	if !compression.IsSet() {
+		return false, nil
+	}
+	if compression.IsDefault() {
+		return backend.usesContainerdStore(ctx)
+	}
+	if err := backend.checkLayerCompressionSupported(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// recompressImage re-exports a local image through BuildKit with the requested layer compression and
 // returns the ID of the new image. Images committed from containers bypass BuildKit, so this is the only
 // way to compress their layers: docker push uploads the layers as the daemon stores them. Layers that
 // the daemon already holds in the requested format are reused, so only new layers get compressed.
-func (backend *DockerServerBackend) RecompressImage(ctx context.Context, imageID string, compression image.LayerCompression, targetPlatform string) (string, error) {
-	if !compression.IsDefault() {
-		if err := backend.checkLayerCompressionSupported(ctx); err != nil {
-			return "", err
-		}
-	}
-
+func (backend *DockerServerBackend) recompressImage(ctx context.Context, imageID string, compression image.LayerCompression, targetPlatform string) (string, error) {
 	// BuildKit resolves an image ID in FROM as a docker.io repository, so the image needs a local tag.
 	tmpRef := fmt.Sprintf("werf-layer-compression-%s:latest", util.GenerateConsistentRandomString(10))
 	if err := docker.CliTag(ctx, imageID, tmpRef); err != nil {
@@ -585,7 +604,24 @@ func (backend *DockerServerBackend) Containers(ctx context.Context, opts Contain
 }
 
 func (backend *DockerServerBackend) PostManifest(ctx context.Context, ref string, opts PostManifestOpts) error {
-	return docker.CreateImage(ctx, ref, docker.CreateImageOptions{Labels: opts.Labels, TargetPlatform: opts.TargetPlatform})
+	recompress, err := backend.needsRecompression(ctx, opts.LayerCompression)
+	if err != nil {
+		return err
+	}
+	if err := docker.CreateImage(ctx, ref, docker.CreateImageOptions{Labels: opts.Labels, TargetPlatform: opts.TargetPlatform}); err != nil {
+		return err
+	}
+	if !recompress {
+		return nil
+	}
+	id, err := backend.recompressImage(ctx, ref, opts.LayerCompression, opts.TargetPlatform)
+	if err != nil {
+		return fmt.Errorf("compress scratch image %q: %w", ref, err)
+	}
+	if err := docker.CliTag(ctx, id, ref); err != nil {
+		return fmt.Errorf("tag compressed scratch image %q: %w", ref, err)
+	}
+	return nil
 }
 
 func (backend *DockerServerBackend) PruneImages(ctx context.Context, options prune.Options) (prune.Report, error) {

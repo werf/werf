@@ -165,8 +165,9 @@ var _ storage.PrimaryStagesStorage = (*exportStagesStorageStub)(nil)
 
 type exportStagesStorageStub struct {
 	storage.PrimaryStagesStorage
-	address  string
-	exported map[string]*imagePkg.StageDesc
+	address       string
+	exported      map[string]*imagePkg.StageDesc
+	exportOptions storage.ExportStageOptions
 }
 
 func newExportStagesStorageStub(address string) *exportStagesStorageStub {
@@ -177,8 +178,9 @@ func (s *exportStagesStorageStub) Address() string {
 	return s.address
 }
 
-func (s *exportStagesStorageStub) ExportStage(_ context.Context, stageDesc *imagePkg.StageDesc, destinationReference string, _ func(config v1.Config) (v1.Config, error)) error {
+func (s *exportStagesStorageStub) ExportStage(_ context.Context, stageDesc *imagePkg.StageDesc, destinationReference string, opts storage.ExportStageOptions) error {
 	s.exported[destinationReference] = stageDesc
+	s.exportOptions = opts
 	return nil
 }
 

@@ -357,6 +357,20 @@ dockerfile: Dockerfile
 compression:
   level: 10
 `),
+		Entry("compression with a fractional global level", `
+configVersion: 1
+project: app
+build:
+  compression:
+    format: zstd
+    level: 22.9
+`),
+		Entry("compression with a fractional image level", `
+image: app
+from: scratch
+compression:
+  level: -0.5
+`),
 		Entry("compression with a zstd level out of range", `
 configVersion: 1
 project: app

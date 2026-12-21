@@ -4,6 +4,7 @@
 package buildah
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	"go.podman.io/buildah/docker"
 	"go.podman.io/image/v5/manifest"
+	"go.podman.io/image/v5/types"
 	"go.podman.io/storage"
 
 	"github.com/werf/werf/v3/pkg/image"
@@ -61,4 +63,16 @@ func mustPushCompression(format string, level *int) pushCompression {
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 	return compressionOpts
+}
+
+var _ types.ImageDestination = (*recordingDestination)(nil)
+
+type recordingDestination struct {
+	types.ImageDestination
+	canSubstitute bool
+}
+
+func (d *recordingDestination) TryReusingBlob(_ context.Context, info types.BlobInfo, _ types.BlobInfoCache, canSubstitute bool) (bool, types.BlobInfo, error) {
+	d.canSubstitute = canSubstitute
+	return true, info, nil
 }

@@ -64,11 +64,16 @@ type FilterStagesAndProcessRelatedDataOptions struct {
 	RmContainersThatUseImage bool
 }
 
+type ExportStageOptions struct {
+	MutateConfigFunc func(config v1.Config) (v1.Config, error)
+	LayerCompression image.LayerCompression
+}
+
 type StagesStorage interface {
 	GetStagesIDs(ctx context.Context, projectName string, opts ...Option) ([]image.StageID, error)
 	GetStagesIDsByDigest(ctx context.Context, projectName, digest string, parentStageCreationTs int64, opts ...Option) ([]image.StageID, error)
 	GetStageDesc(ctx context.Context, projectName string, stageID image.StageID) (*image.StageDesc, error)
-	ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, mutateConfigFunc func(config v1.Config) (v1.Config, error)) error
+	ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, opts ExportStageOptions) error
 	DeleteStage(ctx context.Context, stageDesc *image.StageDesc, options DeleteImageOptions) error
 
 	AddStageCustomTag(ctx context.Context, stageDesc *image.StageDesc, tag string) error

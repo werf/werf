@@ -109,8 +109,17 @@ func (i *LegacyStageImage) Build(ctx context.Context, options BuildOptions) erro
 	}
 
 	// Fail before running the stage container rather than after it.
-	if !i.layerCompression.IsDefault() {
-		if err := i.ContainerBackend.(*DockerServerBackend).checkLayerCompressionSupported(ctx); err != nil {
+	var dockerBackend *DockerServerBackend
+	var recompress bool
+	if i.layerCompression.IsSet() {
+		backend := i.ContainerBackend
+		if wrapped, ok := backend.(*PerfCheckContainerBackend); ok {
+			backend = wrapped.ContainerBackend
+		}
+		dockerBackend = backend.(*DockerServerBackend)
+		var err error
+		recompress, err = dockerBackend.needsRecompression(ctx, i.layerCompression)
+		if err != nil {
 			return err
 		}
 	}
@@ -164,8 +173,8 @@ func (i *LegacyStageImage) Build(ctx context.Context, options BuildOptions) erro
 		return err
 	}
 
-	if i.layerCompression.IsSet() {
-		compressedID, err := i.ContainerBackend.(*DockerServerBackend).RecompressImage(ctx, i.builtID, i.layerCompression, i.GetTargetPlatform())
+	if recompress {
+		compressedID, err := dockerBackend.recompressImage(ctx, i.builtID, i.layerCompression, i.GetTargetPlatform())
 		if err != nil {
 			return err
 		}

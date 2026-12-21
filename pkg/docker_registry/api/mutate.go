@@ -177,13 +177,6 @@ func mutateIndex(ctx context.Context, index v1.ImageIndex, dest name.Reference, 
 		return nil, nil, fmt.Errorf("getting image index media type: %w", err)
 	}
 
-	for _, desc := range indexManifest.Manifests {
-		if desc.MediaType == types.OCIManifestSchema1 || desc.MediaType == types.OCIImageIndex {
-			indexMediaType = types.OCIImageIndex
-			break
-		}
-	}
-
 	newIndex := mutate.IndexMediaType(empty.Index, indexMediaType)
 	newIndex = mutate.Annotations(newIndex, indexManifest.Annotations).(v1.ImageIndex)
 	addenda := make([]mutate.IndexAddendum, 0, len(indexManifest.Manifests))
@@ -197,7 +190,10 @@ func mutateIndex(ctx context.Context, index v1.ImageIndex, dest name.Reference, 
 		addenda = append(addenda, *addendum)
 	}
 
-	newIndex = mutate.AppendManifests(newIndex, addenda...)
+	newIndex, err = AppendManifests(ctx, newIndex, addenda)
+	if err != nil {
+		return nil, nil, fmt.Errorf("append mutated manifests: %w", err)
+	}
 
 	digest, err := newIndex.Digest()
 	if err != nil {
@@ -207,6 +203,28 @@ func mutateIndex(ctx context.Context, index v1.ImageIndex, dest name.Reference, 
 	destRef := resolveDestRef(dest, digest, isDestRefByDigest)
 
 	return newIndex, destRef, nil
+}
+
+// AppendManifests preserves existing Docker lists with OCI gzip children. Only
+// zstd and uncompressed layers require switching the list to an OCI index.
+func AppendManifests(_ context.Context, index v1.ImageIndex, addenda []mutate.IndexAddendum) (v1.ImageIndex, error) {
+	for _, entry := range addenda {
+		img, ok := entry.Add.(v1.Image)
+		if !ok {
+			continue
+		}
+		manifest, err := img.Manifest()
+		if err != nil {
+			return nil, fmt.Errorf("read child manifest %s: %w", entry.Digest, err)
+		}
+		for _, layer := range manifest.Layers {
+			switch layer.MediaType {
+			case types.OCILayerZStd, types.OCIUncompressedLayer, types.DockerUncompressedLayer:
+				return mutate.AppendManifests(mutate.IndexMediaType(index, types.OCIImageIndex), addenda...), nil
+			}
+		}
+	}
+	return mutate.AppendManifests(index, addenda...), nil
 }
 
 func mutateManifestEntry(ctx context.Context, index v1.ImageIndex, desc v1.Descriptor, dest name.Reference, opts ...MutateOption) (*mutate.IndexAddendum, error) {

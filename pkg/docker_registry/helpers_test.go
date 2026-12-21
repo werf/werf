@@ -667,6 +667,13 @@ var (
 		layerType:       types.OCILayerZStd,
 		expectedTypeOut: types.OCIManifestSchema1,
 	}
+	ociUncompressedChild = manifestListChild{
+		platform:        "linux/arm64",
+		manifestType:    types.OCIManifestSchema1,
+		configType:      types.OCIConfigJSON,
+		layerType:       types.OCIUncompressedLayer,
+		expectedTypeOut: types.OCIManifestSchema1,
+	}
 	ociGzipChild = manifestListChild{
 		platform:        "linux/amd64",
 		manifestType:    types.OCIManifestSchema1,

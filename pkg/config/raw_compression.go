@@ -1,12 +1,30 @@
 package config
 
 import (
+	"fmt"
+
 	"github.com/werf/werf/v3/pkg/image"
 )
 
+type rawCompressionLevel int
+
+func (l *rawCompressionLevel) UnmarshalYAML(unmarshal func(interface{}) error) error {
+	// yaml.v2 silently truncates fractional numbers when decoding into an int.
+	var value any
+	if err := unmarshal(&value); err != nil {
+		return err
+	}
+	level, ok := value.(int)
+	if !ok {
+		return fmt.Errorf("compression level must be an integer")
+	}
+	*l = rawCompressionLevel(level)
+	return nil
+}
+
 type rawCompression struct {
-	Format string `yaml:"format,omitempty"`
-	Level  *int   `yaml:"level,omitempty"`
+	Format string               `yaml:"format,omitempty"`
+	Level  *rawCompressionLevel `yaml:"level,omitempty"`
 
 	doc *doc `yaml:"-"`
 
@@ -47,5 +65,5 @@ func (c *rawCompression) toDirective() image.LayerCompression {
 		return image.LayerCompression{}
 	}
 
-	return image.LayerCompression{Format: c.Format, Level: c.Level}
+	return image.LayerCompression{Format: c.Format, Level: (*int)(c.Level)}
 }

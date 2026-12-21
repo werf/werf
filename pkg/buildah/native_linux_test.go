@@ -1183,3 +1183,12 @@ var _ = Describe("NativeBuildah.Push", func() {
 		})),
 	)
 })
+
+var _ = It("only reuses the exact blob for uncompressed layers", func(ctx SpecContext) {
+	target := &recordingDestination{}
+	dest := uncompressedDestination{ImageDestination: target}
+	reused, _, err := dest.TryReusingBlob(ctx, imagetypes.BlobInfo{}, nil, true)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(reused).To(BeTrue())
+	Expect(target.canSubstitute).To(BeFalse())
+})

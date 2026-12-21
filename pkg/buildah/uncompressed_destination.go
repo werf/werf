@@ -8,6 +8,11 @@ import (
 	"go.podman.io/image/v5/types"
 )
 
+var (
+	_ types.ImageReference   = uncompressedDestinationReference{}
+	_ types.ImageDestination = uncompressedDestination{}
+)
+
 // uncompressedDestinationReference makes a registry destination publish uncompressed layers:
 // containers/image registry destinations always ask for compressed layers and offer no option to
 // turn it off.

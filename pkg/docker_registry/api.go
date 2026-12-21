@@ -767,8 +767,6 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 	// FIXME(multiarch): ^^ This behavior should be controlled by an option.
 
 	adds := make([]mutate.IndexAddendum, 0, len(opts.Manifests))
-	// A docker manifest list may not reference OCI manifests, which zstd layers require.
-	indexMediaType := types.DockerManifestList
 
 	for _, info := range opts.Manifests {
 		ref, err := name.ParseReference(info.Name, api.parseReferenceOptionsForHost(info.Name)...)
@@ -820,10 +818,6 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 			Add:        img,
 			Descriptor: *newdesc,
 		})
-		switch newdesc.MediaType {
-		case types.OCIManifestSchema1, types.OCIImageIndex:
-			indexMediaType = types.OCIImageIndex
-		}
 	}
 
 	// TODO(multiarch): research whether we could use digest-only manifest writing mode
@@ -835,12 +829,15 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 	// 		ref = ref.Context().Digest(digest.String())
 	// }
 
-	ii := mutate.IndexMediaType(empty.Index, indexMediaType)
+	ii := mutate.IndexMediaType(empty.Index, types.DockerManifestList)
 	if len(opts.Annotations) > 0 {
 		ii = mutate.IndexMediaType(ii, types.OCIImageIndex)
 		ii = mutate.Annotations(ii, opts.Annotations).(v1.ImageIndex)
 	}
-	ii = mutate.AppendManifests(ii, adds...)
+	ii, err = registry_api.AppendManifests(ctx, ii, adds)
+	if err != nil {
+		return fmt.Errorf("append manifests to %q: %w", reference, err)
+	}
 
 	digest, err := ii.Digest()
 	if err != nil {

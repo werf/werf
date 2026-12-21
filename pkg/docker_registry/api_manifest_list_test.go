@@ -68,6 +68,6 @@ var _ = ginkgo.Describe("PushManifestList", func() {
 	},
 		ginkgo.Entry("with annotations as an OCI image index and OCI child manifests annotated", map[string]string{"com.example.channel": "pilot"}, map[string]string{"com.example.child": "stage"}, map[string]string(nil), types.OCIImageIndex),
 		ginkgo.Entry("without annotations as a Docker manifest list", map[string]string(nil), map[string]string(nil), map[string]string(nil), types.DockerManifestList),
-		ginkgo.Entry("without index annotations as an OCI index, keeping annotations of OCI child manifests", map[string]string(nil), map[string]string{"com.example.child": "stage"}, map[string]string{"com.example.child": "stage"}, types.OCIImageIndex),
+		ginkgo.Entry("without index annotations as a Docker manifest list, keeping annotations of OCI child manifests", map[string]string(nil), map[string]string{"com.example.child": "stage"}, map[string]string{"com.example.child": "stage"}, types.DockerManifestList),
 	)
 })

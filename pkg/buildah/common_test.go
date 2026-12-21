@@ -1,8 +1,8 @@
 package buildah
 
 import (
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 	"github.com/samber/lo"
 	"go.podman.io/image/v5/manifest"
 	"go.podman.io/image/v5/pkg/compression"
@@ -10,39 +10,39 @@ import (
 	"github.com/werf/werf/v3/pkg/image"
 )
 
-var _ = Describe("push compression", func() {
-	DescribeTable("newPushCompression",
+var _ = ginkgo.Describe("push compression", func() {
+	ginkgo.DescribeTable("newPushCompression",
 		func(format string, level *int, expectedAlgorithm, expectedManifestType string, expectedForce bool) {
 			compressionOpts, err := newPushCompression(image.LayerCompression{Format: format, Level: level})
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			if expectedAlgorithm == "" {
-				Expect(compressionOpts.Algorithm).To(BeNil())
+				gomega.Expect(compressionOpts.Algorithm).To(gomega.BeNil())
 			} else {
-				Expect(compressionOpts.Algorithm).NotTo(BeNil())
-				Expect(compressionOpts.Algorithm.Name()).To(Equal(expectedAlgorithm))
+				gomega.Expect(compressionOpts.Algorithm).NotTo(gomega.BeNil())
+				gomega.Expect(compressionOpts.Algorithm.Name()).To(gomega.Equal(expectedAlgorithm))
 			}
-			Expect(compressionOpts.Level).To(Equal(level))
-			Expect(compressionOpts.ManifestType).To(Equal(expectedManifestType))
-			Expect(compressionOpts.Force).To(Equal(expectedForce))
+			gomega.Expect(compressionOpts.Level).To(gomega.Equal(level))
+			gomega.Expect(compressionOpts.ManifestType).To(gomega.Equal(expectedManifestType))
+			gomega.Expect(compressionOpts.Force).To(gomega.Equal(expectedForce))
 		},
-		Entry("empty format forces gzip with the Docker manifest", "", nil, compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
-		Entry("empty format with level forces gzip with the Docker manifest", "", lo.ToPtr(9), compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
-		Entry("explicit gzip forces gzip with the Docker manifest", image.LayerCompressionGzip, nil, compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
-		Entry("gzip with level forces gzip with the Docker manifest", image.LayerCompressionGzip, lo.ToPtr(0), compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
-		Entry("zstd switches to the OCI manifest", image.LayerCompressionZstd, nil, compression.Zstd.Name(), "application/vnd.oci.image.manifest.v1+json", true),
-		Entry("zstd with level switches to the OCI manifest", image.LayerCompressionZstd, lo.ToPtr(22), compression.Zstd.Name(), "application/vnd.oci.image.manifest.v1+json", true),
-		Entry("none switches to the OCI manifest", image.LayerCompressionNone, nil, "", "application/vnd.oci.image.manifest.v1+json", false),
+		ginkgo.Entry("empty format forces gzip with the Docker manifest", "", nil, compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
+		ginkgo.Entry("empty format with level forces gzip with the Docker manifest", "", lo.ToPtr(9), compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
+		ginkgo.Entry("explicit gzip forces gzip with the Docker manifest", image.LayerCompressionGzip, nil, compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
+		ginkgo.Entry("gzip with level forces gzip with the Docker manifest", image.LayerCompressionGzip, lo.ToPtr(0), compression.Gzip.Name(), manifest.DockerV2Schema2MediaType, true),
+		ginkgo.Entry("zstd switches to the OCI manifest", image.LayerCompressionZstd, nil, compression.Zstd.Name(), "application/vnd.oci.image.manifest.v1+json", true),
+		ginkgo.Entry("zstd with level switches to the OCI manifest", image.LayerCompressionZstd, lo.ToPtr(22), compression.Zstd.Name(), "application/vnd.oci.image.manifest.v1+json", true),
+		ginkgo.Entry("none switches to the OCI manifest", image.LayerCompressionNone, nil, "", "application/vnd.oci.image.manifest.v1+json", false),
 	)
 
-	DescribeTable("newPushCompression rejects what LayerCompression.Validate rejects",
+	ginkgo.DescribeTable("newPushCompression rejects what LayerCompression.Validate rejects",
 		func(layerCompression image.LayerCompression) {
 			_, err := newPushCompression(layerCompression)
-			Expect(err).To(MatchError(layerCompression.Validate().Error()))
+			gomega.Expect(err).To(gomega.MatchError(layerCompression.Validate().Error()))
 		},
-		Entry("unknown format", image.LayerCompression{Format: "lz4"}),
-		Entry("format is case-sensitive", image.LayerCompression{Format: "GZIP"}),
-		Entry("none with a level", image.LayerCompression{Format: image.LayerCompressionNone, Level: lo.ToPtr(0)}),
-		Entry("default format validates the level as gzip", image.LayerCompression{Level: lo.ToPtr(10)}),
-		Entry("zstd level below the minimum", image.LayerCompression{Format: image.LayerCompressionZstd, Level: lo.ToPtr(0)}),
+		ginkgo.Entry("unknown format", image.LayerCompression{Format: "lz4"}),
+		ginkgo.Entry("format is case-sensitive", image.LayerCompression{Format: "GZIP"}),
+		ginkgo.Entry("none with a level", image.LayerCompression{Format: image.LayerCompressionNone, Level: lo.ToPtr(0)}),
+		ginkgo.Entry("default format validates the level as gzip", image.LayerCompression{Level: lo.ToPtr(10)}),
+		ginkgo.Entry("zstd level below the minimum", image.LayerCompression{Format: image.LayerCompressionZstd, Level: lo.ToPtr(0)}),
 	)
 })

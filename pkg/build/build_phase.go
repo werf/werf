@@ -1914,7 +1914,7 @@ func calculateDigest(ctx context.Context, stageName, stageDependencies string, p
 	if opts.Anchor {
 		args := []string{opts.BuildCacheVersion, opts.TargetPlatform}
 		if opts.LayerCompression != "" {
-			args = append(args, "layer-compression="+opts.LayerCompression)
+			args = append(args, "layer-compression:v1="+opts.LayerCompression)
 		}
 		for _, s := range opts.HolisticInputs {
 			if s == "" {
@@ -1940,7 +1940,7 @@ func calculateDigest(ctx context.Context, stageName, stageDependencies string, p
 	}
 
 	if opts.LayerCompression != "" {
-		checksumArgs = append(checksumArgs, opts.LayerCompression)
+		checksumArgs = append(checksumArgs, "layer-compression:v1="+opts.LayerCompression)
 		checksumArgsNames = append(checksumArgsNames, "LayerCompression")
 	}
 

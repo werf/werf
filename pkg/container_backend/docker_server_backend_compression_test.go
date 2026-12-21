@@ -58,6 +58,9 @@ var _ = ginkgo.DescribeTable("Docker layer compression requires the containerd i
 			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(expectedError)))
 		}
 	}
+	recompress, err := backend.needsRecompression(ctx, image.LayerCompression{Format: image.LayerCompressionGzip})
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(recompress).To(gomega.Equal(expectedError == ""))
 	gomega.Expect(infoRequests.Load()).To(gomega.Equal(int32(1)))
 },
 	ginkgo.Entry("containerd image store", "overlayfs", [][2]string{{"driver-type", "io.containerd.snapshotter.v1"}}, ""),

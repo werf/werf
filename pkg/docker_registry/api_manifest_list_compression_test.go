@@ -10,57 +10,59 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/types"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
 
-var _ = DescribeTable("api.PushManifestList manifest list format", func(children []manifestListChild, expectedIndexType types.MediaType) {
+var _ = ginkgo.DescribeTable("api.PushManifestList manifest list format", func(children []manifestListChild, expectedIndexType types.MediaType) {
 	ctx := context.Background()
 	fixture := newWritableBearerRegistryFixture()
-	DeferCleanup(fixture.server.Close)
+	ginkgo.DeferCleanup(fixture.server.Close)
 	registry := newAPI(apiOptions{InsecureRegistry: true})
 	repo := strings.TrimPrefix(fixture.server.URL, "http://") + "/repo"
 
 	manifests, platforms := pushChildImages(ctx, registry, repo, children)
 
 	listRef := repo + ":multiarch"
-	Expect(registry.PushManifestList(ctx, listRef, ManifestListOptions{
+	gomega.Expect(registry.PushManifestList(ctx, listRef, ManifestListOptions{
 		Manifests: manifests,
 		Platforms: platforms,
-	})).To(Succeed())
+	})).To(gomega.Succeed())
 
 	desc, _, err := registry.getImageDesc(ctx, listRef)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(desc.MediaType).To(Equal(expectedIndexType))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(desc.MediaType).To(gomega.Equal(expectedIndexType))
 
 	ii, err := desc.ImageIndex()
-	Expect(err).NotTo(HaveOccurred())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	im, err := ii.IndexManifest()
-	Expect(err).NotTo(HaveOccurred())
-	Expect(im.MediaType).To(Equal(expectedIndexType))
-	Expect(im.Manifests).To(HaveLen(len(children)))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(im.MediaType).To(gomega.Equal(expectedIndexType))
+	gomega.Expect(im.Manifests).To(gomega.HaveLen(len(children)))
 
 	for i, child := range children {
-		Expect(im.Manifests[i].MediaType).To(Equal(child.expectedTypeOut))
-		Expect(im.Manifests[i].Platform.String()).To(Equal(child.platform))
+		gomega.Expect(im.Manifests[i].MediaType).To(gomega.Equal(child.expectedTypeOut))
+		gomega.Expect(im.Manifests[i].Platform.String()).To(gomega.Equal(child.platform))
 
 		childImage, err := ii.Image(im.Manifests[i].Digest)
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		layers, err := childImage.Layers()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(layers).To(HaveLen(1))
-		Expect(layers[0].MediaType()).To(Equal(child.layerType))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(layers).To(gomega.HaveLen(1))
+		gomega.Expect(layers[0].MediaType()).To(gomega.Equal(child.layerType))
 	}
 },
-	Entry("keeps the docker manifest list for docker children", []manifestListChild{dockerChild}, types.DockerManifestList),
-	Entry("publishes an oci index for oci children", []manifestListChild{ociZstdChild}, types.OCIImageIndex),
-	Entry("publishes an oci index for mixed children", []manifestListChild{dockerChild, ociZstdChild}, types.OCIImageIndex),
+	ginkgo.Entry("keeps the docker manifest list for docker children", []manifestListChild{dockerChild}, types.DockerManifestList),
+	ginkgo.Entry("keeps the docker manifest list for OCI gzip children", []manifestListChild{ociGzipChild}, types.DockerManifestList),
+	ginkgo.Entry("publishes an OCI index for zstd layers", []manifestListChild{ociZstdChild}, types.OCIImageIndex),
+	ginkgo.Entry("publishes an OCI index for uncompressed layers", []manifestListChild{ociUncompressedChild}, types.OCIImageIndex),
+	ginkgo.Entry("publishes an oci index for mixed children", []manifestListChild{dockerChild, ociZstdChild}, types.OCIImageIndex),
 )
 
-var _ = DescribeTable("api.MutateAndPushImage manifest list format", func(children []manifestListChild, expectedIndexType types.MediaType) {
+var _ = ginkgo.DescribeTable("api.MutateAndPushImage manifest list format", func(children []manifestListChild, expectedIndexType types.MediaType) {
 	ctx := context.Background()
 	fixture := newWritableBearerRegistryFixture()
-	DeferCleanup(fixture.server.Close)
+	ginkgo.DeferCleanup(fixture.server.Close)
 	registry := newAPI(apiOptions{InsecureRegistry: true})
 	repo := strings.TrimPrefix(fixture.server.URL, "http://") + "/repo"
 
@@ -68,9 +70,9 @@ var _ = DescribeTable("api.MutateAndPushImage manifest list format", func(childr
 	for _, child := range children {
 		img := buildChildImage(child)
 		desc, err := partial.Descriptor(img)
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		cf, err := img.ConfigFile()
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		desc.Platform = cf.Platform()
 		ii = mutate.AppendManifests(ii, mutate.IndexAddendum{Add: img, Descriptor: *desc})
 	}
@@ -78,25 +80,27 @@ var _ = DescribeTable("api.MutateAndPushImage manifest list format", func(childr
 
 	sourceRef := repo + ":source"
 	sourceParsedRef, err := name.ParseReference(sourceRef, registry.parseReferenceOptionsForHost(sourceRef)...)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(registry.writeToRemote(ctx, sourceParsedRef, ii)).To(Succeed())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(registry.writeToRemote(ctx, sourceParsedRef, ii)).To(gomega.Succeed())
 
 	destRef := repo + ":dest"
-	Expect(registry.MutateAndPushImage(ctx, sourceRef, destRef)).To(Succeed())
+	gomega.Expect(registry.MutateAndPushImage(ctx, sourceRef, destRef)).To(gomega.Succeed())
 
 	desc, _, err := registry.getImageDesc(ctx, destRef)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(desc.MediaType).To(Equal(expectedIndexType))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(desc.MediaType).To(gomega.Equal(expectedIndexType))
 
 	publishedIndex, err := desc.ImageIndex()
-	Expect(err).NotTo(HaveOccurred())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	im, err := publishedIndex.IndexManifest()
-	Expect(err).NotTo(HaveOccurred())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	for i, child := range children {
-		Expect(im.Manifests[i].MediaType).To(Equal(child.expectedTypeOut))
+		gomega.Expect(im.Manifests[i].MediaType).To(gomega.Equal(child.expectedTypeOut))
 	}
 },
-	Entry("keeps the docker manifest list for docker children", []manifestListChild{dockerChild}, types.DockerManifestList),
-	Entry("publishes an oci index for oci children", []manifestListChild{ociZstdChild}, types.OCIImageIndex),
-	Entry("publishes an oci index for mixed children", []manifestListChild{dockerChild, ociZstdChild}, types.OCIImageIndex),
+	ginkgo.Entry("keeps the docker manifest list for docker children", []manifestListChild{dockerChild}, types.DockerManifestList),
+	ginkgo.Entry("keeps the docker manifest list for OCI gzip children", []manifestListChild{ociGzipChild}, types.DockerManifestList),
+	ginkgo.Entry("publishes an OCI index for zstd layers", []manifestListChild{ociZstdChild}, types.OCIImageIndex),
+	ginkgo.Entry("publishes an OCI index for uncompressed layers", []manifestListChild{ociUncompressedChild}, types.OCIImageIndex),
+	ginkgo.Entry("publishes an oci index for mixed children", []manifestListChild{dockerChild, ociZstdChild}, types.OCIImageIndex),
 )
