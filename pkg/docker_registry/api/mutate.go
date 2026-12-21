@@ -177,6 +177,13 @@ func mutateIndex(ctx context.Context, index v1.ImageIndex, dest name.Reference, 
 		return nil, nil, fmt.Errorf("getting image index media type: %w", err)
 	}
 
+	for _, desc := range indexManifest.Manifests {
+		if desc.MediaType == types.OCIManifestSchema1 || desc.MediaType == types.OCIImageIndex {
+			indexMediaType = types.OCIImageIndex
+			break
+		}
+	}
+
 	newIndex := mutate.IndexMediaType(empty.Index, indexMediaType)
 	newIndex = mutate.Annotations(newIndex, indexManifest.Annotations).(v1.ImageIndex)
 	addenda := make([]mutate.IndexAddendum, 0, len(indexManifest.Manifests))
