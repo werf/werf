@@ -1,62 +1,53 @@
 package config
 
-import (
-	"fmt"
-
-	"github.com/werf/werf/v3/pkg/image"
-)
-
-type rawCompressionLevel int
-
-func (l *rawCompressionLevel) UnmarshalYAML(unmarshal func(interface{}) error) error {
-	// yaml.v2 silently truncates fractional numbers when decoding into an int.
-	var value any
-	if err := unmarshal(&value); err != nil {
-		return err
-	}
-	level, ok := value.(int)
-	if !ok {
-		return fmt.Errorf("compression level must be an integer")
-	}
-	*l = rawCompressionLevel(level)
-	return nil
-}
+import "github.com/werf/werf/v3/pkg/image"
 
 type rawCompression struct {
-	Format string               `yaml:"format,omitempty"`
-	Level  *rawCompressionLevel `yaml:"level,omitempty"`
-
-	doc *doc `yaml:"-"`
-
-	UnsupportedAttributes map[string]interface{} `yaml:",inline"`
+	Format string `yaml:"format,omitempty"`
+	Level  *int   `yaml:"level,omitempty"`
 }
 
 func (c *rawCompression) UnmarshalYAML(unmarshal func(interface{}) error) error {
+	var source *doc
 	switch parent := parentStack.Peek().(type) {
 	case *rawMetaBuild:
-		c.doc = parent.rawMeta.doc
+		source = parent.rawMeta.doc
 	case *rawStapelImage:
-		c.doc = parent.doc
+		source = parent.doc
 	case *rawImageFromDockerfile:
-		c.doc = parent.doc
+		source = parent.doc
 	}
 
-	parentStack.Push(c)
-	type plain rawCompression
-	err := unmarshal((*plain)(c))
-	parentStack.Pop()
-	if err != nil {
+	// yaml.v2 truncates fractional numbers decoded into int and treats null as an absent field.
+	var fields map[string]any
+	if err := unmarshal(&fields); err != nil {
 		return err
 	}
-
-	if err := checkOverflow(c.UnsupportedAttributes, nil, c.doc); err != nil {
+	if value, exists := fields["format"]; exists {
+		format, ok := value.(string)
+		if !ok || format == "" {
+			return newDetailedConfigError("compression format must be a non-empty string", fields, source)
+		}
+		c.Format = format
+		delete(fields, "format")
+	}
+	if value, exists := fields["level"]; exists {
+		if number, ok := value.(float64); ok && number == float64(int(number)) {
+			value = int(number)
+		}
+		level, ok := value.(int)
+		if !ok {
+			return newDetailedConfigError("compression level must be an integer", fields, source)
+		}
+		c.Level = &level
+		delete(fields, "level")
+	}
+	if err := checkOverflow(fields, nil, source); err != nil {
 		return err
 	}
-
 	if err := c.toDirective().Validate(); err != nil {
-		return newDetailedConfigError("invalid `compression`: "+err.Error(), c, c.doc)
+		return newDetailedConfigError("invalid `compression`: "+err.Error(), c, source)
 	}
-
 	return nil
 }
 
@@ -64,6 +55,5 @@ func (c *rawCompression) toDirective() image.LayerCompression {
 	if c == nil {
 		return image.LayerCompression{}
 	}
-
-	return image.LayerCompression{Format: c.Format, Level: (*int)(c.Level)}
+	return image.LayerCompression{Format: c.Format, Level: c.Level}
 }

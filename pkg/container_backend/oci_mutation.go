@@ -24,7 +24,7 @@ import (
 
 // Docker's legacy manifest.json loses the layer media types. With the containerd
 // store, edit only the OCI config and manifest and copy the layer blobs verbatim.
-func mutateOCIArchive(ctx context.Context, input io.Reader, targetPlatform string, spec image.SpecConfig, backend BackendLoaderStorer) (string, error) {
+func mutateOCIArchive(ctx context.Context, imageName, targetPlatform string, spec image.SpecConfig, backend BackendLoaderStorer) (string, error) {
 	dir, err := tmp_manager.TempDir("image-mutation-*")
 	if err != nil {
 		return "", fmt.Errorf("create image mutation directory: %w", err)
@@ -38,9 +38,17 @@ func mutateOCIArchive(ctx context.Context, input io.Reader, targetPlatform strin
 	if err != nil {
 		return "", fmt.Errorf("open temporary image store: %w", err)
 	}
+	input, err := backend.SaveImageToStream(ctx, imageName)
+	if err != nil {
+		return "", fmt.Errorf("save Docker image: %w", err)
+	}
 	index, err := archive.ImportIndex(ctx, store, input)
+	closeErr := input.Close()
 	if err != nil {
 		return "", fmt.Errorf("import Docker image archive: %w", err)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("close Docker image archive: %w", closeErr)
 	}
 	manifest, config, err := savedImageConfig(ctx, store, index, targetPlatform)
 	if err != nil {

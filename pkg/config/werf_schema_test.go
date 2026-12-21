@@ -37,6 +37,7 @@ var _ = Describe("werf.yaml JSON schema", func() {
 			Expect(parseWerfDocument(document)).To(Succeed())
 			Expect(schema.Validate(yamlDocument(document))).To(Succeed())
 		},
+		Entry("compression with an integral numeric level", "image: app\nfrom: scratch\ncompression: {format: zstd, level: 1.0}\n"),
 		Entry("compression for all images", `
 configVersion: 1
 project: app
@@ -345,6 +346,9 @@ imageSpec:
 			Expect(parseWerfDocument(document)).NotTo(Succeed())
 			Expect(schema.Validate(yamlDocument(document))).NotTo(Succeed())
 		},
+		Entry("compression with an empty format", "image: app\nfrom: scratch\ncompression: {format: \"\"}\n"),
+		Entry("compression with a null format", "image: app\nfrom: scratch\ncompression: {format: null}\n"),
+		Entry("compression with a null level", "image: app\nfrom: scratch\ncompression: {format: none, level: null}\n"),
 		Entry("compression with an unknown format", `
 image: app
 from: alpine:3.20

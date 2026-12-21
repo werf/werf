@@ -137,22 +137,18 @@ func MutateAndPushImage(ctx context.Context, imageName, targetPlatform string, n
 		}
 	}
 
-	var usesOCI bool
 	if dockerBackend, ok := backend.(*DockerServerBackend); ok {
-		var err error
-		usesOCI, err = dockerBackend.usesContainerdStore(ctx)
+		usesOCI, err := dockerBackend.usesContainerdStore(ctx)
 		if err != nil {
 			return "", err
+		}
+		if usesOCI {
+			return mutateOCIArchive(ctx, imageName, targetPlatform, newConfig, backend)
 		}
 	}
 	imageStream, err := backend.SaveImageToStream(ctx, imageName)
 	if err != nil {
 		return "", fmt.Errorf("failed to save image: %w", err)
-	}
-
-	if usesOCI {
-		defer imageStream.Close()
-		return mutateOCIArchive(ctx, imageStream, targetPlatform, newConfig, backend)
 	}
 
 	tempTarFile, err := tmp_manager.TempFile("werf-image-mutation-*.tar")
