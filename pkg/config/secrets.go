@@ -60,6 +60,9 @@ func GetValidatedSecrets(rawSecrets []*rawSecret, giterminismManager giterminism
 	secrets := make([]Secret, 0, len(rawSecrets))
 
 	for _, s := range rawSecrets {
+		if s == nil {
+			return nil, newDetailedConfigError("secret item cannot be empty!", nil, doc)
+		}
 		secret, err := s.toDirective()
 		if err != nil {
 			return nil, newDetailedConfigError(fmt.Sprintf("unable to load build secrets: %s", err.Error()), s, s.parent.getDoc())

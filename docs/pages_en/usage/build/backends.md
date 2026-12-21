@@ -76,6 +76,17 @@ werf can use either the `overlay` or `vfs` storage driver:
 
 In general, the default driver (`overlay`) should suffice. The storage driver can be specified using the environment variable `WERF_BUILDAH_STORAGE_DRIVER`.
 
+With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integrated OverlayFS is not available for the storage directory. The most common reason is a storage directory located on overlayfs, for example on the root filesystem of a container. fuse-overlayfs makes builds noticeably slower and requires the `/dev/fuse` device. When it is in use, werf prints a warning with the reason.
+
+To use kernel-integrated OverlayFS when running werf in a container:
+
+* Mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. The werf images declare a volume only for `~/.local/share/containers` of their default non-root users, so mount it explicitly when running werf as root.
+* For Dockerfile builds, also mount a volume or tmpfs to the Buildah temporary directory (`$TMPDIR`, `/var/tmp` by default). With kernel-integrated OverlayFS the build context is mounted there as an overlay, which fails if the directory is located on overlayfs.
+
+The storage remembers that it was used with fuse-overlayfs and keeps using it even where kernel-integrated OverlayFS is available, for example on a persistent volume. To switch to kernel-integrated OverlayFS, start with a new empty storage, for example mount a new empty volume. Images and containers of the old storage, including those shared with Podman or Buildah, are not carried over, so keep the old storage until they are no longer needed.
+
+If the check of kernel-integrated OverlayFS has already failed in the current container, the new storage also has to come with a new container: the failed check is cached in the run root (`/run/containers/storage` for root) and is not repeated for another storage directory until the container is recreated or, on a host, until a reboot. The warning says when this is the case.
+
 ### Ulimits
 
 By default, Buildah mode in werf inherits the system ulimits when launching build containers. Users can override these parameters using the `WERF_BUILDAH_ULIMIT` environment variable.

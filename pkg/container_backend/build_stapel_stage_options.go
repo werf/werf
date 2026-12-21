@@ -32,7 +32,8 @@ type BuildStapelStageOptionsInterface interface {
 }
 
 type BuildStapelStageOptions struct {
-	TargetPlatform string
+	TargetPlatform   string
+	LocalBaseImageID string
 
 	Labels        []string
 	Volumes       []string

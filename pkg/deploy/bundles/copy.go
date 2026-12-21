@@ -11,12 +11,14 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/werf/nelm/v2/pkg/action"
+	nelmchart "github.com/werf/nelm/v2/pkg/chart"
 	nelmcommon "github.com/werf/nelm/v2/pkg/common"
 	v3chart "github.com/werf/nelm/v2/pkg/helm/intern/chart/v3"
 	helmchart "github.com/werf/nelm/v2/pkg/helm/pkg/chart"
 	"github.com/werf/nelm/v2/pkg/helm/pkg/chart/chartyaml"
 	chartcommon "github.com/werf/nelm/v2/pkg/helm/pkg/chart/common"
 	chart "github.com/werf/nelm/v2/pkg/helm/pkg/chart/v2"
+	chartutil "github.com/werf/nelm/v2/pkg/helm/pkg/chart/v2/util"
 	"github.com/werf/nelm/v2/pkg/werfdata"
 	"github.com/werf/werf/v3/pkg/ref"
 )
@@ -92,8 +94,9 @@ func bundleImages(ctx context.Context, ch helmchart.Charter) ([]chartyaml.Image,
 // rewriteImageValues points the werf image and repo values at repo, where the images are copied
 // keeping their tags, and the image digests at the digests of the copies, which differ from the
 // source ones for images imported from a werf 3.12 archive: .werf-data/extra-values.yaml of the
-// chart and of its werf-published dependencies, the chart values of a bundle published by
-// werf <= 3.12, and both for such a bundle repacked with .werf-data.
+// chart and of its werf-published dependencies together with the extra values merged into their
+// values.yaml at publish, the chart values of a bundle published by werf <= 3.12, and both for such
+// a bundle repacked with .werf-data.
 func rewriteImageValues(ctx context.Context, ch helmchart.Charter, repo string, imageMapping map[string]string) error {
 	accessor, err := helmchart.NewAccessor(ch)
 	if err != nil {
@@ -112,12 +115,13 @@ func rewriteImageValues(ctx context.Context, ch helmchart.Charter, repo string, 
 	}
 
 	if len(accessor.WerfDataFiles()) > 0 {
-		if err := rewriteWerfDataImageValues(ch, accessor, repo, imageMapping); err != nil {
+		// The image values in values.yaml of a bundle published by werf <= 3.12 are already retargeted.
+		if err := rewriteWerfDataImageValues(ctx, ch, accessor, repo, imageMapping, !legacy); err != nil {
 			return err
 		}
 	}
 
-	return rewriteDependencyImageValues(accessor, repo, imageMapping)
+	return rewriteDependencyImageValues(ctx, accessor, repo, imageMapping)
 }
 
 // hasLegacyImageValues reports whether the werf values of the chart are in its values.yaml, as
@@ -147,7 +151,7 @@ func werfImageValues(vals map[string]interface{}) map[string]interface{} {
 	return imageVals
 }
 
-func rewriteDependencyImageValues(accessor helmchart.Accessor, repo string, imageMapping map[string]string) error {
+func rewriteDependencyImageValues(ctx context.Context, accessor helmchart.Accessor, repo string, imageMapping map[string]string) error {
 	for _, dep := range accessor.Dependencies() {
 		depAccessor, err := helmchart.NewAccessor(dep)
 		if err != nil {
@@ -155,12 +159,12 @@ func rewriteDependencyImageValues(accessor helmchart.Accessor, repo string, imag
 		}
 
 		if len(depAccessor.WerfDataFiles()) > 0 {
-			if err := rewriteWerfDataImageValues(dep, depAccessor, repo, imageMapping); err != nil {
+			if err := rewriteWerfDataImageValues(ctx, dep, depAccessor, repo, imageMapping, true); err != nil {
 				return fmt.Errorf("dependency %q: %w", depAccessor.Name(), err)
 			}
 		}
 
-		if err := rewriteDependencyImageValues(depAccessor, repo, imageMapping); err != nil {
+		if err := rewriteDependencyImageValues(ctx, depAccessor, repo, imageMapping); err != nil {
 			return err
 		}
 	}
@@ -168,7 +172,9 @@ func rewriteDependencyImageValues(accessor helmchart.Accessor, repo string, imag
 	return nil
 }
 
-func rewriteWerfDataImageValues(ch helmchart.Charter, accessor helmchart.Accessor, repo string, imageMapping map[string]string) error {
+// rewriteWerfDataImageValues rewrites the image values in .werf-data/extra-values.yaml of the chart
+// and, with rewriteBakedValues, the ones merged into its values.yaml at publish.
+func rewriteWerfDataImageValues(ctx context.Context, ch helmchart.Charter, accessor helmchart.Accessor, repo string, imageMapping map[string]string, rewriteBakedValues bool) error {
 	data, err := werfdata.Parse(accessor.WerfDataFiles())
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", werfdata.DirName, err)
@@ -177,6 +183,23 @@ func rewriteWerfDataImageValues(ch helmchart.Charter, accessor helmchart.Accesso
 	sourceExtraValues, err := json.Marshal(data.ExtraValues)
 	if err != nil {
 		return fmt.Errorf("marshal image values: %w", err)
+	}
+
+	rawValues, hasRawValues := lo.Find(accessor.RawFiles(), func(f *chartcommon.File) bool {
+		return f.Name == chartutil.ValuesfileName
+	})
+
+	// A chart published for Helm has the extra values merged into its values.yaml too.
+	var baked bool
+	if rewriteBakedValues && hasRawValues && len(data.ExtraValues) > 0 {
+		values, err := nelmchart.LoadValuesYAML(ctx, rawValues.Data)
+		if err != nil {
+			return fmt.Errorf("load %s: %w", chartutil.ValuesfileName, err)
+		}
+
+		if baked, err = containsValues(values, data.ExtraValues); err != nil {
+			return fmt.Errorf("compare %s with %s extra values: %w", chartutil.ValuesfileName, werfdata.DirName, err)
+		}
 	}
 
 	if err := retargetImageValues(data.ExtraValues, repo, imageMapping); err != nil {
@@ -194,12 +217,78 @@ func rewriteWerfDataImageValues(ch helmchart.Charter, accessor helmchart.Accesso
 		return nil
 	}
 
+	if baked {
+		overwriteValues(accessor.Values(), data.ExtraValues)
+
+		// Chart copy saves the changed raw values.yaml as is instead of marshaling the values, which
+		// would drop its comments and round its big integers.
+		if rawValues.Data, err = nelmchart.MergeValuesYAML(ctx, rawValues.Data, data.ExtraValues); err != nil {
+			return fmt.Errorf("merge extra values into %s: %w", chartutil.ValuesfileName, err)
+		}
+	}
+
 	files, err := data.ChartFiles()
 	if err != nil {
 		return fmt.Errorf("build %s files: %w", werfdata.DirName, err)
 	}
 
 	return setWerfDataFiles(ch, files)
+}
+
+// containsValues reports whether vals has every value of sub at the same path. Values are compared
+// as JSON, since values.yaml decodes numbers as json.Number and .werf-data extra values as int64.
+func containsValues(vals, sub map[string]interface{}) (bool, error) {
+	for key, subVal := range sub {
+		val, found := vals[key]
+		if !found {
+			return false, nil
+		}
+
+		if subMap, ok := subVal.(map[string]interface{}); ok {
+			valMap, ok := val.(map[string]interface{})
+			if !ok {
+				return false, nil
+			}
+
+			contains, err := containsValues(valMap, subMap)
+			if err != nil || !contains {
+				return contains, err
+			}
+
+			continue
+		}
+
+		subJSON, err := json.Marshal(subVal)
+		if err != nil {
+			return false, fmt.Errorf("marshal value %q: %w", key, err)
+		}
+
+		valJSON, err := json.Marshal(val)
+		if err != nil {
+			return false, fmt.Errorf("marshal value %q: %w", key, err)
+		}
+
+		if !bytes.Equal(subJSON, valJSON) {
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
+// overwriteValues sets every value of src at its path in dst, in place, keeping the other values of
+// dst, such as image values the chart author added next to the baked ones.
+func overwriteValues(dst, src map[string]interface{}) {
+	for key, srcVal := range src {
+		srcMap, srcIsMap := srcVal.(map[string]interface{})
+		dstMap, dstIsMap := dst[key].(map[string]interface{})
+		if srcIsMap && dstIsMap {
+			overwriteValues(dstMap, srcMap)
+			continue
+		}
+
+		dst[key] = srcVal
+	}
 }
 
 func retargetImageValues(vals map[string]interface{}, repo string, imageMapping map[string]string) error {

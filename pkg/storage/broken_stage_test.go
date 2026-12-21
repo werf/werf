@@ -71,7 +71,7 @@ var _ = ginkgo.Describe("Broken stage counting", func() {
 		stages := newRepoStorage(&brokenStageRegistry{markerRegistry: newMarkerRegistry(), err: brokenErr}, stagesRepo)
 
 		err := stages.MutateAndPushImage(opstats.NewContext(ctx, collector), "repo:src", "repo:dest", image.SpecConfig{},
-			container_backend.NewLegacyStageImage(nil, "repo:dest", nil, ""))
+			container_backend.NewLegacyStageImage(nil, "repo:dest", nil, ""), MutateAndPushImageOptions{})
 
 		gomega.Expect(err).To(gomega.MatchError(ErrBrokenImage))
 		gomega.Expect(brokenCount(collector)).To(gomega.Equal(1))

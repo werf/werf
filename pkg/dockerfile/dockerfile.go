@@ -30,6 +30,9 @@ type Dockerfile struct {
 }
 
 func (df *Dockerfile) GetTargetStage() (*DockerfileStage, error) {
+	if len(df.Stages) == 0 {
+		return nil, fmt.Errorf("dockerfile contains no stages to build")
+	}
 	if df.Target == "" {
 		return df.Stages[len(df.Stages)-1], nil
 	}

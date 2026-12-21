@@ -56,10 +56,12 @@ type BuildDockerfileOpts struct {
 
 type BuildDockerfileStageOptions struct {
 	CommonOpts
+	LocalBaseImageID    string
 	BuildContextArchive BuildContextArchiver
 }
 
 type BuildOptions struct {
+	LocalBaseImageID      string
 	TargetPlatform        string
 	LayerCompression      image.LayerCompression
 	Network               string

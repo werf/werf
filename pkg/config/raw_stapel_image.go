@@ -159,6 +159,9 @@ func (c *rawStapelImage) toStapelImageBaseDirective(giterminismManager gitermini
 	imageBase.Network = c.Network
 
 	for _, git := range c.RawGit {
+		if git == nil {
+			return nil, newDetailedConfigError("git item cannot be empty!", nil, c.doc)
+		}
 		if git.gitType() == "local" {
 			if gitLocal, err := git.toGitLocalDirective(); err != nil {
 				return nil, err
@@ -183,6 +186,9 @@ func (c *rawStapelImage) toStapelImageBaseDirective(giterminismManager gitermini
 	}
 
 	for _, importArtifact := range c.RawImport {
+		if importArtifact == nil {
+			return nil, newDetailedConfigError("import item cannot be empty!", nil, c.doc)
+		}
 		if importArtifactDirective, err := importArtifact.toDirective(); err != nil {
 			return nil, err
 		} else {
@@ -195,6 +201,9 @@ func (c *rawStapelImage) toStapelImageBaseDirective(giterminismManager gitermini
 	}
 
 	for _, rawDep := range c.RawDependencies {
+		if rawDep == nil {
+			return nil, newDetailedConfigError("dependency item cannot be empty!", nil, c.doc)
+		}
 		dependencyDirective, err := rawDep.toDirective()
 		if err != nil {
 			return nil, err
@@ -234,6 +243,9 @@ func (c *rawStapelImage) toBaseStapelImageBaseDirective(giterminismManager giter
 	imageBase.Name = name
 
 	for _, mount := range c.RawMount {
+		if mount == nil {
+			return nil, newDetailedConfigError("mount item cannot be empty!", nil, c.doc)
+		}
 		if imageMount, err := mount.toDirective(giterminismManager); err != nil {
 			return nil, err
 		} else {

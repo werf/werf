@@ -89,4 +89,4 @@ _Зависимости стадии_ — это данные, которые н
 {% endfor %}
 </div>
 
-<link rel="stylesheet" type="text/css" href="{{ assets["stages.css"].digest_path | true_relative_url }}" />
+<link rel="stylesheet" type="text/css" href="{{ "css/stages.css" | true_relative_url }}" />

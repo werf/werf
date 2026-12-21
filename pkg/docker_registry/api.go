@@ -805,6 +805,10 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 			return fmt.Errorf("unable to create image descriptor of %q: %w", info.Name, err)
 		}
 		newdesc.Platform = cf.Platform()
+		if len(opts.Annotations) > 0 {
+			// An annotated index entry must not repeat the child manifest annotations.
+			newdesc.Annotations = nil
+		}
 
 		adds = append(adds, mutate.IndexAddendum{
 			Add:        img,
@@ -826,6 +830,10 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 	// }
 
 	ii := mutate.IndexMediaType(empty.Index, indexMediaType)
+	if len(opts.Annotations) > 0 {
+		ii = mutate.IndexMediaType(ii, types.OCIImageIndex)
+		ii = mutate.Annotations(ii, opts.Annotations).(v1.ImageIndex)
+	}
 	ii = mutate.AppendManifests(ii, adds...)
 
 	digest, err := ii.Digest()

@@ -481,6 +481,29 @@ imageSpec:
 
 > **Note:** Configuration for a specific image takes precedence over global configuration. String values will be overwritten, and for multi-valued directives, the data will be merged based on priority.
 
+### Manifest annotations
+
+Use `imageSpec.manifest.annotations` to set [OCI annotations](https://github.com/opencontainers/image-spec/blob/v1.1.1/annotations.md#rules) on the published image manifest. Annotations are stored in the registry next to the image and can be read with `crane manifest`. They are not image labels: labels are stored in the image config and are set with `imageSpec.config.labels`.
+
+```yaml
+image: app
+dockerfile: Dockerfile
+imageSpec:
+  manifest:
+    annotations:
+      org.opencontainers.image.title: "Example application"
+      com.example.channel: "pilot"
+```
+
+- As with `imageSpec.config.labels`, werf reads numbers and booleans as strings. For example, `com.example.build: 42` sets the value `"42"`. An empty string is a valid value.
+- Existing annotations of the image are kept. A key set in `werf.yaml` overrides the same key.
+- For a single platform, the annotations are set on the [OCI Image Manifest](https://github.com/opencontainers/image-spec/blob/v1.1.1/manifest.md). The manifest is published with OCI media types.
+- For multiple platforms, the annotations are set on each platform manifest and on the top-level [OCI Image Index](https://github.com/opencontainers/image-spec/blob/v1.1.1/image-index.md). The index receives only the annotations from `werf.yaml`, not the platform metadata of the first platform.
+- Changing annotations changes the image tag and digest. Redeploy the image to apply the change. If the image already has an `imageSpec` stage and the preceding stages are cached, werf rebuilds only `imageSpec`. Adding `imageSpec` for the first time changes the cache key of the previous final stage and may cause werf to rebuild it.
+- Avoid values that change on every commit, such as a revision or a build date: each commit then produces a new tag and republishes the image.
+- The local stages storage (without `--repo`) cannot store manifest annotations, so the build fails with an error. Set a container registry with `--repo` to use this directive.
+- The directive is supported only for a specific image. The global `build.imageSpec` does not accept `manifest`.
+
 ### Build process changes
 
 Changing the image configuration does not directly affect the build process but allows you to configure aspects such as removing unnecessary volumes or adding environment variables for the base image. Example:
@@ -733,6 +756,38 @@ dependencies:
 ```
 
 During the build, werf will automatically insert the appropriate names and identifiers into the referenced build-arguments. werf will take care of all orchestration and dependency mapping and then build everything in one step (as part of the `werf build` command).
+
+A Stapel image receives the same information through environment variables (`targetEnv`), which are available starting from the stage specified by `before`, or in the stages following the one specified by `after`:
+
+```yaml
+# werf.yaml
+image: app
+from: alpine
+dependencies:
+- from: auth
+  before: setup
+  imports:
+  - type: ImageName
+    targetEnv: AUTH_IMAGE_NAME
+  - type: ImageDigest
+    targetEnv: AUTH_IMAGE_DIGEST
+shell:
+  setup:
+  - mkdir -p /app
+  - echo AUTH_IMAGE_NAME=${AUTH_IMAGE_NAME}     >> /app/modules_images.env
+  - echo AUTH_IMAGE_DIGEST=${AUTH_IMAGE_DIGEST} >> /app/modules_images.env
+```
+
+The following information about an image can be imported (the examples are for an image published with `--repo registry.example.com/project`):
+
+| Type | Value | Example |
+|------|-------|---------|
+| `ImageName` | Full name of the image | `registry.example.com/project:b94607bcb6e03a6ee07c8dc912739d6ab8ef2efc985227fa82d3de6f-1752510311968` |
+| `ImageRepo` | Repository of the image | `registry.example.com/project` |
+| `ImageTag` | Tag of the image | `b94607bcb6e03a6ee07c8dc912739d6ab8ef2efc985227fa82d3de6f-1752510311968` |
+| `ImageDigest` | Digest of the image manifest in the container registry | `sha256:54f564edebb6e0699dc0e43de4165488f86fbc76b0c89d88311d7cc06ae397f5` |
+
+> **Note:** `ImageName` and `ImageRepo` contain the repository, so an image that receives them is not reused from another repository: when building with a different `--repo` or with `--secondary-repo`, werf rebuilds the stages that receive these values so that they point to the images in the current repository. `ImageDigest` prevents reuse only when the manifest of the dependency differs in the current repository: werf preserves manifests when copying stages from `--secondary-repo`, so their digests remain the same. `ImageTag` stays the same when stages are copied between repositories and does not affect reuse.
 
 ## Using intermediate and final images
 

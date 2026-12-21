@@ -26,6 +26,7 @@ type ImageSpec struct {
 	StopSignal              string            `yaml:"stopSignal,omitempty"`
 	Expose                  []string          `yaml:"expose,omitempty"`
 	Healthcheck             *healthConfig     `yaml:"healthcheck,omitempty"`
+	ManifestAnnotations     map[string]string `yaml:"manifestAnnotations,omitempty"`
 
 	raw       *rawImageSpec
 	rawGlobal *rawImageSpecGlobal

@@ -1,7 +1,16 @@
+{%- if markdown_twin %}
+```yaml
+{%- for section in site.data.werf_yaml.sections %}
+--- # {{ section.description | get_lang_field_or_raise_error }}
+{%- include reference/configuration_yaml.liquid directives=section.directives indent=0 %}
+{%- endfor %}
+```
+{% else -%}
 <link rel="stylesheet" type="text/css" href="/css/configuration-table.css" />
 
 <div class="werf-configuration-table">
     <table aria-hidden=true>
+        {%- include reference/configuration_table_head.html %}
         {{ "tableLineCounter" | reset_shared_counter }}
         {% for section in site.data.werf_yaml.sections %}
             <tr id="{{ section.id }}" class="section {{ section.id }}">
@@ -55,3 +64,4 @@
         </script>
     </table>
 </div>
+{%- endif %}

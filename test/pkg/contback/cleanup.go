@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/distribution/reference"
+	"github.com/onsi/ginkgo/v2"
 )
 
 type cleanupImage struct {
@@ -23,8 +25,11 @@ type cleanupImage struct {
 
 var errCleanupImageInUse = errors.New("test image is still in use")
 
+const cleanupBusyGracePeriod = 30 * time.Second
+
 type CleanupProjectOptions struct {
 	Repositories []string
+	BackendModes []string
 }
 
 type BuildahContainer struct {
@@ -55,19 +60,32 @@ func CleanupProject(ctx context.Context, projectName string, opts CleanupProject
 		return fmt.Errorf("refuse cleanup of non-test project %q", projectName)
 	}
 
+	useDocker, useBuildah := len(opts.BackendModes) == 0, len(opts.BackendModes) == 0
+	for _, mode := range opts.BackendModes {
+		switch mode {
+		case "", "docker":
+			useDocker = true
+		case "native-rootless", "native-chroot", "auto", "default":
+			useBuildah = true
+		default:
+			useDocker, useBuildah = true, true
+		}
+	}
 	var cleanupErrors []error
 	repos := append(slices.Clone(opts.Repositories), os.Getenv("WERF_REPO"), os.Getenv("WERF_FINAL_REPO"))
-	if _, err := exec.LookPath("docker"); err == nil {
-		if err := cleanupDockerProjectImages(ctx, projectName, repos, func(ctx context.Context, ref string) error {
-			_, err := cleanupCommand(ctx, "docker", []string{"rmi", "--no-prune", ref})
-			return err
-		}); err != nil {
-			cleanupErrors = append(cleanupErrors, err)
+	if useDocker {
+		if _, err := exec.LookPath("docker"); err == nil {
+			if err := cleanupDockerProjectImages(ctx, projectName, repos, ginkgo.GinkgoWriter, func(ctx context.Context, ref string) error {
+				_, err := cleanupCommand(ctx, "docker", []string{"rmi", "--no-prune", ref})
+				return err
+			}); err != nil {
+				cleanupErrors = append(cleanupErrors, err)
+			}
+		} else if !errors.Is(err, exec.ErrNotFound) {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("locate docker CLI: %w", err))
 		}
-	} else if !errors.Is(err, exec.ErrNotFound) {
-		cleanupErrors = append(cleanupErrors, fmt.Errorf("locate docker CLI: %w", err))
 	}
-	if buildahAvailable() {
+	if useBuildah && buildahAvailable() {
 		if err := cleanupBuildahProject(ctx, projectName, repos); err != nil {
 			cleanupErrors = append(cleanupErrors, err)
 		}
@@ -75,8 +93,18 @@ func CleanupProject(ctx context.Context, projectName string, opts CleanupProject
 	return errors.Join(cleanupErrors...)
 }
 
-func cleanupDockerProjectImages(ctx context.Context, projectName string, repos []string, removeImage func(context.Context, string) error) error {
+func cleanupDockerProjectImages(ctx context.Context, projectName string, repos []string, diagnostics io.Writer, removeImage func(context.Context, string) error) error {
+	var taggedIDs []string
 	list := func() ([]string, error) {
+		if len(taggedIDs) > 0 {
+			dangling, err := inspectDanglingDockerImages(ctx, taggedIDs)
+			taggedIDs = nil
+			if err != nil {
+				fmt.Fprintf(diagnostics, "docker cleanup for %s: falling back to full inventory: %v\n", projectName, err)
+			} else if len(dangling) > 0 {
+				return dangling, nil
+			}
+		}
 		args := []string{"images", "--filter", "label=werf=" + projectName, "--all", "--no-trunc", "--digests", "--format", "{{json .}}"}
 		output, err := cleanupCommand(ctx, "docker", args)
 		if err != nil {
@@ -86,26 +114,89 @@ func cleanupDockerProjectImages(ctx context.Context, projectName string, repos [
 		if err != nil {
 			return nil, err
 		}
-		return projectImageReferences(images, projectName, repos), nil
+		refs := projectImageReferences(images, projectName, repos)
+		for _, image := range images {
+			if len(image.Names) == 1 && image.ID != "" {
+				if _, owned := slices.BinarySearch(refs, image.Names[0]); owned {
+					taggedIDs = append(taggedIDs, image.ID)
+				}
+			}
+		}
+		slices.Sort(taggedIDs)
+		taggedIDs = slices.Compact(taggedIDs)
+		return refs, nil
 	}
 
-	return cleanupImageReferences(ctx, "docker", list, removeImage)
+	return cleanupImageReferences(ctx, "docker", diagnostics, list, func(ctx context.Context, ref string) error {
+		err := removeImage(ctx, ref)
+		if err != nil {
+			taggedIDs = nil
+		}
+		return err
+	})
 }
 
-func cleanupImageReferences(ctx context.Context, backend string, list func() ([]string, error), removeImage func(context.Context, string) error) error {
+func inspectDanglingDockerImages(ctx context.Context, ids []string) ([]string, error) {
+	args := append([]string{"image", "inspect"}, ids...)
+	output, err := exec.CommandContext(ctx, "docker", args...).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if ctx.Err() != nil || !errors.As(err, &exitErr) {
+			return nil, fmt.Errorf("inspect stage images: %w", err)
+		}
+		for line := range strings.SplitSeq(strings.TrimSpace(string(exitErr.Stderr)), "\n") {
+			id, missing := strings.CutPrefix(line, "Error response from daemon: No such image: ")
+			if _, known := slices.BinarySearch(ids, id); exitErr.ExitCode() != 1 || !missing || !known {
+				return nil, fmt.Errorf("inspect stage images: %w: %s", err, line)
+			}
+		}
+	}
+	var images []struct {
+		ID          string
+		RepoTags    []string
+		RepoDigests []string
+	}
+	if err := json.Unmarshal(output, &images); err != nil {
+		return nil, fmt.Errorf("decode inspected stage images: %w", err)
+	}
+	var dangling []string
+	for _, image := range images {
+		if _, known := slices.BinarySearch(ids, image.ID); !known {
+			return nil, fmt.Errorf("inspect returned unrequested image ID %q", image.ID)
+		}
+		if len(image.RepoTags) == 0 && len(image.RepoDigests) == 0 {
+			dangling = append(dangling, image.ID)
+		}
+	}
+	return dangling, nil
+}
+
+func cleanupImageReferences(ctx context.Context, backend string, diagnostics io.Writer, list func() ([]string, error), removeImage func(context.Context, string) error) error {
 	refs, err := list()
 	if err != nil {
 		return fmt.Errorf("list %s test images: %w", backend, err)
 	}
+	var busySince time.Time
+	reportedBusy := make(map[string]bool)
 	for pass := 0; len(refs) > 0; pass++ {
 		var cleanupErrors []error
-		onlyInUseErrors := true
+		allRefsBusy := true
 		for _, ref := range refs {
 			if err := removeImage(ctx, ref); err != nil {
 				if !errors.Is(err, errCleanupImageInUse) {
-					onlyInUseErrors = false
+					allRefsBusy = false
+				} else {
+					if busySince.IsZero() {
+						busySince = time.Now()
+					}
+					if !reportedBusy[ref] {
+						fmt.Fprintf(diagnostics, "%s cleanup: image %q is still in use: %v\n", backend, ref, err)
+						reportedBusy[ref] = true
+					}
 				}
 				cleanupErrors = append(cleanupErrors, fmt.Errorf("remove %s test image %q: %w", backend, ref, err))
+			} else {
+				allRefsBusy = false
 			}
 		}
 		remaining, err := list()
@@ -117,7 +208,11 @@ func cleanupImageReferences(ctx context.Context, backend string, list func() ([]
 			return nil
 		}
 		cleanupErr := errors.Join(cleanupErrors...)
-		if slices.Equal(refs, remaining) && onlyInUseErrors && errors.Is(cleanupErr, errCleanupImageInUse) && pass < 100 {
+		unchanged := slices.Equal(refs, remaining)
+		if !unchanged {
+			busySince = time.Time{}
+		}
+		if unchanged && allRefsBusy && time.Since(busySince) < cleanupBusyGracePeriod && pass < 100 {
 			timer := time.NewTimer(time.Second)
 			select {
 			case <-ctx.Done():
@@ -125,7 +220,7 @@ func cleanupImageReferences(ctx context.Context, backend string, list func() ([]
 				return errors.Join(cleanupErr, fmt.Errorf("wait for %s test images to be released: %w", backend, ctx.Err()))
 			case <-timer.C:
 			}
-		} else if slices.Equal(refs, remaining) || pass >= 100 {
+		} else if unchanged || pass >= 100 {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("%s test images remain: %s", backend, strings.Join(remaining, ", ")))
 			return errors.Join(cleanupErrors...)
 		}

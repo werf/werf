@@ -11,9 +11,11 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/werf/lockgate"
 	"github.com/werf/werf/v3/pkg/true_git"
 	"github.com/werf/werf/v3/pkg/werf"
 	"github.com/werf/werf/v3/test/pkg/utils"
@@ -120,6 +122,92 @@ var _ = Describe("Remote shallow mirror", func() {
 			resolvedCommit, err := otherRepo.LatestBranchCommit(ctx, "other")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resolvedCommit).To(Equal(otherCommit))
+		})
+
+		It("fetches its branch when a peer creates the mirror while it waits for the lock", func(ctx SpecContext) {
+			gitInSource(ctx, "checkout", "-b", "other")
+			gitInSource(ctx, "commit", "--allow-empty", "-m", "other")
+			otherCommit := utils.GetHeadCommit(ctx, sourceDir)
+			gitInSource(ctx, "checkout", "main")
+
+			peerRepo := openRemote("main", "", "")
+			otherRepo := openRemote("other", "", "")
+
+			_, mirrorLock, err := werf.HostLocker().AcquireLock(ctx, fmt.Sprintf("remote_git.%s.%s", otherRepo.getRepoID(), mirrorKindFull), lockgate.AcquireOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			releaseMirrorLock := sync.OnceValue(func() error { return werf.HostLocker().ReleaseLock(mirrorLock) })
+			DeferCleanup(releaseMirrorLock)
+
+			done := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				done <- otherRepo.CloneAndFetch(ctx)
+			}()
+
+			// Clone takes the mapping lock only after its existence check: once it is
+			// busy, the waiter has seen no mirror and is parked on mirrorLock.
+			mappingLockName := fmt.Sprintf("remote_git_mapping.%s", otherRepo.Name)
+			Eventually(func() (bool, error) {
+				acquired, lock, err := werf.HostLocker().AcquireLock(ctx, mappingLockName, lockgate.AcquireOptions{NonBlocking: true})
+				if err != nil || !acquired {
+					return false, err
+				}
+				return true, werf.HostLocker().ReleaseLock(lock)
+			}, 30*time.Second, 20*time.Millisecond).Should(BeFalse())
+
+			_, err = peerRepo.cloneFullCore(ctx, mirrorKindFull)
+			Expect(err).NotTo(HaveOccurred())
+			rawRepo, err := git.PlainOpen(peerRepo.GetClonePath())
+			Expect(err).NotTo(HaveOccurred())
+			_, err = rawRepo.Reference(plumbing.NewRemoteReferenceName("origin", "other"), true)
+			Expect(err).To(MatchError(plumbing.ErrReferenceNotFound))
+			Expect(releaseMirrorLock()).To(Succeed())
+
+			Eventually(done, 30*time.Second).Should(Receive(Succeed()))
+			resolvedCommit, err := otherRepo.LatestBranchCommit(ctx, "other")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resolvedCommit).To(Equal(otherCommit))
+		})
+
+		Context("when a peer cloned a single-branch full mirror while it waited for the lock", func() {
+			var mainCommit, otherCommit string
+
+			BeforeEach(func(ctx SpecContext) {
+				mainCommit = utils.GetHeadCommit(ctx, sourceDir)
+				gitInSource(ctx, "checkout", "-b", "other")
+				gitInSource(ctx, "commit", "--allow-empty", "-m", "other")
+				otherCommit = utils.GetHeadCommit(ctx, sourceDir)
+				gitInSource(ctx, "checkout", "main")
+
+				mainRepo := openRemote("main", "", "")
+				Expect(mainRepo.CloneAndFetch(ctx)).To(Succeed())
+
+				rawRepo, err := git.PlainOpen(mainRepo.GetClonePath())
+				Expect(err).NotTo(HaveOccurred())
+				_, err = rawRepo.Reference(plumbing.NewRemoteReferenceName("origin", "other"), true)
+				Expect(err).To(MatchError(plumbing.ErrReferenceNotFound))
+			})
+
+			It("fetches the branch when restoring the mirror without a pinned commit", func(ctx SpecContext) {
+				otherRepo := openRemote("other", "", "")
+				Expect(otherRepo.mappedCommit()).To(BeEmpty())
+				Expect(otherRepo.withMirrorKindLock(ctx, mirrorKindFull, func() error {
+					return otherRepo.restoreMirror(ctx, mirrorKindFull, "")
+				})).To(Succeed())
+
+				resolvedCommit, err := otherRepo.LatestBranchCommit(ctx, "other")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resolvedCommit).To(Equal(otherCommit))
+			})
+
+			It("restores the mirror without fetching when the pinned commit is already in it", func(ctx SpecContext) {
+				gitInSource(ctx, "branch", "-D", "other")
+
+				otherRepo := openRemote("other", "", "")
+				Expect(otherRepo.withMirrorKindLock(ctx, mirrorKindFull, func() error {
+					return otherRepo.restoreMirror(ctx, mirrorKindFull, mainCommit)
+				})).To(Succeed())
+			})
 		})
 	})
 

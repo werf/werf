@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/werf/nelm/v2/pkg/action"
 	nelmcommon "github.com/werf/nelm/v2/pkg/common"
 	"github.com/werf/nelm/v2/pkg/helm/pkg/chart/chartyaml"
+	chartcommon "github.com/werf/nelm/v2/pkg/helm/pkg/chart/common"
 	"github.com/werf/nelm/v2/pkg/helm/pkg/chart/loader"
 	chart "github.com/werf/nelm/v2/pkg/helm/pkg/chart/v2"
 	chartv2util "github.com/werf/nelm/v2/pkg/helm/pkg/chart/v2/util"
@@ -217,6 +219,131 @@ var _ = Describe("Bundle copy", func() {
 		}
 	})
 
+	It("should point the werf values baked into values.yaml of a chart and of its werf-published dependencies at the new repo", func() {
+		authorValues := map[string]interface{}{
+			"replicas": float64(1),
+			"werf":     map[string]interface{}{"image": map[string]interface{}{"external": "example.org/external:1"}},
+		}
+		bakedPackOptions := func() action.ChartPackOptions {
+			opts := werfDataChartPackOptions(ctx, fromRepo, imageDigest)
+			opts.ExtraValues = bakedExtraValues(fromRepo, imageDigest)
+			opts.BakeExtraValues = true
+
+			return opts
+		}
+
+		leafDir := writeOldBundleChart(fromRepo, "0.1.0", authorValues)
+		rootDir := writeOldBundleChart(fromRepo, "0.1.0", authorValues)
+		Expect(os.MkdirAll(filepath.Join(rootDir, "charts"), 0o755)).To(Succeed())
+		packTestChart(ctx, leafDir, "leaf", filepath.Join(rootDir, "charts"), bakedPackOptions())
+
+		Expect(Publish(ctx, rootDir, fromRepo, "1.2.3", PublishOptions{ChartPackOptions: bakedPackOptions()})).To(Succeed())
+
+		Expect(Copy(ctx, fromRepo+":1.2.3", toRepo+":4.5.6", copyOpts)).To(Succeed())
+
+		expectedValues, err := json.Marshal(chartcommon.MergeMaps(authorValues, bakedExtraValues(toRepo, imageDigest)))
+		Expect(err).To(Succeed())
+
+		root := pullTestChart(ctx, testRegistryClient, toRepo, "4.5.6")
+		for _, ch := range []*chart.Chart{root, root.Dependencies()[0]} {
+			values, err := json.Marshal(ch.Values)
+			Expect(err).To(Succeed())
+			Expect(values).To(MatchJSON(expectedValues))
+
+			data, err := werfdata.Parse(ch.WerfDataFiles)
+			Expect(err).To(Succeed())
+			Expect(data.ExtraValues).To(Equal(bakedExtraValues(toRepo, imageDigest)))
+		}
+	})
+
+	It("should keep the rest of a baked values.yaml as it is when copying", func() {
+		chartDir := writeOldBundleChart(fromRepo, "0.1.0", nil)
+		Expect(os.WriteFile(filepath.Join(chartDir, "values.yaml"), []byte("# the account\naccountID: 9007199254740993\n"), 0o644)).To(Succeed())
+
+		packOpts := werfDataChartPackOptions(ctx, fromRepo, imageDigest)
+		packOpts.ExtraValues = bakedExtraValues(fromRepo, imageDigest)
+		packOpts.ExtraValues["werf"].(map[string]interface{})["build"] = int64(9007199254740993)
+		packOpts.BakeExtraValues = true
+		Expect(Publish(ctx, chartDir, fromRepo, "1.2.3", PublishOptions{ChartPackOptions: packOpts})).To(Succeed())
+
+		Expect(Copy(ctx, fromRepo+":1.2.3", toRepo+":4.5.6", copyOpts)).To(Succeed())
+
+		rawValues, found := lo.Find(pullTestChart(ctx, testRegistryClient, toRepo, "4.5.6").Raw, func(f *chartcommon.File) bool {
+			return f.Name == "values.yaml"
+		})
+		Expect(found).To(BeTrue())
+		Expect(string(rawValues.Data)).To(HavePrefix("# the account\naccountID: 9007199254740993\n"))
+		Expect(string(rawValues.Data)).To(ContainSubstring(toRepo + ":tag-1"))
+		Expect(string(rawValues.Data)).To(ContainSubstring("build: 9007199254740993"))
+		Expect(string(rawValues.Data)).NotTo(ContainSubstring(fromRepo))
+	})
+
+	It("should point the baked werf values at the new repo when values.yaml has several documents", func() {
+		bakedValues, err := yaml.Marshal(bakedExtraValues(fromRepo, imageDigest))
+		Expect(err).To(Succeed())
+
+		chartDir := writeOldBundleChart(fromRepo, "0.1.0", nil)
+		Expect(os.WriteFile(filepath.Join(chartDir, "values.yaml"), append(bakedValues, []byte("---\nreplicas: 2\n")...), 0o644)).To(Succeed())
+
+		packOpts := werfDataChartPackOptions(ctx, fromRepo, imageDigest)
+		packOpts.ExtraValues = bakedExtraValues(fromRepo, imageDigest)
+		Expect(Publish(ctx, chartDir, fromRepo, "1.2.3", PublishOptions{ChartPackOptions: packOpts})).To(Succeed())
+
+		Expect(Copy(ctx, fromRepo+":1.2.3", toRepo+":4.5.6", copyOpts)).To(Succeed())
+
+		expectedValues, err := json.Marshal(chartcommon.MergeMaps(bakedExtraValues(toRepo, imageDigest), map[string]interface{}{"replicas": 2}))
+		Expect(err).To(Succeed())
+
+		values, err := json.Marshal(pullTestChart(ctx, testRegistryClient, toRepo, "4.5.6").Values)
+		Expect(err).To(Succeed())
+		Expect(values).To(MatchJSON(expectedValues))
+	})
+
+	It("should keep werf values in values.yaml when a later document of it overrides one of them", func() {
+		bakedValues, err := yaml.Marshal(bakedExtraValues(fromRepo, imageDigest))
+		Expect(err).To(Succeed())
+
+		chartDir := writeOldBundleChart(fromRepo, "0.1.0", nil)
+		Expect(os.WriteFile(filepath.Join(chartDir, "values.yaml"), append(bakedValues, []byte("---\nwerf:\n  env: edited\n")...), 0o644)).To(Succeed())
+
+		packOpts := werfDataChartPackOptions(ctx, fromRepo, imageDigest)
+		packOpts.ExtraValues = bakedExtraValues(fromRepo, imageDigest)
+		Expect(Publish(ctx, chartDir, fromRepo, "1.2.3", PublishOptions{ChartPackOptions: packOpts})).To(Succeed())
+
+		Expect(Copy(ctx, fromRepo+":1.2.3", toRepo+":4.5.6", copyOpts)).To(Succeed())
+
+		expectedValues, err := json.Marshal(chartcommon.MergeMaps(bakedExtraValues(fromRepo, imageDigest), map[string]interface{}{
+			"werf": map[string]interface{}{"env": "edited"},
+		}))
+		Expect(err).To(Succeed())
+
+		ch := pullTestChart(ctx, testRegistryClient, toRepo, "4.5.6")
+		values, err := json.Marshal(ch.Values)
+		Expect(err).To(Succeed())
+		Expect(values).To(MatchJSON(expectedValues))
+
+		data, err := werfdata.Parse(ch.WerfDataFiles)
+		Expect(err).To(Succeed())
+		Expect(data.ExtraValues).To(Equal(bakedExtraValues(toRepo, imageDigest)))
+	})
+
+	It("should keep werf values in values.yaml that differ from the .werf-data ones when copying", func() {
+		authorValues := oldBundleValues("example.org/other", imageDigest)
+
+		Expect(Publish(ctx, writeOldBundleChart(fromRepo, "0.1.0", authorValues), fromRepo, "1.2.3", PublishOptions{
+			ChartPackOptions: werfDataChartPackOptions(ctx, fromRepo, imageDigest),
+		})).To(Succeed())
+
+		Expect(Copy(ctx, fromRepo+":1.2.3", toRepo+":4.5.6", copyOpts)).To(Succeed())
+
+		ch := pullTestChart(ctx, testRegistryClient, toRepo, "4.5.6")
+		Expect(ch.Values).To(Equal(authorValues))
+
+		data, err := werfdata.Parse(ch.WerfDataFiles)
+		Expect(err).To(Succeed())
+		Expect(data.ExtraValues).To(Equal(werfDataExtraValues(toRepo, imageDigest)))
+	})
+
 	DescribeTable("should keep the signature of a copy into a repo of the same name only when no werf values change",
 		func(chartPackOpts func() action.ChartPackOptions, expectedErr string) {
 			packOpts := chartPackOpts()
@@ -356,6 +483,17 @@ func oldBundleValues(repo, digest string) map[string]interface{} {
 
 func werfDataExtraValues(repo, digest string) map[string]interface{} {
 	return lo.OmitByKeys(oldBundleValues(repo, digest), []string{"replicas"})
+}
+
+// bakedExtraValues are the extra values with the commit date that werf bundle publish adds, an
+// integer, which the chart values and the .werf-data extra values decode into different types.
+func bakedExtraValues(repo, digest string) map[string]interface{} {
+	commit := map[string]interface{}{"date": map[string]interface{}{"unix": int64(1700000000)}}
+	values := werfDataExtraValues(repo, digest)
+	values["werf"].(map[string]interface{})["commit"] = commit
+	values["global"].(map[string]interface{})["werf"].(map[string]interface{})["commit"] = commit
+
+	return values
 }
 
 func werfDataChartPackOptions(ctx context.Context, repo, digest string) action.ChartPackOptions {

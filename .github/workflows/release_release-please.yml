@@ -15,13 +15,16 @@ defaults:
   run:
     shell: bash
 
+permissions:
+  contents: read
+
 jobs:
   release-please:
     runs-on: ubuntu-22.04
     steps:
       - name: Release
         id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           target-branch: ${{ github.ref_name }}
           config-file: release-please-config.json
@@ -31,6 +34,8 @@ jobs:
   notify:
     if: failure()
     needs: release-please
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}
