@@ -6,8 +6,9 @@ import (
 )
 
 type StageImage struct {
-	Image   container_backend.LegacyImageInterface
-	Builder stage_builder.StageBuilderInterface
+	Image            container_backend.LegacyImageInterface
+	Builder          stage_builder.StageBuilderInterface
+	LocalBaseImageID string
 }
 
 func NewStageImage(containerBackend container_backend.ContainerBackend, baseImage string, image container_backend.LegacyImageInterface) *StageImage {

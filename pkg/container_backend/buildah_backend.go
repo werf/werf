@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,13 +19,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/containerd/platforms"
 	securejoin "github.com/cyphar/filepath-securejoin"
 	"github.com/distribution/reference"
 	"github.com/google/uuid"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
 	"github.com/opencontainers/go-digest"
+	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/opencontainers/runtime-spec/specs-go"
+	"go.podman.io/common/libimage/platform"
 	"go.podman.io/storage"
 
 	"github.com/werf/common-go/pkg/util"
@@ -162,62 +166,94 @@ func (backend *BuildahBackend) createContainers(ctx context.Context, images []st
 	var res []*containerDesc
 
 	for _, img := range images {
-		containerID := fmt.Sprintf("werf-%s", uuid.New().String())
-
-		if img == "" {
-			panic("cannot start container for an empty image param")
-		}
-
-		resolvedImg := img
-		usedCachedImageID := false
-		if opts.TargetPlatform != "" {
-			if id, ok := backend.getPulledImageID(img, opts.TargetPlatform); ok {
-				resolvedImg = id
-				usedCachedImageID = true
-			} else if inspect, err := backend.buildah.Inspect(ctx, img); err == nil && inspect != nil {
-				if !platformMatches(inspect, opts.TargetPlatform) {
-					return nil, fmt.Errorf("local image %q has platform %s/%s, but target platform is %q; pull the correct image first", img, inspect.OCIv1.OS, inspect.OCIv1.Architecture, opts.TargetPlatform)
-				}
-			}
-		}
-
-		fromCommandOpts := buildah.FromCommandOpts(backend.getBuildahCommonOpts(ctx, true, nil, opts.TargetPlatform))
-		_, err := backend.buildah.FromCommand(ctx, containerID, resolvedImg, fromCommandOpts)
-		if err != nil && opts.TargetPlatform != "" && usedCachedImageID && isImageNotKnownError(err) {
-			logboek.Context(ctx).Debug().LogF("Cached imageID %q for %q not found locally, pulling by ref and retrying\n", resolvedImg, img)
-
-			pulledImageID, pullErr := func() (string, error) {
-				mu := backend.getPullMutex(img)
-				mu.Lock()
-				defer mu.Unlock()
-
-				pulledImageID, pullErr := backend.buildah.Pull(ctx, img, buildah.PullOpts(backend.getBuildahCommonOpts(ctx, true, nil, opts.TargetPlatform)))
-				if pullErr == nil && pulledImageID != "" {
-					backend.storePulledImageID(img, opts.TargetPlatform, pulledImageID)
-				}
-
-				return pulledImageID, pullErr
-			}()
-			if pullErr != nil {
-				return nil, fmt.Errorf("unable to pull image %q after cached imageID miss: %w", img, pullErr)
-			}
-
-			resolvedImg = img
-			if pulledImageID != "" {
-				resolvedImg = pulledImageID
-			}
-
-			_, err = backend.buildah.FromCommand(ctx, containerID, resolvedImg, fromCommandOpts)
-		}
+		container, err := backend.createContainer(ctx, img, "", opts)
 		if err != nil {
-			return nil, fmt.Errorf("unable to create container using base image %q: %w", img, err)
+			return nil, err
 		}
-
-		logboek.Context(ctx).Debug().LogF("Started container %q for image %q (resolved %q)\n", containerID, img, resolvedImg)
-		res = append(res, &containerDesc{ImageName: img, Name: containerID})
+		res = append(res, container)
 	}
 
 	return res, nil
+}
+
+func (backend *BuildahBackend) createContainer(ctx context.Context, img, localBaseImageID string, opts CommonOpts) (*containerDesc, error) {
+	containerID := fmt.Sprintf("werf-%s", uuid.New().String())
+
+	if img == "" {
+		panic("cannot start container for an empty image param")
+	}
+
+	resolvedImg := img
+	usedCachedImageID := false
+	if opts.TargetPlatform != "" {
+		if id, ok := backend.getPulledImageID(img, opts.TargetPlatform); ok {
+			resolvedImg = id
+			usedCachedImageID = true
+		} else if localBaseImageID != "" {
+			inspect, err := backend.buildah.Inspect(ctx, localBaseImageID)
+			if err != nil {
+				return nil, fmt.Errorf("inspect local base image %q: %w", localBaseImageID, err)
+			}
+			if inspect != nil && matchesBaseImagePlatform(inspect.Config, opts.TargetPlatform) {
+				resolvedImg = localBaseImageID
+			}
+		}
+		if !usedCachedImageID && resolvedImg == img {
+			if inspect, err := backend.buildah.Inspect(ctx, img); err == nil && inspect != nil && !platformMatches(inspect, opts.TargetPlatform) {
+				return nil, fmt.Errorf("local image %q has platform %s/%s, but target platform is %q; pull the correct image first", img, inspect.OCIv1.OS, inspect.OCIv1.Architecture, opts.TargetPlatform)
+			}
+		}
+	}
+
+	fromCommandOpts := buildah.FromCommandOpts(backend.getBuildahCommonOpts(ctx, true, nil, opts.TargetPlatform))
+	_, err := backend.buildah.FromCommand(ctx, containerID, resolvedImg, fromCommandOpts)
+	if err != nil && opts.TargetPlatform != "" && usedCachedImageID && isImageNotKnownError(err) {
+		logboek.Context(ctx).Debug().LogF("Cached imageID %q for %q not found locally, pulling by ref and retrying\n", resolvedImg, img)
+
+		pulledImageID, pullErr := func() (string, error) {
+			mu := backend.getPullMutex(img)
+			mu.Lock()
+			defer mu.Unlock()
+
+			pulledImageID, pullErr := backend.buildah.Pull(ctx, img, buildah.PullOpts(backend.getBuildahCommonOpts(ctx, true, nil, opts.TargetPlatform)))
+			if pullErr == nil && pulledImageID != "" {
+				backend.storePulledImageID(img, opts.TargetPlatform, pulledImageID)
+			}
+
+			return pulledImageID, pullErr
+		}()
+		if pullErr != nil {
+			return nil, fmt.Errorf("unable to pull image %q after cached imageID miss: %w", img, pullErr)
+		}
+
+		resolvedImg = img
+		if pulledImageID != "" {
+			resolvedImg = pulledImageID
+		}
+
+		_, err = backend.buildah.FromCommand(ctx, containerID, resolvedImg, fromCommandOpts)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("unable to create container using base image %q: %w", img, err)
+	}
+
+	logboek.Context(ctx).Debug().LogF("Started container %q for image %q (resolved %q)\n", containerID, img, resolvedImg)
+	return &containerDesc{ImageName: img, Name: containerID}, nil
+}
+
+// libimage skips platform checks for IDs. Use the original config because Buildah
+// fills in a missing architecture and replaces the variant in OCIv1.
+func matchesBaseImagePlatform(config, targetPlatform string) bool {
+	var raw v1.Platform
+	if err := json.Unmarshal([]byte(config), &raw); err != nil || raw.Architecture == "" {
+		return false
+	}
+	target, err := platforms.Parse(targetPlatform)
+	if err != nil {
+		return false
+	}
+	actual, err := platforms.Parse(platform.ToString(raw.OS, raw.Architecture, raw.Variant))
+	return err == nil && platforms.NewMatcher(target).Match(actual)
 }
 
 func (backend *BuildahBackend) removeContainers(ctx context.Context, containers []*containerDesc, opts CommonOpts) error {
@@ -699,11 +735,9 @@ func (backend *BuildahBackend) BuildDockerfileStage(ctx context.Context, baseIma
 		return "", err
 	}
 
-	var container *containerDesc
-	if c, err := backend.createContainers(ctx, []string{baseImage}, opts.CommonOpts); err != nil {
+	container, err := backend.createContainer(ctx, baseImage, opts.LocalBaseImageID, opts.CommonOpts)
+	if err != nil {
 		return "", err
-	} else {
-		container = c[0]
 	}
 
 	defer func() {
@@ -750,11 +784,9 @@ func (backend *BuildahBackend) BuildDockerfileStage(ctx context.Context, baseIma
 func (backend *BuildahBackend) BuildStapelStage(ctx context.Context, baseImage string, opts BuildStapelStageOptions) (string, error) {
 	commonOpts := CommonOpts{TargetPlatform: opts.TargetPlatform}
 
-	var container *containerDesc
-	if c, err := backend.createContainers(ctx, []string{baseImage}, commonOpts); err != nil {
+	container, err := backend.createContainer(ctx, baseImage, opts.LocalBaseImageID, commonOpts)
+	if err != nil {
 		return "", err
-	} else {
-		container = c[0]
 	}
 	defer func() {
 		if err := backend.removeContainers(ctx, []*containerDesc{container}, commonOpts); err != nil {
