@@ -57,6 +57,8 @@ imageSpec:
     stopSignal: 9
     healthcheck:
       test: [CMD, curl, --retry, 3, http://localhost/]
+  manifest:
+    annotations: {com.example.count: 3, com.example.enabled: true}
 `),
 		Entry("numeric git refs", `
 image: app
@@ -665,21 +667,21 @@ build:
       annotations:
         com.example.channel: "pilot"
 `),
-		Entry("manifest annotation with an unquoted number", `
+		Entry("manifest annotation with a list", `
 image: app
 from: alpine
 imageSpec:
   manifest:
     annotations:
-      com.example.count: 3
+      com.example.items: [a, b]
 `),
-		Entry("manifest annotation with an unquoted boolean", `
+		Entry("manifest annotation with a nested map", `
 image: app
 from: alpine
 imageSpec:
   manifest:
     annotations:
-      com.example.enabled: true
+      com.example.nested: {key: value}
 `),
 		Entry("manifest with unknown directive", `
 image: app

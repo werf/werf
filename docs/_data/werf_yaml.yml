@@ -521,8 +521,8 @@ sections:
               - name: annotations
                 value: "{ name string: value string, ... }"
                 description:
-                  en: OCI annotations of the published image manifest. For multi-platform images they are also set on the image index. Values must be quoted strings. Not supported by the local stages storage, use --repo.
-                  ru: OCI-аннотации опубликованного манифеста образа. Для мультиплатформенных образов также задаются в индексе образа. Значения должны быть строками в кавычках. Не поддерживаются локальным хранилищем стадий, используйте --repo.
+                  en: List of OCI annotations to add to the image manifest and, for multi-platform images, the image index
+                  ru: Список OCI-аннотаций для добавления в манифест образа и, для мультиплатформенных образов, в индекс
   - id: stapel-section
     description:
       en: "Stapel image section: optional, define as many image sections as you need"

@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/werf/werf/v3/pkg/werf/global_warnings"
 )
@@ -20,7 +19,7 @@ type rawImageSpec struct {
 }
 
 type rawImageSpecManifest struct {
-	Annotations map[string]interface{} `yaml:"annotations,omitempty"`
+	Annotations map[string]string `yaml:"annotations,omitempty"`
 
 	rawImageSpec *rawImageSpec `yaml:"-"` // parent
 
@@ -110,30 +109,7 @@ func (s *rawImageSpecManifest) UnmarshalYAML(unmarshal func(interface{}) error) 
 		return err
 	}
 
-	if err := checkOverflow(s.UnsupportedAttributes, nil, s.rawImageSpec.doc()); err != nil {
-		return err
-	}
-
-	for key, value := range s.Annotations {
-		if _, ok := value.(string); !ok {
-			return newDetailedConfigError(fmt.Sprintf("imageSpec.manifest.annotations value of %q must be a quoted string", key), nil, s.rawImageSpec.doc())
-		}
-	}
-
-	return nil
-}
-
-func (s *rawImageSpecManifest) stringAnnotations() map[string]string {
-	if s.Annotations == nil {
-		return nil
-	}
-
-	annotations := make(map[string]string, len(s.Annotations))
-	for key, value := range s.Annotations {
-		annotations[key] = value.(string)
-	}
-
-	return annotations
+	return checkOverflow(s.UnsupportedAttributes, nil, s.rawImageSpec.doc())
 }
 
 func (s *rawImageSpecConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
@@ -192,7 +168,7 @@ func (s *rawImageSpec) toDirective() *ImageSpec {
 	}
 
 	if s.Manifest != nil {
-		imageSpec.ManifestAnnotations = s.Manifest.stringAnnotations()
+		imageSpec.ManifestAnnotations = s.Manifest.Annotations
 	}
 
 	return imageSpec

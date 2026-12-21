@@ -473,11 +473,8 @@
           "additionalProperties": false,
           "properties": {
             "annotations": {
-              "description": "OCI annotations of the published image manifest. For multi-platform images they are also set on the image index. Values must be quoted strings.",
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "description": "OCI annotations to add to the image manifest and, for multi-platform images, the image index.",
+              "$ref": "#/definitions/scalarMap"
             }
           }
         }

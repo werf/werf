@@ -50,19 +50,12 @@ var _ = DescribeTable("mutateImage keeps the media types of the source image",
 	Entry("oci", types.OCIManifestSchema1, types.OCIConfigJSON),
 )
 
-var _ = It("mutateIndex keeps a docker manifest list", func() {
-	index := mutate.IndexMediaType(empty.Index, types.DockerManifestList)
-	dest, err := name.NewTag("registry.example.com/repo:tag")
-	Expect(err).NotTo(HaveOccurred())
-
-	mutated, _, err := mutateIndex(context.Background(), index, dest, false)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(mutated.MediaType()).To(Equal(types.DockerManifestList))
-})
-
 var _ = DescribeTable("mutateIndex keeps the media type and annotations of the index",
-	func(indexMediaType types.MediaType) {
-		index := mutate.Annotations(mutate.IndexMediaType(empty.Index, indexMediaType), map[string]string{"com.example.channel": "pilot"}).(v1.ImageIndex)
+	func(indexMediaType types.MediaType, annotations map[string]string) {
+		index := mutate.IndexMediaType(empty.Index, indexMediaType)
+		if annotations != nil {
+			index = mutate.Annotations(index, annotations).(v1.ImageIndex)
+		}
 		dest, err := name.NewTag("registry.example.com/repo:tag")
 		Expect(err).NotTo(HaveOccurred())
 
@@ -72,10 +65,12 @@ var _ = DescribeTable("mutateIndex keeps the media type and annotations of the i
 
 		manifest, err := mutated.IndexManifest()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(manifest.Annotations).To(Equal(map[string]string{"com.example.channel": "pilot"}))
+		Expect(manifest.Annotations).To(Equal(annotations))
 	},
-	Entry("oci", types.OCIImageIndex),
-	Entry("docker", types.DockerManifestList),
+	Entry("OCI without annotations", types.OCIImageIndex, nil),
+	Entry("Docker without annotations", types.DockerManifestList, nil),
+	Entry("OCI with annotations", types.OCIImageIndex, map[string]string{"com.example.channel": "pilot"}),
+	Entry("Docker with annotations", types.DockerManifestList, map[string]string{"com.example.channel": "pilot"}),
 )
 
 var _ = It("mutateImage merges manifest annotations and switches the image and its layers to OCI media types", func() {
