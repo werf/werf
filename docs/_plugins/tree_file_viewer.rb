@@ -41,6 +41,8 @@ module Jekyll
             end
           end
 
+          return build_markdown(file_paths) if context.registers[:markdown_twin]
+
           files_dirs = [@tree_root]
           file_paths.each do |path|
             unless files_dirs.include?(path.dirname)
@@ -131,13 +133,30 @@ module Jekyll
         result = ""
         files.each_with_index do |file,index|
           result += %Q(
-<div class="file-view #{is_file_active(file, index) ? "active" : nil}" data-file-view="#{file.relative_path_from(@static_files_root).to_s}" markdown="1">```#{file.extname.delete_prefix(".")}
+<div class="file-view #{is_file_active(file, index) ? "active" : nil}" data-file-view="#{file.relative_path_from(@static_files_root).to_s}" markdown="1">
+
+```#{file.extname.delete_prefix(".")}
 #{File.read(file)}
 ```
 </div>
 )
         end
         result
+      end
+
+      # The Markdown version of a page shows every file as its path and a plain code block.
+      def build_markdown(files)
+        files.map do |file|
+          content = File.read(file)
+          fence = "`" * [3, content.scan(/`+/).map(&:length).max.to_i + 1].max
+          %Q(
+`#{file.relative_path_from(@tree_root)}`:
+
+#{fence}#{file.extname.delete_prefix(".")}
+#{content.chomp}
+#{fence}
+)
+        end.join
       end
 
       def is_file_active(file, index)

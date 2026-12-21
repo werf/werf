@@ -55,6 +55,7 @@ rewrite ^/(?<ver>{{ $rootPattern }}\.[^/]+)/documentation\.html$                
 rewrite ^/(?<ver>{{ $rootPattern }}\.[^/]+)/documentation/?$                                 /docs/{{ $root }}/                                              redirect;
 rewrite ^/(?<ver>{{ $rootPattern }}\.[^/]+)/documentation/(?<tail>.+)                        /docs/{{ $root }}/$tail                                         redirect;
 {{- end }}
+rewrite ^/(?:docs/)?llms\.txt$                                                             /docs/{{ $currentRoot }}/llms.txt                               redirect;
 rewrite ^/docs/(?!(?:{{ $addressableDocsPattern }})/)(?:.+)                                /docs/{{ $currentRoot }}/                                       redirect;
 
 rewrite ^/docs/(?<ver>{{ $supportedOrLatestPattern }})/?$                                      /docs/$ver/usage/project_configuration/overview.html            redirect;

@@ -1562,65 +1562,92 @@ func lockGraphRoot(graphRoot string) (func(), error) {
 	return lock.Unlock, nil
 }
 
-// Looks for the traces the storage library takes for fuse-overlayfs usage and for those of native OverlayFS.
-// Scans every layer, as the library does: skipping one could hide the traces that decide the mode.
 func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
-	var hasLayers, hasNativeTraces, hasFuseOverlayfsTraces bool
-
-	err := filepath.WalkDir(driverHome, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		if strings.HasPrefix(entry.Name(), archive.WhiteoutPrefix) {
-			hasFuseOverlayfsTraces = true
-			return fs.SkipAll
-		}
-
-		if !entry.IsDir() {
-			if entry.Type()&fs.ModeCharDevice == 0 {
-				return nil
-			}
-
-			var stat unix.Stat_t
-			if err := unix.Lstat(path, &stat); err != nil {
-				return fmt.Errorf("stat %q: %w", path, err)
-			}
-			if stat.Rdev == 0 {
-				hasNativeTraces = true
-			}
-
-			return nil
-		}
-
-		if entry.Name() == "diff" && filepath.Dir(filepath.Dir(path)) == driverHome {
-			hasLayers = true
-		}
-
-		xattrs, err := system.Llistxattr(path)
-		if err != nil && !errors.Is(err, system.ENOTSUP) {
-			return fmt.Errorf("list xattrs of %q: %w", path, err)
-		}
-
-		for _, xattr := range xattrs {
-			switch {
-			case strings.HasPrefix(xattr, "user.fuseoverlayfs."), strings.HasPrefix(xattr, "user.containers."):
-				hasFuseOverlayfsTraces = true
-				return fs.SkipAll
-			case strings.HasPrefix(xattr, "trusted.overlay."), strings.HasPrefix(xattr, "user.overlay."):
-				hasNativeTraces = true
-			}
-		}
-
-		return nil
-	})
+	layers, err := os.ReadDir(driverHome)
 	if err != nil {
 		return "", err
 	}
 
+	var hasLayers, hasNativeTraces, hasFuseOverlayfsTraces bool
+
+	for _, layer := range layers {
+		if !layer.IsDir() {
+			continue
+		}
+		switch layer.Name() {
+		case "l", "staging", "tempdirs":
+			continue
+		}
+
+		diff := filepath.Join(driverHome, layer.Name(), "diff")
+		err := filepath.WalkDir(diff, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				if isOverlayEntryGone(err) {
+					return nil
+				}
+				return err
+			}
+
+			if path == diff {
+				if !entry.IsDir() {
+					return nil
+				}
+				hasLayers = true
+			}
+
+			if strings.HasPrefix(entry.Name(), archive.WhiteoutPrefix) {
+				hasFuseOverlayfsTraces = true
+				return fs.SkipAll
+			}
+
+			if !entry.IsDir() {
+				if entry.Type()&fs.ModeCharDevice == 0 {
+					return nil
+				}
+
+				var stat unix.Stat_t
+				if err := unix.Lstat(path, &stat); err != nil {
+					if isOverlayEntryGone(err) {
+						return nil
+					}
+					return fmt.Errorf("stat %q: %w", path, err)
+				}
+				if stat.Mode&unix.S_IFMT == unix.S_IFCHR && stat.Rdev == 0 {
+					hasNativeTraces = true
+				}
+
+				return nil
+			}
+
+			xattrs, err := system.Llistxattr(path)
+			if isOverlayEntryGone(err) {
+				return fs.SkipDir
+			}
+			if err != nil && !errors.Is(err, system.ENOTSUP) {
+				return fmt.Errorf("list xattrs of %q: %w", path, err)
+			}
+
+			for _, xattr := range xattrs {
+				switch {
+				case strings.HasPrefix(xattr, "user.fuseoverlayfs."), strings.HasPrefix(xattr, "user.containers."):
+					hasFuseOverlayfsTraces = true
+					return fs.SkipAll
+				case strings.HasPrefix(xattr, "trusted.overlay."), strings.HasPrefix(xattr, "user.overlay."):
+					hasNativeTraces = true
+				}
+			}
+
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		if hasFuseOverlayfsTraces {
+			return overlayStorageModeFuseOverlayfs, nil
+		}
+	}
+
 	switch {
-	case hasFuseOverlayfsTraces:
-		return overlayStorageModeFuseOverlayfs, nil
 	case hasNativeTraces:
 		return overlayStorageModeNative, nil
 	case !hasLayers:
@@ -1628,6 +1655,10 @@ func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
 	default:
 		return overlayStorageModeUnknown, nil
 	}
+}
+
+func isOverlayEntryGone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR)
 }
 
 func warnAboutFuseOverlayfs(ctx context.Context, graphRoot, runRoot string, mountProgramRemembered bool) {

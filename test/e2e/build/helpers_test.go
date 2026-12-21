@@ -1,8 +1,16 @@
 package e2e_build_test
 
 import (
+	"archive/tar"
+	"context"
 	"fmt"
+	"io"
 	"path"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	. "github.com/onsi/gomega"
 )
 
 type gitOwnershipTestOptions struct {
@@ -46,4 +54,26 @@ func gitOwnershipChecks(ownerGroup, fileContent string, extraPaths ...string) []
 	}
 
 	return checks
+}
+
+func remoteImageFile(ctx context.Context, imageName, filePath string) string {
+	ref, err := name.ParseReference(imageName, name.Insecure)
+	Expect(err).NotTo(HaveOccurred())
+	img, err := remote.Image(ref, remote.WithContext(ctx))
+	Expect(err).NotTo(HaveOccurred())
+
+	fs := mutate.Extract(img)
+	defer fs.Close()
+
+	tr := tar.NewReader(fs)
+	for {
+		header, err := tr.Next()
+		Expect(err).NotTo(HaveOccurred(), "find file %q in image %q", filePath, imageName)
+
+		if path.Clean(header.Name) == filePath {
+			content, err := io.ReadAll(tr)
+			Expect(err).NotTo(HaveOccurred())
+			return string(content)
+		}
+	}
 }

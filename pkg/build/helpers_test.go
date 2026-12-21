@@ -37,10 +37,16 @@ import (
 	"github.com/werf/werf/v3/pkg/storage/synchronization/lock_manager"
 )
 
-func newFinalRepoBuildPhase(ctx context.Context) (*BuildPhase, *manager.StorageManager) {
+// newFinalRepoBuildPhase serves the primary repository and two more through in-memory registries.
+// A non-nil wrapPrimary wraps the handler of the primary one.
+func newFinalRepoBuildPhase(ctx context.Context, wrapPrimary func(http.Handler) http.Handler) (*BuildPhase, *manager.StorageManager) {
 	var storages []storage.StagesStorage
-	for range 3 {
-		server := httptest.NewServer(registry.New())
+	for i := range 3 {
+		handler := registry.New()
+		if i == 0 && wrapPrimary != nil {
+			handler = wrapPrimary(handler)
+		}
+		server := httptest.NewServer(handler)
 		ginkgo.DeferCleanup(server.Close)
 		address := strings.TrimPrefix(server.URL, "http://") + "/project"
 		client, err := docker_registry.NewDockerRegistry(ctx, address, docker_registry.DefaultImplementationName, docker_registry.DockerRegistryOptions{InsecureRegistry: true})
@@ -65,11 +71,7 @@ func publishFinalRepoTestImage(ctx context.Context, storageManager *manager.Stor
 	img, err := buildImage.NewImage(ctx, "linux/"+architecture, "app", buildImage.NoBaseImage, buildImage.ImageOptions{IsFinal: true, UseCustomTag: true})
 	gomega.Expect(err).To(gomega.Succeed())
 	img.ForceTargetPlatformLogging = true
-	containerImage, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: architecture})
-	gomega.Expect(err).To(gomega.Succeed())
-	tag, err := name.NewTag(storageManager.StagesStorage.ConstructStageImageName(storageManager.ProjectName, stageID.Digest, stageID.CreationTs))
-	gomega.Expect(err).To(gomega.Succeed())
-	gomega.Expect(remote.Write(tag, containerImage, remote.WithContext(ctx))).To(gomega.Succeed())
+	pushTestStageImage(ctx, storageManager.StagesStorage.ConstructStageImageName(storageManager.ProjectName, stageID.Digest, stageID.CreationTs), architecture)
 	desc, err := storageManager.StagesStorage.GetStageDesc(ctx, storageManager.ProjectName, stageID)
 	gomega.Expect(err).To(gomega.Succeed())
 	img.SetContentTagDesc(desc)
@@ -78,6 +80,14 @@ func publishFinalRepoTestImage(ctx context.Context, storageManager *manager.Stor
 	anchor.SetStageImage(&stage.StageImage{Image: &exportLegacyImageStub{stageDesc: desc}})
 	img.SetStages([]stage.Interface{anchor})
 	return img
+}
+
+func pushTestStageImage(ctx context.Context, reference, architecture string) {
+	containerImage, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: architecture})
+	gomega.Expect(err).To(gomega.Succeed())
+	tag, err := name.NewTag(reference)
+	gomega.Expect(err).To(gomega.Succeed())
+	gomega.Expect(remote.Write(tag, containerImage, remote.WithContext(ctx))).To(gomega.Succeed())
 }
 
 func newImage(name string, baseImageType buildImage.BaseImageType, opts buildImage.ImageOptions) *buildImage.Image {
@@ -725,3 +735,34 @@ type publicationContainerBackend struct {
 var _ container_backend.ContainerBackend = (*publicationContainerBackend)(nil)
 
 func (b *publicationContainerBackend) HasStapelBuildSupport() bool { return true }
+
+var _ storage.PrimaryStagesStorage = (*primaryDescStagesStorage)(nil)
+
+type primaryDescStagesStorage struct {
+	storage.PrimaryStagesStorage
+	desc *imagePkg.StageDesc
+	err  error
+}
+
+func (s *primaryDescStagesStorage) Address() string {
+	return "registry.example.com/project"
+}
+
+func (s *primaryDescStagesStorage) String() string {
+	return s.Address()
+}
+
+func (s *primaryDescStagesStorage) GetStageDesc(_ context.Context, _ string, _ imagePkg.StageID) (*imagePkg.StageDesc, error) {
+	return s.desc, s.err
+}
+
+func newDockerfileConsumer(targetPlatform, dependencyName string, importType config.DependencyImportType) *buildImage.Image {
+	consumer, err := buildImage.NewImage(context.Background(), targetPlatform, "consumer", buildImage.NoBaseImage, buildImage.ImageOptions{})
+	gomega.Expect(err).To(gomega.Succeed())
+	consumer.IsDockerfileImage = true
+	consumer.DockerfileImageConfig = &config.ImageFromDockerfile{Dependencies: []*config.Dependency{{
+		From:    dependencyName,
+		Imports: []*config.DependencyImport{{Type: importType, TargetBuildArg: "DEP"}},
+	}}}
+	return consumer
+}

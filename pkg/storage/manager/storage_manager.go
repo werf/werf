@@ -859,6 +859,37 @@ func (m *StorageManager) getStageDescSetByDigestFromStagesStorage(ctx context.Co
 }
 
 func (m *StorageManager) CopySuitableStageDescByDigest(ctx context.Context, stageDesc *image.StageDesc, sourceStagesStorage, destinationStagesStorage storage.StagesStorage, containerBackend container_backend.ContainerBackend, targetPlatform string) (*image.StageDesc, error) {
+	// A push through the container backend may re-serialize the manifest and change its digest,
+	// which dependent stages may already have baked in (dependencies[].imports[].type: ImageDigest).
+	_, isSourceRepo := sourceStagesStorage.(*storage.RepoStagesStorage)
+	_, isDestinationRepo := destinationStagesStorage.(*storage.RepoStagesStorage)
+	if isSourceRepo && isDestinationRepo {
+		destinationStageDesc, err := m.CopyStage(ctx, sourceStagesStorage, destinationStagesStorage, *stageDesc.StageID, CopyStageOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("copy stage %s from %s to %s: %w", stageDesc.StageID.String(), sourceStagesStorage.String(), destinationStagesStorage.String(), err)
+		}
+		// The cache may hold the manifest that an earlier promotion pushed through a container backend.
+		if err := storeStageDescIntoLocalManifestCache(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, destinationStageDesc); err != nil {
+			return nil, fmt.Errorf("store stage %s description into local manifest cache: %w", stageDesc.StageID.String(), err)
+		}
+		return destinationStageDesc, nil
+	}
+
+	// Like a copy between registries, keep the stage the repository already has: its tag listings may leave
+	// it out (see StagesStorage.ForgetStage), and a push would replace its manifest.
+	if isDestinationRepo {
+		destinationStageDesc, err := destinationStagesStorage.(*storage.RepoStagesStorage).GetPublishedStageDesc(ctx, m.ProjectName, *stageDesc.StageID)
+		if err != nil {
+			return nil, err
+		}
+		if destinationStageDesc != nil {
+			if err := storeStageDescIntoLocalManifestCache(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, destinationStageDesc); err != nil {
+				return nil, fmt.Errorf("store stage %s description into local manifest cache: %w", stageDesc.StageID.String(), err)
+			}
+			return destinationStageDesc, nil
+		}
+	}
+
 	img := container_backend.NewLegacyStageImage(nil, stageDesc.Info.Name, containerBackend, targetPlatform)
 
 	logboek.Context(ctx).Info().LogF("Fetching %s\n", img.Name())
@@ -877,11 +908,18 @@ func (m *StorageManager) CopySuitableStageDescByDigest(ctx context.Context, stag
 		return nil, fmt.Errorf("unable to store %s to %s: %w", stageDesc.Info.Name, destinationStagesStorage.String(), err)
 	}
 
-	if destinationStageDesc, err := getStageDesc(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, m.CacheStagesStorageList, getStageDescOptions{WithLocalManifestCache: m.getWithLocalManifestCacheOption()}); err != nil {
+	// Describe the stage as pushed, like a copy between registries: a cache repository or the local manifest
+	// cache may describe it by another manifest.
+	destinationStageDesc, err := destinationStagesStorage.GetStageDesc(ctx, m.ProjectName, *stageDesc.StageID)
+	if err != nil {
 		return nil, fmt.Errorf("unable to get stage %s description from %s: %w", stageDesc.StageID.String(), destinationStagesStorage.String(), err)
-	} else {
-		return destinationStageDesc, nil
 	}
+	if isDestinationRepo {
+		if err := storeStageDescIntoLocalManifestCache(ctx, m.ProjectName, *stageDesc.StageID, destinationStagesStorage, destinationStageDesc); err != nil {
+			return nil, fmt.Errorf("store stage %s description into local manifest cache: %w", stageDesc.StageID.String(), err)
+		}
+	}
+	return destinationStageDesc, nil
 }
 
 func debugStagesStorage() bool {
@@ -981,6 +1019,12 @@ func ConvertStageDescForStagesStorage(stageDesc *image.StageDesc, stagesStorage 
 }
 
 func getStageDesc(ctx context.Context, projectName string, stageID image.StageID, stagesStorage storage.StagesStorage, cacheStagesStorageList []storage.StagesStorage, opts getStageDescOptions) (*image.StageDesc, error) {
+	// A cache repository describes a stage under the name of a repository, while the local storage names
+	// its images after the project: only the local storage describes its stages.
+	if stagesStorage.Address() == storage.LocalStorageAddress {
+		cacheStagesStorageList = nil
+	}
+
 	if opts.WithLocalManifestCache {
 		stageDesc, err := getStageDescFromLocalManifestCache(ctx, projectName, stageID, stagesStorage)
 		if err != nil {

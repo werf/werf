@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -266,7 +267,7 @@ func resolveContainerRootPath(rootMount, containerPath string) (string, error) {
 // same way, but keeps the final component unresolved, preserving lstat semantics for
 // paths that are themselves symlinks (import sources, removed paths).
 func resolveContainerRootPathNoFollow(rootMount, containerPath string) (string, error) {
-	containerPath = filepath.Clean(containerPath)
+	containerPath = filepath.Join("/", containerPath)
 	resolvedDir, err := resolveContainerRootPath(rootMount, filepath.Dir(containerPath))
 	if err != nil {
 		return "", err
@@ -367,19 +368,30 @@ func (backend *BuildahBackend) applyCommands(ctx context.Context, container *con
 
 func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container *containerDesc, dataArchives []DataArchiveSpec) error {
 	for _, archive := range dataArchives {
-		destPath, err := resolveContainerRootPath(container.RootMount, archive.To)
-		if err != nil {
-			return err
+		// Looked up before the destination is replaced, which can be /etc/passwd or /etc/group itself.
+		var uid, gid *uint32
+		if archive.Owner != "" || archive.Group != "" {
+			var err error
+			if uid, gid, err = getUIDAndGID(archive.Owner, archive.Group, container.RootMount); err != nil {
+				return fmt.Errorf("get UID/GID for %s: %w", archive.To, err)
+			}
 		}
 
 		var extractDestPath string
 		switch archive.Type {
 		case DirectoryArchive:
-			extractDestPath = destPath
+			extractDestPath = archive.To
 		case FileArchive:
-			extractDestPath = filepath.Dir(destPath)
+			extractDestPath = filepath.Dir(archive.To)
 
-			_, err := os.Stat(destPath)
+			// The file replaces the to: path itself, as tar does in the Docker backend: an image
+			// symlink there is removed, not followed to a file or directory it points to.
+			destPath, err := resolveContainerRootPathNoFollow(container.RootMount, archive.To)
+			if err != nil {
+				return err
+			}
+
+			_, err = os.Lstat(destPath)
 			switch {
 			case os.IsNotExist(err):
 			case err != nil:
@@ -394,17 +406,9 @@ func (backend *BuildahBackend) applyDataArchives(ctx context.Context, container 
 			return fmt.Errorf("unknown archive type %q", archive.Type)
 		}
 
-		var uid, gid *uint32
-		if archive.Owner != "" || archive.Group != "" {
-			var err error
-			if uid, gid, err = getUIDAndGID(archive.Owner, archive.Group, container.RootMount); err != nil {
-				return fmt.Errorf("get UID/GID for %s: %w", archive.To, err)
-			}
-		}
-
 		logboek.Context(ctx).Debug().LogF("Extracting archive into container path %s\n", archive.To)
 
-		if err := extractTarWithChown(archive.Archive, extractDestPath, uid, gid); err != nil {
+		if err := extractTarWithChown(archive.Archive, container.RootMount, extractDestPath, uid, gid); err != nil {
 			return fmt.Errorf("unable to extract data archive into %s: %w", archive.To, err)
 		}
 
@@ -513,12 +517,9 @@ func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, con
 			if err != nil {
 				return err
 			}
-			absTo, err := resolveContainerRootPath(container.RootMount, imp.ToPath)
+			absTo, err := dependencyImportDestination(container.RootMount, absFrom, imp.ToPath)
 			if err != nil {
-				return err
-			}
-			if absTo, err = normalizeDependencyImportDestination(absFrom, absTo); err != nil {
-				return fmt.Errorf("normalize destination path for dependency import from %q to %q: %w", imp.FromPath, imp.ToPath, err)
+				return fmt.Errorf("resolve destination path for dependency import from %q to %q: %w", imp.FromPath, imp.ToPath, err)
 			}
 
 			var uid, gid *uint32
@@ -526,32 +527,12 @@ func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, con
 				return fmt.Errorf("error getting UID/GID: %w", err)
 			}
 
-			pathMatcher := path_matcher.NewPathMatcher(path_matcher.PathMatcherOptions{
-				IncludeGlobs: imp.IncludePaths,
-				ExcludeGlobs: imp.ExcludePaths,
-			})
+			copyOpts := dependencyImportCopyOptions(absFrom, imp.IncludePaths, imp.ExcludePaths, uid, gid)
+			// An image symlink to a directory on the way of an imported path is kept and resolved inside
+			// the container root, and nothing is written outside of it.
+			copyOpts.DestRoot = container.RootMount
 
-			copyRec, err := copyrec.New(absFrom, absTo, copyrec.Options{
-				MatchDir: func(path string) (copyrec.DirAction, error) {
-					relPath := util.GetRelativeToBaseFilepath(absFrom, path)
-
-					switch {
-					case pathMatcher.IsPathMatched(relPath):
-						return copyrec.DirMatch, nil
-					case pathMatcher.ShouldGoThrough(relPath):
-						return copyrec.DirFallThrough, nil
-					default:
-						return copyrec.DirSkip, nil
-					}
-				},
-				MatchFile: func(path string) (bool, error) {
-					relPath := util.GetRelativeToBaseFilepath(absFrom, path)
-					return pathMatcher.IsPathMatched(relPath), err
-				},
-				UID:         uid,
-				GID:         gid,
-				Parallelism: dependencyImportParallelism(),
-			})
+			copyRec, err := copyrec.New(absFrom, absTo, copyOpts)
 			if err != nil {
 				return fmt.Errorf("error creating recursive copy command: %w", err)
 			}
@@ -563,6 +544,40 @@ func (backend *BuildahBackend) applyDependenciesImports(ctx context.Context, con
 	}
 
 	return nil
+}
+
+func dependencyImportCopyOptions(absFrom string, includePaths, excludePaths []string, uid, gid *uint32) copyrec.Options {
+	pathMatcher := path_matcher.NewPathMatcher(path_matcher.PathMatcherOptions{
+		IncludeGlobs: includePaths,
+		ExcludeGlobs: excludePaths,
+	})
+
+	return copyrec.Options{
+		MatchDir: func(path string) (copyrec.DirAction, error) {
+			relPath := util.GetRelativeToBaseFilepath(absFrom, path)
+
+			// A matched directory with paths inside it that are still excluded or included one by one
+			// is created and walked through: copying it whole would ignore them, and walking through
+			// alone would drop it when nothing inside it is copied.
+			matched, goThrough := pathMatcher.IsPathMatched(relPath), pathMatcher.ShouldGoThrough(relPath)
+			switch {
+			case matched && goThrough:
+				return copyrec.DirMatchFallThrough, nil
+			case goThrough:
+				return copyrec.DirFallThrough, nil
+			case matched:
+				return copyrec.DirMatch, nil
+			default:
+				return copyrec.DirSkip, nil
+			}
+		},
+		MatchFile: func(path string) (bool, error) {
+			return pathMatcher.IsPathMatched(util.GetRelativeToBaseFilepath(absFrom, path)), nil
+		},
+		UID:         uid,
+		GID:         gid,
+		Parallelism: dependencyImportParallelism(),
+	}
 }
 
 func dependencyImportParallelism() int {
@@ -581,7 +596,16 @@ func dependencyImportParallelism() int {
 	return n
 }
 
-func normalizeDependencyImportDestination(absFrom, absTo string) (string, error) {
+// dependencyImportDestination returns the host path an import of absFrom is copied to. A directory is
+// copied into what to: points to. A file or symlink is copied into to: when it is a directory, and
+// otherwise replaces to: itself: an image symlink there is replaced, not followed, as with a git file
+// mapping.
+func dependencyImportDestination(rootMount, absFrom, toPath string) (string, error) {
+	absTo, err := resolveContainerRootPath(rootMount, toPath)
+	if err != nil {
+		return "", err
+	}
+
 	fileInfo, err := os.Lstat(absFrom)
 	if err != nil {
 		return "", fmt.Errorf("lstat source path %q: %w", absFrom, err)
@@ -597,14 +621,12 @@ func normalizeDependencyImportDestination(absFrom, absTo string) (string, error)
 
 	destInfo, err := os.Stat(absTo)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return absTo, nil
-	case err != nil:
-		return "", fmt.Errorf("stat destination path %q: %w", absTo, err)
-	case destInfo.IsDir():
+	case err == nil && destInfo.IsDir():
 		return filepath.Join(absTo, filepath.Base(absFrom)), nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("stat destination path %q: %w", absTo, err)
 	default:
-		return absTo, nil
+		return resolveContainerRootPathNoFollow(rootMount, toPath)
 	}
 }
 
@@ -1200,6 +1222,14 @@ func getUIDAndGID(userNameOrUID, groupNameOrGID, fsRoot string) (*uint32, *uint3
 		return nil, nil, fmt.Errorf("error getting GID: %w", err)
 	}
 
+	// chown(2) takes (uid_t)-1 as "leave unchanged", so this ID would silently set nothing.
+	if uid != nil && *uid == math.MaxUint32 {
+		return nil, nil, fmt.Errorf("invalid UID %d", *uid)
+	}
+	if gid != nil && *gid == math.MaxUint32 {
+		return nil, nil, fmt.Errorf("invalid GID %d", *gid)
+	}
+
 	return uid, gid, nil
 }
 
@@ -1476,20 +1506,43 @@ func lchownIfSet(path string, uid, gid *uint32) error {
 	return nil
 }
 
+func lchownContainerPathIfSet(rootMount, containerPath string, uid, gid *uint32) error {
+	if uid == nil && gid == nil {
+		return nil
+	}
+
+	path, err := resolveContainerRootPathNoFollow(rootMount, containerPath)
+	if err != nil {
+		return err
+	}
+	return lchownIfSet(path, uid, gid)
+}
+
 // parentDirsWithin returns the ancestors of path located strictly inside root,
 // outermost first. Incremental patch archives carry no tar.TypeDir entries, so
 // directories created implicitly while extracting a file have to be chowned too.
 func parentDirsWithin(root, path string) []string {
+	prefix := root
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+
 	var dirs []string
-	for dir := filepath.Dir(path); strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+	for dir := filepath.Dir(path); dir != root && strings.HasPrefix(dir, prefix); dir = filepath.Dir(dir) {
 		dirs = append(dirs, dir)
 	}
 	slices.Reverse(dirs)
 	return dirs
 }
 
-func extractTarWithChown(tarFileReader io.Reader, dstDir string, uid, gid *uint32) error {
-	dstDir = filepath.Clean(dstDir)
+// extractTarWithChown extracts the archive into containerDstDir inside rootMount. Entry paths
+// are resolved within the container root, so symlinks already present in the image cannot
+// redirect writes to the host filesystem.
+func extractTarWithChown(tarFileReader io.Reader, rootMount, containerDstDir string, uid, gid *uint32) error {
+	dstDir, err := resolveContainerRootPath(rootMount, containerDstDir)
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(dstDir, os.ModePerm); err != nil {
 		return fmt.Errorf("create dir %q: %w", dstDir, err)
@@ -1511,7 +1564,15 @@ func extractTarWithChown(tarFileReader io.Reader, dstDir string, uid, gid *uint3
 			return fmt.Errorf("read tar: %w", err)
 		}
 
-		entryPath := filepath.Join(dstDir, hdr.Name)
+		containerEntryPath := filepath.Join(containerDstDir, hdr.Name)
+		resolveEntryPath := resolveContainerRootPath
+		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
+			resolveEntryPath = resolveContainerRootPathNoFollow
+		}
+		entryPath, err := resolveEntryPath(rootMount, containerEntryPath)
+		if err != nil {
+			return err
+		}
 		fi := hdr.FileInfo()
 
 		switch hdr.Typeflag {
@@ -1536,7 +1597,11 @@ func extractTarWithChown(tarFileReader io.Reader, dstDir string, uid, gid *uint3
 			if err := os.MkdirAll(filepath.Dir(entryPath), os.ModePerm); err != nil {
 				return fmt.Errorf("create dir %q: %w", filepath.Dir(entryPath), err)
 			}
-			if err := os.Link(filepath.Join(dstDir, hdr.Linkname), entryPath); err != nil {
+			linkTarget, err := resolveContainerRootPath(rootMount, filepath.Join(containerDstDir, hdr.Linkname))
+			if err != nil {
+				return err
+			}
+			if err := os.Link(linkTarget, entryPath); err != nil {
 				return fmt.Errorf("create hard link %q: %w", entryPath, err)
 			}
 		case tar.TypeSymlink:
@@ -1550,18 +1615,19 @@ func extractTarWithChown(tarFileReader io.Reader, dstDir string, uid, gid *uint3
 			return fmt.Errorf("tar entry %q has unexpected type %d", hdr.Name, hdr.Typeflag)
 		}
 
-		for _, dir := range parentDirsWithin(dstDir, entryPath) {
+		// Ownership goes to the entry's own path components, not to what image symlinks point to.
+		for _, dir := range parentDirsWithin(filepath.Clean(containerDstDir), containerEntryPath) {
 			if chownedDirs[dir] {
 				continue
 			}
 			chownedDirs[dir] = true
 
-			if err := lchownIfSet(dir, uid, gid); err != nil {
+			if err := lchownContainerPathIfSet(rootMount, dir, uid, gid); err != nil {
 				return err
 			}
 		}
 
-		if err := lchownIfSet(entryPath, uid, gid); err != nil {
+		if err := lchownContainerPathIfSet(rootMount, containerEntryPath, uid, gid); err != nil {
 			return err
 		}
 	}

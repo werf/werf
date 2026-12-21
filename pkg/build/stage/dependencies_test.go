@@ -1,11 +1,13 @@
 package stage
 
 import (
+	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/werf/common-go/pkg/util"
 	"github.com/werf/werf/v3/pkg/config"
 	"github.com/werf/werf/v3/pkg/container_backend"
 	"github.com/werf/werf/v3/pkg/container_backend/stage_builder"
@@ -49,7 +51,7 @@ var _ = Describe("DependenciesStage", func() {
 
 		Entry("should change stage digest and set configured environment variables when dependencies are set",
 			TestDependencies{
-				ExpectedDigest: "17136cd6b67a73a8e34bc0159bfeb0d1e09d6a72938bc88237bc142065d2442f",
+				ExpectedDigest: "04995678dbe5a2b4daf0d78717748bb2c58bb1659b731b957cf5cdecd25660e0",
 				Dependencies: []*TestDependency{
 					{
 						ImageName:          "one",
@@ -110,7 +112,7 @@ var _ = Describe("DependenciesStage", func() {
 
 		Entry("new image added into dependencies should change stage digest and environment variables",
 			TestDependencies{
-				ExpectedDigest: "af77bedbeed9d219d07e025dd8a8646060b5b070e8382450c53e38cdd8763066",
+				ExpectedDigest: "2288363bdc19cd92d626e9e164407b504123adfa4fd3eba0cc5b1d75d4759fc6",
 				Dependencies: []*TestDependency{
 					{
 						ImageName:          "one",
@@ -157,7 +159,7 @@ var _ = Describe("DependenciesStage", func() {
 
 		Entry("should change stage digest and environment variables when previously added image dependency params has been changed",
 			TestDependencies{
-				ExpectedDigest: "f74b3c850624e929061bec0dc589e48f98b75976fa4644441991f0c1db47f7ca",
+				ExpectedDigest: "e32cc1f02aa6777edce08ee5a45a7f57ba70c629c5607df70e2f2b7d70a862e3",
 				Dependencies: []*TestDependency{
 					{
 						ImageName:          "one",
@@ -196,7 +198,7 @@ var _ = Describe("DependenciesStage", func() {
 
 		Entry("should change stage digest and set configured environment variables when dependant image environment variable has been changed",
 			TestDependencies{
-				ExpectedDigest: "0fed004923c98a459c7122d2f20f2e647a3098cb05c7d783317458e7fd5992d5",
+				ExpectedDigest: "c4cdc68750c0d53520f12b473e84f851ea09391d6541c9bc8a905722730297ce",
 				Dependencies: []*TestDependency{
 					{
 						ImageName:          "one",
@@ -232,6 +234,41 @@ var _ = Describe("DependenciesStage", func() {
 					},
 				},
 			}),
+	)
+
+	DescribeTable("setting dependency stage ID label",
+		func(ctx SpecContext, legacy bool) {
+			const depStageID = "796e905d0cc975e718b3f8b3ea0199ea4d52668ecc12c4dbf85a136d-1638863657513"
+			dep := &TestDependency{
+				ImageName:       "one",
+				DockerImageRepo: "registry.example.com/project",
+				DockerImageTag:  depStageID,
+			}
+			conveyor := &dependencyStageIDConveyorStub{
+				ConveyorStub:       NewConveyorStubForDependencies(NewGiterminismManagerStub(NewLocalGitRepoStub(""), NewGiterminismInspectorStub()), []*TestDependency{dep}),
+				legacy:             legacy,
+				stageIDByImageName: map[string]string{dep.ImageName: depStageID},
+			}
+			containerBackend := NewContainerBackendStub()
+			stage := newDependenciesStage(nil, GetConfigDependencies([]*TestDependency{dep}), DependenciesAfterSetup, &BaseStageOptions{
+				ImageName:   "example-image",
+				ProjectName: "example-project",
+			})
+
+			img := NewLegacyImageStub()
+			stageBuilder := stage_builder.NewStageBuilder(containerBackend, "", img)
+			stageImage := &StageImage{Image: img, Builder: stageBuilder}
+
+			Expect(stage.PrepareImage(ctx, conveyor, containerBackend, nil, stageImage, nil)).To(Succeed())
+
+			if legacy {
+				Expect(img._Container._ServiceCommitChangeOptions.Labels).To(HaveKeyWithValue(dependencyLabelKey(depStageID), depStageID))
+			} else {
+				Expect(stageBuilder.GetStapelStageBuilderImplementation().Labels).To(ContainElement(fmt.Sprintf("%s=%s", dependencyLabelKey(depStageID), depStageID)))
+			}
+		},
+		Entry("legacy stapel builder", true),
+		Entry("stapel builder", false),
 	)
 
 	Describe("setting project repo commit label", func() {
@@ -288,6 +325,72 @@ var _ = Describe("DependenciesStage", func() {
 
 			Expect(stage.PrepareImage(ctx, conveyor, containerBackend, nil, stageImage, nil)).To(Succeed())
 			Expect(img._Container._ServiceCommitChangeOptions.Labels).NotTo(HaveKey(image.WerfProjectRepoCommitLabel))
+		})
+	})
+
+	Describe("reusing the stage in another repository", func() {
+		const (
+			devRepo    = "registry.example.com/dev"
+			prodRepo   = "registry.example.com/prod"
+			stageTag   = "796e905d0cc975e718b3f8b3ea0199ea4d52668ecc12c4dbf85a136d-1638863657513"
+			devDigest  = "sha256:6a86a39f70f4dac3df671119ffe66a1d76958e7504e72b1ee9f893a152ef772b"
+			prodDigest = "sha256:87f5ff85f0ff92c6185e6267a2039eff406337a5726c6b668831cdf1262b76e8"
+		)
+
+		stageDigest := func(ctx context.Context, dependencyImport *config.DependencyImport, repo, manifestDigest string) string {
+			conveyor := &stageIDByTagConveyorStub{ConveyorStub: NewConveyorStub(nil, map[string]string{"dep": repo + ":" + stageTag}, map[string]string{"dep": manifestDigest})}
+			stg := newDependenciesStage(nil, []*config.Dependency{{From: "dep", Imports: []*config.DependencyImport{dependencyImport}}}, DependenciesBeforeSetup, &BaseStageOptions{
+				ImageName:   "app",
+				ProjectName: "example-project",
+			})
+
+			digest, err := stg.GetDependencies(ctx, conveyor, nil, nil, nil, nil)
+			Expect(err).To(Succeed())
+
+			return digest
+		}
+
+		DescribeTable("compares the stage digest with the one calculated in the dev repository",
+			func(ctx SpecContext, importType config.DependencyImportType, repo, manifestDigest string, expectReuse bool) {
+				dependencyImport := &config.DependencyImport{Type: importType, TargetEnv: "DEP_VALUE"}
+				devStageDigest := stageDigest(ctx, dependencyImport, devRepo, devDigest)
+				otherStageDigest := stageDigest(ctx, dependencyImport, repo, manifestDigest)
+
+				if expectReuse {
+					Expect(otherStageDigest).To(Equal(devStageDigest))
+				} else {
+					Expect(otherStageDigest).NotTo(Equal(devStageDigest))
+				}
+			},
+			Entry("ImageName differs in another repository", config.ImageNameImport, prodRepo, devDigest, false),
+			Entry("ImageRepo differs in another repository", config.ImageRepoImport, prodRepo, devDigest, false),
+			Entry("ImageDigest differs when copying changed the manifest", config.ImageDigestImport, prodRepo, prodDigest, false),
+			Entry("ImageDigest matches when the manifest was copied as is", config.ImageDigestImport, prodRepo, devDigest, true),
+			Entry("ImageTag matches in another repository", config.ImageTagImport, prodRepo, prodDigest, true),
+		)
+
+		It("keeps the digest of a stage that imports only ImageTag", func(ctx SpecContext) {
+			dependencyImport := &config.DependencyImport{Type: config.ImageTagImport, TargetEnv: "DEP_TAG"}
+
+			Expect(stageDigest(ctx, dependencyImport, devRepo, devDigest)).To(Equal(util.Sha256Hash("Dependency", stageTag, "DependencyImport", getDependencyImportID(dependencyImport))))
+		})
+
+		It("does not reuse a stage built before the digest was taken into account when the digest is empty", func(ctx SpecContext) {
+			dependencyImport := &config.DependencyImport{Type: config.ImageDigestImport, TargetEnv: "DEP_DIGEST"}
+
+			Expect(stageDigest(ctx, dependencyImport, devRepo, "")).NotTo(Equal(util.Sha256Hash("Dependency", stageTag, "DependencyImport", getDependencyImportID(dependencyImport))))
+		})
+
+		It("keeps the content digest independent of the imported values", func(ctx SpecContext) {
+			dependencyImport := &config.DependencyImport{Type: config.ImageNameImport, TargetEnv: "DEP_NAME"}
+			stg := newDependenciesStage(nil, []*config.Dependency{{From: "dep", Imports: []*config.DependencyImport{dependencyImport}}}, DependenciesBeforeSetup, &BaseStageOptions{
+				ImageName:   "app",
+				ProjectName: "example-project",
+			})
+
+			digest, err := stg.GetContentDependencies(ctx, nil, nil)
+			Expect(err).To(Succeed())
+			Expect(digest).To(Equal(util.Sha256Hash("Dependency", "dep", "DependencyImport", getDependencyImportID(dependencyImport))))
 		})
 	})
 })
@@ -371,4 +474,34 @@ type nonLegacyDependenciesConveyorStub struct {
 
 func (c *nonLegacyDependenciesConveyorStub) UseLegacyStapelBuilder(container_backend.ContainerBackend) bool {
 	return false
+}
+
+// stageIDByTagConveyorStub returns the tag of the image name as the stage ID, as werf does:
+// a stage keeps its ID in every repository it is copied to.
+type stageIDByTagConveyorStub struct {
+	*ConveyorStub
+}
+
+var _ Conveyor = (*stageIDByTagConveyorStub)(nil)
+
+func (c *stageIDByTagConveyorStub) GetImageContentTagStageID(targetPlatform, imageName string) string {
+	_, tag := image.ParseRepositoryAndTag(c.GetImageContentTagName(targetPlatform, imageName))
+	return tag
+}
+
+type dependencyStageIDConveyorStub struct {
+	*ConveyorStub
+
+	legacy             bool
+	stageIDByImageName map[string]string
+}
+
+var _ Conveyor = (*dependencyStageIDConveyorStub)(nil)
+
+func (c *dependencyStageIDConveyorStub) UseLegacyStapelBuilder(container_backend.ContainerBackend) bool {
+	return c.legacy
+}
+
+func (c *dependencyStageIDConveyorStub) GetImageContentTagStageID(_, imageName string) string {
+	return c.stageIDByImageName[imageName]
 }

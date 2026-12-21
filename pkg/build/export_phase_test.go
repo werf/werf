@@ -10,7 +10,6 @@ import (
 	"github.com/werf/werf/v3/pkg/build/stage"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/storage"
-	"github.com/werf/werf/v3/pkg/werf"
 )
 
 var _ = ginkgo.Describe("Exporter", func() {
@@ -24,7 +23,6 @@ var _ = ginkgo.Describe("Exporter", func() {
 	)
 
 	ginkgo.BeforeEach(func() {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
 		img = newImage("app", buildImage.NoBaseImage, buildImage.ImageOptions{IsFinal: true})
 		primaryDesc = &imagePkg.StageDesc{
 			StageID: imagePkg.NewStageID("anchor-digest", 42),
@@ -79,10 +77,6 @@ var _ = ginkgo.Describe("Exporter", func() {
 })
 
 var _ = ginkgo.Describe("Exporter.Run for a multiplatform image", func() {
-	ginkgo.BeforeEach(func() {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
-	})
-
 	ginkgo.DescribeTable("picks the storage that actually holds the multiplatform image",
 		func(ctx ginkgo.SpecContext, withFinalRepo, publishedToFinalRepo bool) {
 			primaryStagesStorage := newExportStagesStorageStub("registry.example.com/project")
@@ -151,10 +145,6 @@ var _ = ginkgo.Describe("Exporter.RunFromReport", func() {
 		finalRepo   = "registry.example.com/project/final"
 		stageTag    = "9d3a6a4a1c8f4b2e8c1d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b-1700000000000"
 	)
-
-	ginkgo.BeforeEach(func() {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
-	})
 
 	ginkgo.DescribeTable("validates local reports without a repository digest",
 		func(ctx ginkgo.SpecContext, imageID string, valid bool) {

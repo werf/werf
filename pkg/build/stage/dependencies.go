@@ -64,7 +64,30 @@ func (s *DependenciesStage) GetDependencies(ctx context.Context, c Conveyor, _ c
 		return getSourceImageID(c, s.targetPlatform, importElm)
 	}, func(dep *config.Dependency) string {
 		return c.GetImageContentTagStageID(s.targetPlatform, dep.From)
+	}, func(dep *config.Dependency, dependencyImport *config.DependencyImport) (string, bool) {
+		return repoDependentImportValue(c, s.targetPlatform, dep, dependencyImport)
 	}), nil
+}
+
+// repoDependentImportValue returns the imported value that the stage ID of the dependency does not
+// determine: the same stage has another name in another repository, and copying it between
+// repositories may change its manifest digest. A stage that bakes such a value must not be reused
+// from a repository where the value differs. The value may be empty (e.g. the digest of a local
+// image), so ok reports whether it has to be taken into account.
+func repoDependentImportValue(c Conveyor, targetPlatform string, dep *config.Dependency, dependencyImport *config.DependencyImport) (string, bool) {
+	switch dependencyImport.Type {
+	case config.ImageNameImport:
+		return c.GetImageContentTagName(targetPlatform, dep.From), true
+	case config.ImageRepoImport:
+		repo, _ := image.ParseRepositoryAndTag(c.GetImageContentTagName(targetPlatform, dep.From))
+		return repo, true
+	case config.ImageDigestImport:
+		return c.GetImageContentTagDigest(targetPlatform, dep.From), true
+	case config.ImageTagImport:
+		return "", false
+	default:
+		panic(fmt.Sprintf("unexpected dependency import type %q", dependencyImport.Type))
+	}
 }
 
 // GetContentDependencies identifies source and dependency images by their config
@@ -79,10 +102,12 @@ func (s *DependenciesStage) GetContentDependencies(_ context.Context, _ Conveyor
 		return getSourceImageName(importElm)
 	}, func(dep *config.Dependency) string {
 		return dep.From
+	}, func(*config.Dependency, *config.DependencyImport) (string, bool) {
+		return "", false
 	}), nil
 }
 
-func (s *DependenciesStage) dependenciesDigest(importSourceID func(importElm *config.Import) string, dependencyID func(dep *config.Dependency) string) string {
+func (s *DependenciesStage) dependenciesDigest(importSourceID func(importElm *config.Import) string, dependencyID func(dep *config.Dependency) string, dependencyImportValue func(dep *config.Dependency, dependencyImport *config.DependencyImport) (string, bool)) string {
 	var args []string
 
 	for _, elm := range s.imports {
@@ -98,6 +123,10 @@ func (s *DependenciesStage) dependenciesDigest(importSourceID func(importElm *co
 		args = append(args, "Dependency", dependencyID(dep))
 		for _, imp := range dep.Imports {
 			args = append(args, "DependencyImport", getDependencyImportID(imp))
+			// Appended only for such imports to keep digests of other stages intact.
+			if value, ok := dependencyImportValue(dep, imp); ok {
+				args = append(args, "DependencyImportValue", value)
+			}
 		}
 	}
 
@@ -158,8 +187,9 @@ func (s *DependenciesStage) prepareImageWithLegacyStapelBuilder(ctx context.Cont
 			}
 		}
 
+		depStageID := c.GetImageContentTagStageID(s.targetPlatform, dep.From)
 		imageServiceCommitChangeOptions.AddLabel(map[string]string{
-			dependencyLabelKey(depImageName): depImageName,
+			dependencyLabelKey(depStageID): depStageID,
 		})
 	}
 
@@ -211,8 +241,9 @@ func (s *DependenciesStage) prepareImage(ctx context.Context, c Conveyor, cr con
 				})
 			}
 		}
+		depStageID := c.GetImageContentTagStageID(s.targetPlatform, dep.From)
 		stageImage.Builder.StapelStageBuilder().AddLabels(map[string]string{
-			dependencyLabelKey(depImageName): depImageName,
+			dependencyLabelKey(depStageID): depStageID,
 		})
 	}
 

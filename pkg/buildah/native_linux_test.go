@@ -1313,6 +1313,10 @@ location = "dropin-mirror.example.com"
 			},
 			Entry("a flag which stays empty, a whiteout file", "", mountProgramFlagReadAttempts-1, addFuseOverlayfsLayer),
 			Entry("a flag with unexpected content, a whiteout file", "yes", 0, addFuseOverlayfsLayer),
+			Entry("a layer directory without a diff beside a layer with a whiteout file", "yes", 0, func() {
+				Expect(os.MkdirAll(filepath.Join(driverHome, "layer-1-incomplete"), 0o700)).To(Succeed())
+				addFuseOverlayfsLayer()
+			}),
 			Entry("an xattr of fuse-overlayfs", "", mountProgramFlagReadAttempts-1, func() { setLayerXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin") }),
 			Entry("an xattr of a storage with overridden file modes", "", mountProgramFlagReadAttempts-1, func() { setLayerXattr("layer-2-fuse-overlayfs", "user.containers.override_stat") }),
 			Entry("a whiteout file next to native OverlayFS traces", "", mountProgramFlagReadAttempts-1, func() {
@@ -1363,6 +1367,14 @@ location = "dropin-mirror.example.com"
 			Entry("a flag which stays empty, native OverlayFS not supported", "", addLayerWithoutTraces, false),
 			Entry("a flag with unexpected content, native OverlayFS supported", "yes", addLayerWithoutTraces, true),
 			Entry("a device which is not a whiteout, native OverlayFS supported", "", addLayerWithDevice, true),
+			Entry("whiteout files outside layer diffs", "yes", func() {
+				addLayerWithoutTraces()
+				for _, dir := range []string{"plain-layer/merged", "plain-layer/work", "staging/diff", "tempdirs/diff", "l/diff"} {
+					outsideDiff := filepath.Join(driverHome, dir)
+					Expect(os.MkdirAll(outsideDiff, 0o700)).To(Succeed())
+					Expect(os.WriteFile(filepath.Join(outsideDiff, ".wh.removed"), nil, 0o600)).To(Succeed())
+				}
+			}, true),
 		)
 
 		DescribeTable("should refuse an empty or damaged flag of a storage without layers instead of taking it for native OverlayFS",

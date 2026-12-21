@@ -1,0 +1,4 @@
+giterminismConfigVersion: 1
+config:
+  goTemplateRendering:
+    allowEnvVariables: [ "ENABLE_STAGED_DOCKERFILE_IMAGE" ]

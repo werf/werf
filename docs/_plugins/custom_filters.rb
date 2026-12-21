@@ -5,6 +5,12 @@ module Jekyll
             raise "true_relative_url filter failed: unexpected argument #{path}"
         end
 
+        # Markdown versions of pages are read without a base URL, so their links must be absolute.
+        if @context.registers[:markdown_twin]
+            config = @context.registers[:site].config
+            return "#{config["url"]}#{config["canonical_url_prefix"]}/#{path.sub(%r!^/!, "")}"
+        end
+
         # remove first slash if exist
         page_path_relative = @context.registers[:page]["url"].gsub(%r!^/!, "")
         page_depth = page_path_relative.scan(%r!/!).count
