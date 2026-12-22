@@ -143,11 +143,11 @@ The level applies only to layers that have not yet been published in the selecte
 
 ### Choosing a compression level for model weights
 
-The current Buildah backend maps `zstd` levels to four encoder presets covering levels `1–2`, `3–5`, `6–9` and `10–22`. The same level number can give different results with the `zstd` command-line tool. To compare levels, use a new layer for each level. For example, copy the same file to different paths to prevent reuse of a compressed blob.
+The current Buildah backend maps `zstd` levels to four encoder presets covering levels `1–2`, `3–5`, `6–9` and `10–22`. With Docker, the mapping depends on the BuildKit version. The `zstd` command-line tool can also give different results at the same level. To compare levels, use a new layer for each level. For example, copy the same file to different paths to prevent reuse of a compressed blob.
 
 In a local registry test with rootless Buildah, a 942 MiB tar layer containing the BF16 weights of `Qwen/Qwen2.5-0.5B` took 932 MiB at level 3, 733 MiB at level 6 and 735 MiB at level 10. In a single build with separate layers for levels 6 and 10, the `Store stage` step took 19 s and 222 s respectively. A higher level can slow down publishing without saving space.
 
-For cold starts, measure the time until the model is ready on your target nodes. `none` skips decompression but transfers the entire tar layer. The runtime may still need to extract files and load the weights into GPU memory.
+Compression savings depend on the layer contents. Test your own images. For cold starts, measure the time until the model is ready on your target nodes. `none` skips decompression but transfers the entire tar layer. The runtime may still need to extract files and load the weights into GPU memory.
 
 ### Cache
 
