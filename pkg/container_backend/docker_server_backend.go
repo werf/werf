@@ -321,6 +321,8 @@ func removeCompressionTag(ctx context.Context, ref string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	for start := time.Now(); ; time.Sleep(500 * time.Millisecond) {
+		// A response may predate the tag, so the last attempt has to start after the wait expires.
+		lastAttempt := time.Since(start) >= lateCompressionTagTimeout
 		err := docker.CliRmi(cleanupCtx, ref)
 		switch {
 		case err == nil:
@@ -328,7 +330,7 @@ func removeCompressionTag(ctx context.Context, ref string) {
 		case !cerrdefs.IsNotFound(err):
 			logboek.Context(ctx).Error().LogF("ERROR: unable to remove temporary image tag %s: %s\n", ref, err)
 			return
-		case time.Since(start) >= lateCompressionTagTimeout:
+		case lastAttempt:
 			return
 		}
 	}

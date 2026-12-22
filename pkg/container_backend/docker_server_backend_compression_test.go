@@ -166,6 +166,8 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 					// The daemon finishes the interrupted request only after several removal attempts.
 					if missedRemovals++; missedRemovals == 3 {
 						existingRef, lateRef = lateRef, ""
+						// The wait expires while this response is on its way.
+						lateCompressionTagTimeout = 0
 					}
 					http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
 					return
@@ -182,6 +184,8 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 
 		if failure == temporaryTagFailureRejected {
 			stubLateCompressionTagTimeout(0)
+		} else {
+			stubLateCompressionTagTimeout(lateCompressionTagTimeout)
 		}
 		var output bytes.Buffer
 		ctx := newDockerServerContext(logboek.NewContext(baseCtx, logboek.NewLogger(&output, &output)), server)
