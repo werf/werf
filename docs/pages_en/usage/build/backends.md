@@ -143,13 +143,7 @@ If the level is omitted, the default level of the format is used. For `gzip`, le
 
 The level applies only to layers that have not yet been published in the selected format. A layer that the container backend has already compressed with the same format, for this or another image and at any level, is reused as is: base image layers and cached layers keep the level they were first published with.
 
-### Choosing a compression level for model weights
-
 The current Buildah backend maps `zstd` levels to four encoder presets covering levels `1–2`, `3–5`, `6–9` and `10–22`. With Docker, the mapping depends on the BuildKit version. The `zstd` command-line tool can also give different results at the same level. To compare levels, use a new layer for each level. For example, copy the same file to different paths to prevent reuse of a compressed blob.
-
-In a local registry test with rootless Buildah, a 942 MiB tar layer containing the BF16 weights of `Qwen/Qwen2.5-0.5B` took 932 MiB at level 3, 733 MiB at level 6 and 735 MiB at level 10. In a single build with separate layers for levels 6 and 10, the `Store stage` step took 19 s and 222 s respectively. A higher level can slow down publishing without saving space.
-
-Compression savings depend on the layer contents. Test your own images. For cold starts, measure the time until the model is ready on your target nodes. `none` skips decompression but transfers the entire tar layer. The runtime may still need to extract files and load the weights into GPU memory.
 
 ### Cache
 
@@ -170,5 +164,3 @@ With the containerd image store, an image built without compression settings kee
 `zstd` and `none` layers require the OCI image format. Before switching, verify that the container registry, registry proxies, and every container runtime and tool that pulls these images accept OCI manifests and these layer media types. There is no fallback: if the registry rejects them, publishing fails.
 
 The OCI image specification does not define `HEALTHCHECK`, `ONBUILD` or `SHELL`. When Buildah converts a Docker image to OCI for a `zstd` or `none` push, werf rejects these fields and names them in the error. Changes made directly in a registry through `imageSpec` bypass this conversion. A health check added there may be ignored by OCI consumers. Use `gzip` if you rely on these fields.
-
-Docker archives cannot preserve per-layer compression. `werf stages copy --to archive:PATH` rejects zstd, uncompressed OCI layers and mixtures of compressed and uncompressed layers. For compatibility with older Buildah caches, werf accepts Docker schema2 images with only uncompressed Docker layers and warns that restoring them will compress the layers with gzip. Copying directly between registries preserves the layer format.
