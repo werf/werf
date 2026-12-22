@@ -1,17 +1,23 @@
 package container_backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
 	"github.com/samber/lo"
 
+	"github.com/werf/lockgate"
+	"github.com/werf/lockgate/pkg/file_locker"
+	"github.com/werf/logboek"
 	"github.com/werf/werf/v3/pkg/docker"
 	"github.com/werf/werf/v3/pkg/image"
 )
@@ -42,20 +48,21 @@ var _ = ginkgo.DescribeTable("Docker layer compression requires the containerd i
 			http.Error(w, "stop at import", http.StatusInternalServerError)
 			return
 		}
+		if r.Method == http.MethodDelete {
+			http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
+			return
+		}
 		gomega.Expect(r.URL.Path).To(gomega.Equal("/v1.47/info"))
 		infoRequests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		gomega.Expect(json.NewEncoder(w).Encode(map[string]any{"Driver": driver, "DriverStatus": driverStatus})).To(gomega.Succeed())
 	}))
 	ginkgo.DeferCleanup(server.Close)
-	for _, key := range []string{"DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION"} {
-		ginkgo.GinkgoT().Setenv(key, "")
-	}
-	ginkgo.GinkgoT().Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
-	ctx, err := docker.NewContextWithStreams(context.Background(), io.Discard, io.Discard)
+	ctx := newDockerServerContext(context.Background(), server)
+	locker, err := file_locker.NewFileLocker(ginkgo.GinkgoT().TempDir())
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
-	backend := NewDockerServerBackend(nil, DockerServerBackendOptions{CompressionFormat: "zstd"})
+	backend := NewDockerServerBackend(locker, DockerServerBackendOptions{CompressionFormat: "zstd"})
 	for range 2 {
 		err = backend.checkLayerCompressionSupported(ctx)
 		if expectedError == "" {
@@ -78,6 +85,144 @@ var _ = ginkgo.DescribeTable("Docker layer compression requires the containerd i
 	ginkgo.Entry("containerd image store", "overlayfs", [][2]string{{"driver-type", "io.containerd.snapshotter.v1"}}, ""),
 	ginkgo.Entry("classic image store", "overlay2", [][2]string{{"Backing Filesystem", "extfs"}, {"Supports d_type", "true"}}, `require the containerd image store with the Docker container backend, but the Docker daemon uses the "overlay2" storage driver`),
 )
+
+var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked and removes it",
+	func(scratch bool, failure temporaryTagFailure) {
+		locksDir := ginkgo.GinkgoT().TempDir()
+		locker, err := file_locker.NewFileLocker(locksDir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		// Host cleanup runs in another process, so it checks the lock through its own locker.
+		cleanupLocker, err := file_locker.NewFileLocker(locksDir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		tagIsLocked := func(ref string) bool {
+			acquired, lock, err := cleanupLocker.Acquire(ImageLockName(ref), lockgate.AcquireOptions{NonBlocking: true})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			if acquired {
+				gomega.Expect(cleanupLocker.Release(lock)).To(gomega.Succeed())
+			}
+			return !acquired
+		}
+
+		baseCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var mu sync.Mutex
+		var requestedRef, existingRef string
+		var lockedOnCreate, lockedOnBuild, lockedOnRemove bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer ginkgo.GinkgoRecover()
+			mu.Lock()
+			defer mu.Unlock()
+			query := r.URL.Query()
+			switch {
+			case r.URL.Path == "/_ping":
+				w.Header().Set("API-Version", "1.47")
+				w.Header().Set("OSType", "linux")
+			case r.URL.Path == "/v1.47/info":
+				w.Header().Set("Content-Type", "application/json")
+				gomega.Expect(json.NewEncoder(w).Encode(map[string]any{"DriverStatus": [][2]string{{"driver-type", "io.containerd.snapshotter.v1"}}})).To(gomega.Succeed())
+			case r.URL.Path == "/v1.47/images/create", strings.HasSuffix(r.URL.Path, "/tag"):
+				requestedRef = strings.TrimPrefix(query.Get("repo"), "docker.io/library/")
+				if tag := query.Get("tag"); tag != "" {
+					requestedRef += ":" + tag
+				}
+				lockedOnCreate = tagIsLocked(requestedRef)
+				if failure == temporaryTagFailureRejected {
+					http.Error(w, `{"message":"tagging rejected"}`, http.StatusInternalServerError)
+					return
+				}
+				existingRef = requestedRef
+				switch failure {
+				case temporaryTagFailureCanceled:
+					cancel()
+				case temporaryTagFailureBuild:
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
+				if scratch {
+					// The server drops the connection when a handler sends less than it declared.
+					w.Header().Set("Content-Length", "100")
+					w.WriteHeader(http.StatusCreated)
+					return
+				}
+				conn, _, err := http.NewResponseController(w).Hijack()
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(conn.Close()).To(gomega.Succeed())
+			case r.Method == http.MethodDelete:
+				ref := strings.TrimPrefix(r.URL.Path, "/v1.47/images/")
+				lockedOnRemove = tagIsLocked(ref)
+				if existingRef != ref {
+					http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
+					return
+				}
+				existingRef = ""
+				w.Header().Set("Content-Type", "application/json")
+				gomega.Expect(json.NewEncoder(w).Encode([]map[string]string{{"Untagged": ref}})).To(gomega.Succeed())
+			default:
+				lockedOnBuild = tagIsLocked(requestedRef)
+				http.Error(w, `{"message":"build rejected"}`, http.StatusInternalServerError)
+			}
+		}))
+		ginkgo.DeferCleanup(server.Close)
+
+		var output bytes.Buffer
+		ctx := newDockerServerContext(logboek.NewContext(baseCtx, logboek.NewLogger(&output, &output)), server)
+		backend := NewDockerServerBackend(locker, DockerServerBackendOptions{})
+		compression := image.LayerCompression{Format: image.LayerCompressionZstd}
+		if scratch {
+			err = backend.PostManifest(ctx, "test-project:stage", PostManifestOpts{LayerCompression: compression})
+		} else {
+			_, err = backend.recompressImage(ctx, "sha256:source", compression, "")
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		gomega.Expect(requestedRef).To(gomega.HavePrefix("werf-layer-compression-"))
+		switch failure {
+		case temporaryTagFailureRejected:
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("tagging rejected")))
+		case temporaryTagFailureBuild:
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("unable to compress the layers of image")))
+			gomega.Expect(lockedOnBuild).To(gomega.BeTrue())
+		case temporaryTagFailureCanceled:
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(ctx.Err()).To(gomega.MatchError(context.Canceled))
+		case temporaryTagFailureLostResponse:
+			gomega.Expect(err).To(gomega.HaveOccurred())
+		}
+		gomega.Expect(existingRef).To(gomega.BeEmpty())
+		gomega.Expect(lockedOnCreate).To(gomega.BeTrue())
+		gomega.Expect(lockedOnRemove).To(gomega.BeTrue())
+		gomega.Expect(tagIsLocked(requestedRef)).To(gomega.BeFalse())
+		gomega.Expect(output.String()).NotTo(gomega.ContainSubstring("ERROR"))
+	},
+	ginkgo.Entry("scratch import whose response is lost", true, temporaryTagFailureLostResponse),
+	ginkgo.Entry("scratch import interrupted by cancellation", true, temporaryTagFailureCanceled),
+	ginkgo.Entry("scratch import rejected without a tag", true, temporaryTagFailureRejected),
+	ginkgo.Entry("scratch build failure", true, temporaryTagFailureBuild),
+	ginkgo.Entry("stage tag rejected without a tag", false, temporaryTagFailureRejected),
+	ginkgo.Entry("stage tag whose response is lost", false, temporaryTagFailureLostResponse),
+	ginkgo.Entry("stage tag interrupted by cancellation", false, temporaryTagFailureCanceled),
+	ginkgo.Entry("stage build failure", false, temporaryTagFailureBuild),
+)
+
+type temporaryTagFailure string
+
+const (
+	temporaryTagFailureLostResponse temporaryTagFailure = "lost-response"
+	temporaryTagFailureCanceled     temporaryTagFailure = "canceled"
+	temporaryTagFailureRejected     temporaryTagFailure = "rejected"
+	temporaryTagFailureBuild        temporaryTagFailure = "build"
+)
+
+func newDockerServerContext(ctx context.Context, server *httptest.Server) context.Context {
+	for _, key := range []string{"DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION"} {
+		ginkgo.GinkgoT().Setenv(key, "")
+	}
+	ginkgo.GinkgoT().Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
+	dockerCtx, err := docker.NewContextWithStreams(ctx, io.Discard, io.Discard)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return dockerCtx
+}
 
 var _ = ginkgo.It("retains the format and level when copying a stage for publication", func() {
 	stage := NewLegacyStageImage(nil, "repo:tag", NewDockerServerBackend(nil, DockerServerBackendOptions{}), "linux/amd64")
