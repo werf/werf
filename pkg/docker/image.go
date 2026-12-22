@@ -3,6 +3,7 @@ package docker
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,6 @@ import (
 	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/client"
 	"github.com/samber/lo"
-	"golang.org/x/net/context"
 
 	"github.com/werf/logboek"
 	"github.com/werf/werf/v3/pkg/container_backend/filter"
@@ -377,7 +377,9 @@ func CliBuild_LiveOutputWithCustomIn(ctx context.Context, rc io.ReadCloser, cliO
 
 	dockerCli := cli(ctx)
 
-	printer, err := progress.NewPrinter(ctx, logboek.Context(ctx).OutStream(), progressMode)
+	// The build keeps writing its status after a cancellation and blocks once the printer stops reading,
+	// so only printer.Wait below may stop the printer.
+	printer, err := progress.NewPrinter(context.WithoutCancel(ctx), logboek.Context(ctx).OutStream(), progressMode)
 	if err != nil {
 		return "", fmt.Errorf("create progress printer: %w", err)
 	}
