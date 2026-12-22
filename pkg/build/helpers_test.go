@@ -165,8 +165,9 @@ var _ storage.PrimaryStagesStorage = (*exportStagesStorageStub)(nil)
 
 type exportStagesStorageStub struct {
 	storage.PrimaryStagesStorage
-	address  string
-	exported map[string]*imagePkg.StageDesc
+	address       string
+	exported      map[string]*imagePkg.StageDesc
+	exportOptions storage.ExportStageOptions
 }
 
 func newExportStagesStorageStub(address string) *exportStagesStorageStub {
@@ -177,8 +178,9 @@ func (s *exportStagesStorageStub) Address() string {
 	return s.address
 }
 
-func (s *exportStagesStorageStub) ExportStage(_ context.Context, stageDesc *imagePkg.StageDesc, destinationReference string, _ func(config v1.Config) (v1.Config, error)) error {
+func (s *exportStagesStorageStub) ExportStage(_ context.Context, stageDesc *imagePkg.StageDesc, destinationReference string, opts storage.ExportStageOptions) error {
 	s.exported[destinationReference] = stageDesc
+	s.exportOptions = opts
 	return nil
 }
 
@@ -452,7 +454,7 @@ func (m *publicationStorageManager) FetchStage(_ context.Context, _ container_ba
 	return manager.FetchStageInfo{BaseImageSource: BaseImageSourceTypeRepo}, m.fetchErr
 }
 
-func (m *publicationStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string) (*imagePkg.StageDesc, error) {
+func (m *publicationStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string, _ imagePkg.LayerCompression) (*imagePkg.StageDesc, error) {
 	m.copies.Add(1)
 	m.primary.mutex.Lock()
 	defer m.primary.mutex.Unlock()
@@ -732,7 +734,7 @@ func (m *secondaryLookupStorageManager) GetStageDescSetByDigestFromStagesStorage
 	return m.lookup.GetStageDescSetByDigestFromStagesStorageWithCache(ctx, name, digest, parentTs, stagesStorage)
 }
 
-func (m *secondaryLookupStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string) (*imagePkg.StageDesc, error) {
+func (m *secondaryLookupStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string, _ imagePkg.LayerCompression) (*imagePkg.StageDesc, error) {
 	copied := *desc
 	info := *desc.Info
 	info.Name = "repo:shared-digest-100"

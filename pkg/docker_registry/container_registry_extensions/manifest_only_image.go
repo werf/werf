@@ -1,13 +1,20 @@
 package container_registry_extensions
 
 import (
+	"context"
 	"fmt"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/compression"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/partial"
+	"github.com/google/go-containerregistry/pkg/v1/static"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+
+	"github.com/werf/werf/v3/pkg/image"
 )
 
 // ManifestFormat selects the media types of the pushed image. Manifest, config and layer media
@@ -42,86 +49,47 @@ func (format ManifestFormat) emptyLayer() *uncompressedLayer {
 	return dockerEmptyUncompressedLayer
 }
 
-type manifestOnlyImage struct {
-	CreatedAt time.Time
-	Labels    map[string]string
-	Format    ManifestFormat
-}
-
-func NewManifestOnlyImage(labels map[string]string, format ManifestFormat) v1.Image {
-	img, err := newManifestOnlyImage(labels, format)
+func NewManifestOnlyImage(_ context.Context, labels map[string]string, format ManifestFormat, settings image.LayerCompression) (v1.Image, error) {
+	layer, err := format.compressedEmptyLayer(settings)
 	if err != nil {
-		panic(fmt.Sprintf("unable to create new ManifestOnlyImage: %s", err))
+		return nil, fmt.Errorf("create empty tar layer: %w", err)
 	}
-
-	return img
-}
-
-func newManifestOnlyImage(labels map[string]string, format ManifestFormat) (v1.Image, error) {
-	t := time.Now()
-
-	img, err := partial.UncompressedToImage(manifestOnlyImage{
-		CreatedAt: t,
-		Labels:    labels,
-		Format:    format,
-	})
+	img, err := mutate.AppendLayers(empty.Image, layer)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("append empty tar layer: %w", err)
 	}
-
-	img, err = mutate.CreatedAt(img, v1.Time{Time: t})
-	if err != nil {
-		return nil, err
-	}
-
 	cfg, err := img.ConfigFile()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read empty image config: %w", err)
 	}
-
-	layers, err := img.Layers()
-	if err != nil {
-		return nil, err
-	}
-
-	cfg.History = make([]v1.History, len(layers))
+	cfg.Created = v1.Time{Time: time.Now()}
+	cfg.Config.Labels = labels
 	img, err = mutate.ConfigFile(img, cfg)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("set empty image config: %w", err)
 	}
-
-	// partial.UncompressedToImage hardcodes the Docker schema2 manifest and config media types
-	// regardless of MediaType() below, so they have to be set explicitly.
 	img = mutate.MediaType(img, format.manifestMediaType())
-	img = mutate.ConfigMediaType(img, format.configMediaType())
-
-	return img, nil
+	return mutate.ConfigMediaType(img, format.configMediaType()), nil
 }
 
-// MediaType implements partial.UncompressedImageCore.
-func (i manifestOnlyImage) MediaType() (types.MediaType, error) {
-	return i.Format.manifestMediaType(), nil
-}
-
-// RawConfigFile implements partial.UncompressedImageCore.
-func (i manifestOnlyImage) RawConfigFile() ([]byte, error) {
-	return partial.RawConfigFile(i)
-}
-
-// ConfigFile implements v1.Image.
-func (i manifestOnlyImage) ConfigFile() (*v1.ConfigFile, error) {
-	return &v1.ConfigFile{
-		Created: v1.Time{Time: i.CreatedAt},
-		Config: v1.Config{
-			Labels: i.Labels,
-		},
-		RootFS: v1.RootFS{
-			Type:    "layers",
-			DiffIDs: []v1.Hash{i.Format.emptyLayer().diffID},
-		},
-	}, nil
-}
-
-func (i manifestOnlyImage) LayerByDiffID(h v1.Hash) (partial.UncompressedLayer, error) {
-	return i.Format.emptyLayer(), nil
+func (format ManifestFormat) compressedEmptyLayer(settings image.LayerCompression) (v1.Layer, error) {
+	layer := format.emptyLayer()
+	if !settings.IsSet() {
+		return partial.UncompressedToLayer(layer)
+	}
+	if settings.PublishesOCIImage() && format != ManifestFormatOCI {
+		return nil, fmt.Errorf("%s layers require an OCI manifest", settings.Format)
+	}
+	if settings.Format == image.LayerCompressionNone {
+		return static.NewLayer(layer.content, types.OCIUncompressedLayer), nil
+	}
+	mediaType, algorithm := layer.mediaType, compression.GZip
+	if settings.Format == image.LayerCompressionZstd {
+		mediaType, algorithm = types.OCILayerZStd, compression.ZStd
+	}
+	opts := []tarball.LayerOption{tarball.WithCompression(algorithm), tarball.WithMediaType(mediaType)}
+	if settings.Level != nil {
+		opts = append(opts, tarball.WithCompressionLevel(*settings.Level))
+	}
+	return tarball.LayerFromOpener(layer.Uncompressed, opts...)
 }

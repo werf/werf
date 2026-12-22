@@ -10,6 +10,7 @@ import (
 	"github.com/werf/werf/v3/pkg/build/image"
 	"github.com/werf/werf/v3/pkg/build/stage"
 	"github.com/werf/werf/v3/pkg/container_backend"
+	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/storage"
 	"github.com/werf/werf/v3/pkg/storage/manager"
 )
@@ -22,6 +23,38 @@ type manifestAnnotationsStorageManager struct {
 func (m *manifestAnnotationsStorageManager) GetStagesStorage() storage.PrimaryStagesStorage {
 	return m.stagesStorage
 }
+
+var _ = Describe("checkStapelCompressionSupported", func() {
+	zero, six := 0, 6
+	docker := &container_backend.DockerServerBackend{}
+	gzip := imagePkg.LayerCompression{Format: imagePkg.LayerCompressionGzip, Level: &zero}
+	DescribeTable("checks the effective level before building",
+		func(backend container_backend.ContainerBackend, compression imagePkg.LayerCompression, dockerfile, manifestOnly, reject bool) {
+			img := &image.Image{Name: "app", IsDockerfileImage: dockerfile}
+			img.DefaultLayerCompression = compression
+			img.SetStages([]stage.Interface{&stage.ImageSpecStage{}})
+			if !manifestOnly {
+				img.SetStages([]stage.Interface{&stage.FromStage{BaseStage: &stage.BaseStage{}}})
+			}
+			tree := &image.ImagesTree{}
+			tree.AppendImageForTests(img)
+			c := &Conveyor{ContainerBackend: backend, imagesTree: tree}
+			err := c.checkStapelCompressionSupported()
+			if reject {
+				Expect(err).To(MatchError(And(ContainSubstring(`"app"`), ContainSubstring("gzip compression level"), ContainSubstring("Buildah"))))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		},
+		Entry("rejects explicit gzip level zero", docker, gzip, false, false, true),
+		Entry("rejects a level without a format", docker, imagePkg.LayerCompression{Level: &six}, false, false, true),
+		Entry("allows gzip without a level", docker, imagePkg.LayerCompression{Format: imagePkg.LayerCompressionGzip}, false, false, false),
+		Entry("allows zstd levels", docker, imagePkg.LayerCompression{Format: imagePkg.LayerCompressionZstd, Level: &six}, false, false, false),
+		Entry("allows Dockerfile builds", docker, gzip, true, false, false),
+		Entry("allows manifest-only stages", docker, gzip, false, true, false),
+		Entry("allows Buildah", &container_backend.BuildahBackend{}, gzip, false, false, false),
+	)
+})
 
 var _ = Describe("checkManifestAnnotationsSupported", func() {
 	newConveyor := func(stagesStorage storage.PrimaryStagesStorage, images ...*image.Image) *Conveyor {

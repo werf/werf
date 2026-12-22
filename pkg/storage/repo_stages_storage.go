@@ -166,8 +166,8 @@ func (storage *RepoStagesStorage) GetStagesIDs(ctx context.Context, _ string, op
 	return res, nil
 }
 
-func (storage *RepoStagesStorage) ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, mutateConfigFunc func(config v1.Config) (v1.Config, error)) error {
-	return storage.DockerRegistry.MutateAndPushImage(ctx, stageDesc.Info.Name, destinationReference, api.WithConfigMutation(mutateExportStageConfig(mutateConfigFunc)))
+func (storage *RepoStagesStorage) ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, opts ExportStageOptions) error {
+	return storage.DockerRegistry.MutateAndPushImage(ctx, stageDesc.Info.Name, destinationReference, api.WithConfigMutation(mutateExportStageConfig(opts.MutateConfigFunc)))
 }
 
 func mutateExportStageConfig(mutateConfigFunc func(config v1.Config) (v1.Config, error)) func(ctx context.Context, config v1.Config) (v1.Config, error) {
@@ -732,7 +732,10 @@ func (storage *RepoStagesStorage) StoreImage(ctx context.Context, img container_
 		}
 	}
 
-	if err := storage.ContainerBackend.Push(ctx, img.Name(), container_backend.PushOpts{TargetPlatform: img.GetTargetPlatform()}); err != nil {
+	if err := storage.ContainerBackend.Push(ctx, img.Name(), container_backend.PushOpts{
+		CommonOpts:       container_backend.CommonOpts{TargetPlatform: img.GetTargetPlatform()},
+		LayerCompression: img.GetLayerCompression(),
+	}); err != nil {
 		return fmt.Errorf("unable to push image %q: %w", img.Name(), err)
 	}
 
@@ -1278,8 +1281,9 @@ func (storage *RepoStagesStorage) PostManifest(ctx context.Context, ref string, 
 	// The scratch stage is the base of its descendants, and the docker backend with the containerd
 	// image store keeps its layer descriptor under the OCI manifests it assembles for them.
 	if err := storage.DockerRegistry.PushImage(ctx, ref, &docker_registry.PushImageOptions{
-		Labels:         labels,
-		ManifestFormat: container_registry_extensions.ManifestFormatOCI,
+		Labels:           labels,
+		ManifestFormat:   container_registry_extensions.ManifestFormatOCI,
+		LayerCompression: opts.LayerCompression,
 	}); err != nil {
 		return fmt.Errorf("push manifest image %s: %w", ref, err)
 	}

@@ -104,6 +104,8 @@ func collectPaths() ([]string, []string, error) {
 		newNoFollowGCPath(werf.GetTmpDir(), "werf-*-project-data-*", projectDirMaxAge),
 		newNoFollowGCPath(werf.GetTmpDir(), "werf-project-data-*", projectDirMaxAge),
 		newNoFollowGCPath(werf.GetTmpDir(), "werf-*-git-context-*", gitContextDirMaxAge),
+		newNoFollowGCPath(werf.GetTmpDir(), "werf-*-image-mutation-*", imageMutationMaxAge),
+		newNoFollowGCPath(werf.GetTmpDir(), "werf-image-mutation-*.tar", imageMutationMaxAge),
 	}
 
 	dirSlices := make([][]string, 0, len(gcPathList))

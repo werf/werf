@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/samber/lo"
 	"sigs.k8s.io/yaml"
 
@@ -414,7 +413,7 @@ func (storage *LocalStagesStorage) GetStageDesc(ctx context.Context, projectName
 	return nil, ErrStageNotFound
 }
 
-func (storage *LocalStagesStorage) ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, mutateConfigFunc func(config v1.Config) (v1.Config, error)) error {
+func (storage *LocalStagesStorage) ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, opts ExportStageOptions) error {
 	if err := storage.ContainerBackend.Tag(ctx, stageDesc.Info.Name, destinationReference, container_backend.TagOpts{}); err != nil {
 		return fmt.Errorf("unable to tag %q as %q: %w", stageDesc.Info.Name, destinationReference, err)
 	}
@@ -422,10 +421,10 @@ func (storage *LocalStagesStorage) ExportStage(ctx context.Context, stageDesc *i
 		_ = storage.ContainerBackend.Rmi(ctx, destinationReference, container_backend.RmiOpts{Force: true})
 	}()
 
-	if err := storage.ContainerBackend.Push(ctx, destinationReference, container_backend.PushOpts{}); err != nil {
+	if err := storage.ContainerBackend.Push(ctx, destinationReference, container_backend.PushOpts{LayerCompression: opts.LayerCompression}); err != nil {
 		return fmt.Errorf("unable to push %q: %w", destinationReference, err)
 	}
-	return docker_registry.API().MutateAndPushImage(ctx, destinationReference, destinationReference, api.WithConfigMutation(mutateExportStageConfig(mutateConfigFunc)))
+	return docker_registry.API().MutateAndPushImage(ctx, destinationReference, destinationReference, api.WithConfigMutation(mutateExportStageConfig(opts.MutateConfigFunc)))
 }
 
 func (storage *LocalStagesStorage) DeleteStage(ctx context.Context, stageDesc *image.StageDesc, options DeleteImageOptions) error {
