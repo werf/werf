@@ -721,13 +721,25 @@ func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, r
 	if err != nil {
 		return fmt.Errorf("unable to read image manifest for reference %q: %w", reference, err)
 	}
+	uncompressed := 0
 	for _, layer := range manifest.Layers {
 		switch layer.MediaType {
 		case types.OCILayerZStd:
 			return fmt.Errorf("unable to save image %q to a docker archive: zstd-compressed layers are not supported by this format, copy the image directly between registries or rebuild it with gzip compression", reference)
 		case types.DockerUncompressedLayer, types.OCIUncompressedLayer:
-			return fmt.Errorf("unable to save image %q to a docker archive: uncompressed layers would be published gzip-compressed when the archive is restored, copy the image directly between registries or rebuild it with gzip compression", reference)
+			if layer.MediaType != types.DockerUncompressedLayer || manifest.MediaType != types.DockerManifestSchema2 {
+				return fmt.Errorf("unable to save image %q to a docker archive: uncompressed layers would be published gzip-compressed when the archive is restored, copy the image directly between registries or rebuild it with gzip compression", reference)
+			}
+			uncompressed++
 		}
+	}
+	if uncompressed > 0 {
+		// Older Buildah caches can contain raw Docker layers even without compression settings.
+		// The archive reader detects compression once for all layers, so a mixed image is unsafe.
+		if uncompressed != len(manifest.Layers) {
+			return fmt.Errorf("unable to save image %q to a docker archive: mixed compressed and uncompressed layers cannot be restored safely, copy the image directly between registries", reference)
+		}
+		logboek.Context(ctx).Warn().LogF("Restoring Docker image %q from this archive will gzip its uncompressed layers.\n", reference)
 	}
 
 	c := make(chan v1.Update, 200)
