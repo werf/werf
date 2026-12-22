@@ -143,7 +143,7 @@ If the level is omitted, the default level of the format is used. For `gzip`, le
 
 The level applies only to layers that have not yet been published in the selected format. A layer that the container backend has already compressed with the same format, for this or another image and at any level, is reused as is: base image layers and cached layers keep the level they were first published with.
 
-The current Buildah backend maps `zstd` levels to four encoder presets covering levels `1–2`, `3–5`, `6–9` and `10–22`. With Docker, the mapping depends on the BuildKit version. The `zstd` command-line tool can also give different results at the same level. To compare levels, use a new layer for each level. For example, copy the same file to different paths to prevent reuse of a compressed blob.
+The current Buildah backend maps `zstd` levels to four encoder presets covering levels `1–2`, `3–5`, `6–9` and `10–22`. With Docker, the mapping depends on the BuildKit version.
 
 ### Cache
 
