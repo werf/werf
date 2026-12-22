@@ -1,8 +1,6 @@
 package e2e_build_test
 
 import (
-	"io"
-	"slices"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -12,7 +10,6 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
-	"github.com/werf/werf/v3/pkg/docker"
 	"github.com/werf/werf/v3/test/pkg/contback"
 	"github.com/werf/werf/v3/test/pkg/report"
 	"github.com/werf/werf/v3/test/pkg/suite_init"
@@ -25,6 +22,9 @@ var _ = ginkgo.Describe("Layer compression", ginkgo.Label("e2e", "build", "compr
 			ginkgo.By("initializing")
 			setupEnv(testOpts)
 			contback.SkipIfUnavailable(testOpts.ContainerBackendMode)
+			if testOpts.ContainerBackendMode == "docker" && !dockerUsesContainerdStore(ctx) {
+				ginkgo.Skip("Layer compression requires the containerd image store")
+			}
 
 			ginkgo.By("preparing test repo")
 			SuiteData.InitTestRepo(ctx, "repo0", "layer_compression/state0")
@@ -57,6 +57,10 @@ var _ = ginkgo.Describe("Layer compression", ginkgo.Label("e2e", "build", "compr
 				}
 			}
 		},
+		backendEntry("using Docker with the containerd image store", setupEnvOptions{
+			ContainerBackendMode: "docker",
+			WithLocalRepo:        true,
+		}),
 		backendEntry("using Native Buildah with rootless isolation", setupEnvOptions{
 			ContainerBackendMode: "native-rootless",
 			WithLocalRepo:        true,
@@ -68,11 +72,7 @@ var _ = ginkgo.It("exports compressed Docker layers from local storage", ginkgo.
 	setupEnv(setupEnvOptions{ContainerBackendMode: "docker"})
 	SuiteData.InitTestRepo(ctx, "repo0", "layer_compression/local")
 	project := newWerfProject("repo0")
-	dockerCtx, err := docker.NewContextWithStreams(ctx, io.Discard, io.Discard)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	info, err := docker.Info(dockerCtx)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	if !slices.Contains(info.DriverStatus, [2]string{"driver-type", "io.containerd.snapshotter.v1"}) {
+	if !dockerUsesContainerdStore(ctx) {
 		out := project.Build(ctx, &werf.BuildOptions{CommonOptions: werf.CommonOptions{ShouldFail: true, ExtraArgs: []string{"scratch-none"}}})
 		gomega.Expect(out).To(gomega.ContainSubstring("require the containerd image store"))
 		return
