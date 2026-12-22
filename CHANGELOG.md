@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.17.0](https://github.com/werf/werf/compare/v3.16.0...v3.17.0) (2026-12-22)
+
+
+### Features
+
+* **build:** choose layer compression per image: gzip, zstd or none ([#8151](https://github.com/werf/werf/issues/8151)) ([61bc128](https://github.com/werf/werf/commit/61bc128657ca368505fe807c2d7d8686bf97c4b8)), refs [#7564](https://github.com/werf/werf/issues/7564)
+* **build:** publish imageSpec.manifest.annotations to registry ([#8278](https://github.com/werf/werf/issues/8278)) ([aa4ec5e](https://github.com/werf/werf/commit/aa4ec5e2f1cb8b41baf020ac53c4e0a62554c1ed))
+
+
+### Bug Fixes
+
+* **build, docker:** keep registry login on HTTPS after a response ([#8294](https://github.com/werf/werf/issues/8294)) ([e531014](https://github.com/werf/werf/commit/e531014e3201f00c4924909601ed3a480da858b9))
+* **build:** prevent platform mismatches in parallel Buildah builds ([#8299](https://github.com/werf/werf/issues/8299)) ([f36f716](https://github.com/werf/werf/commit/f36f7163f33dc277f600f5ef1e745c236d57eb24))
+* **ci:** build daily fuzz jobs without cgo and with werf build tags ([#8302](https://github.com/werf/werf/issues/8302)) ([860ddd9](https://github.com/werf/werf/commit/860ddd941bb21b3ba0ec139a154eaf18e6ccdbd4))
+
 ## [3.16.0](https://github.com/werf/werf/compare/v3.15.0...v3.16.0) (2026-12-18)
 
 
