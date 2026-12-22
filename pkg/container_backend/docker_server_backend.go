@@ -320,7 +320,7 @@ var lateCompressionTagTimeout = 5 * time.Second
 func removeCompressionTag(ctx context.Context, ref string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+	for start := time.Now(); ; time.Sleep(500 * time.Millisecond) {
 		err := docker.CliRmi(cleanupCtx, ref)
 		switch {
 		case err == nil:

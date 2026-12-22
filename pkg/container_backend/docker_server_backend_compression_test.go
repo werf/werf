@@ -110,6 +110,7 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 		defer cancel()
 		var mu sync.Mutex
 		var requestedRef, existingRef, lateRef string
+		var missedRemovals int
 		var lockedOnCreate, lockedOnBuild, lockedOnRemove bool
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer ginkgo.GinkgoRecover()
@@ -140,7 +141,11 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 				}
 				switch failure {
 				case temporaryTagFailureCanceled:
+					_, err := io.Copy(io.Discard, r.Body)
+					gomega.Expect(err).NotTo(gomega.HaveOccurred())
 					cancel()
+					<-r.Context().Done()
+					return
 				case temporaryTagFailureBuild:
 					w.WriteHeader(http.StatusCreated)
 					return
@@ -158,8 +163,10 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 				ref := strings.TrimPrefix(r.URL.Path, "/v1.47/images/")
 				lockedOnRemove = tagIsLocked(ref)
 				if existingRef != ref {
-					// The daemon finishes the interrupted request only after the first removal attempt.
-					existingRef, lateRef = lateRef, ""
+					// The daemon finishes the interrupted request only after several removal attempts.
+					if missedRemovals++; missedRemovals == 3 {
+						existingRef, lateRef = lateRef, ""
+					}
 					http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
 					return
 				}
