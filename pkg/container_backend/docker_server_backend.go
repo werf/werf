@@ -314,11 +314,23 @@ func (backend *DockerServerBackend) reserveCompressionTag(ctx context.Context) (
 	}, nil
 }
 
+// lateCompressionTagTimeout bounds the wait for a tag that the daemon creates after its request was interrupted.
+var lateCompressionTagTimeout = 5 * time.Second
+
 func removeCompressionTag(ctx context.Context, ref string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if err := docker.CliRmi(cleanupCtx, ref); err != nil && !cerrdefs.IsNotFound(err) {
-		logboek.Context(ctx).Error().LogF("ERROR: unable to remove temporary image tag %s: %s\n", ref, err)
+	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
+		err := docker.CliRmi(cleanupCtx, ref)
+		switch {
+		case err == nil:
+			return
+		case !cerrdefs.IsNotFound(err):
+			logboek.Context(ctx).Error().LogF("ERROR: unable to remove temporary image tag %s: %s\n", ref, err)
+			return
+		case time.Since(start) >= lateCompressionTagTimeout:
+			return
+		}
 	}
 }
 

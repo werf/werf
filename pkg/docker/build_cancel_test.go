@@ -67,6 +67,7 @@ var _ = ginkgo.It("returns from a canceled build that still reports its status",
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		}
 	}))
+	ginkgo.DeferCleanup(server.Close)
 	ginkgo.DeferCleanup(server.CloseClientConnections)
 	for _, key := range []string{"DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION", "BUILDX_BUILDER"} {
 		ginkgo.GinkgoT().Setenv(key, "")

@@ -10,9 +10,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	gomega "github.com/onsi/gomega"
+	"github.com/prashantv/gostub"
 	"github.com/samber/lo"
 
 	"github.com/werf/lockgate"
@@ -58,6 +60,7 @@ var _ = ginkgo.DescribeTable("Docker layer compression requires the containerd i
 		gomega.Expect(json.NewEncoder(w).Encode(map[string]any{"Driver": driver, "DriverStatus": driverStatus})).To(gomega.Succeed())
 	}))
 	ginkgo.DeferCleanup(server.Close)
+	stubLateCompressionTagTimeout(0)
 	ctx := newDockerServerContext(context.Background(), server)
 	locker, err := file_locker.NewFileLocker(ginkgo.GinkgoT().TempDir())
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -87,7 +90,7 @@ var _ = ginkgo.DescribeTable("Docker layer compression requires the containerd i
 )
 
 var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked and removes it",
-	func(scratch bool, failure temporaryTagFailure) {
+	func(scratch bool, failure temporaryTagFailure, late bool) {
 		locksDir := ginkgo.GinkgoT().TempDir()
 		locker, err := file_locker.NewFileLocker(locksDir)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -106,7 +109,7 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 		baseCtx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var mu sync.Mutex
-		var requestedRef, existingRef string
+		var requestedRef, existingRef, lateRef string
 		var lockedOnCreate, lockedOnBuild, lockedOnRemove bool
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer ginkgo.GinkgoRecover()
@@ -130,7 +133,11 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 					http.Error(w, `{"message":"tagging rejected"}`, http.StatusInternalServerError)
 					return
 				}
-				existingRef = requestedRef
+				if late {
+					lateRef = requestedRef
+				} else {
+					existingRef = requestedRef
+				}
 				switch failure {
 				case temporaryTagFailureCanceled:
 					cancel()
@@ -151,6 +158,8 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 				ref := strings.TrimPrefix(r.URL.Path, "/v1.47/images/")
 				lockedOnRemove = tagIsLocked(ref)
 				if existingRef != ref {
+					// The daemon finishes the interrupted request only after the first removal attempt.
+					existingRef, lateRef = lateRef, ""
 					http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
 					return
 				}
@@ -164,6 +173,9 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 		}))
 		ginkgo.DeferCleanup(server.Close)
 
+		if failure == temporaryTagFailureRejected {
+			stubLateCompressionTagTimeout(0)
+		}
 		var output bytes.Buffer
 		ctx := newDockerServerContext(logboek.NewContext(baseCtx, logboek.NewLogger(&output, &output)), server)
 		backend := NewDockerServerBackend(locker, DockerServerBackendOptions{})
@@ -184,25 +196,29 @@ var _ = ginkgo.DescribeTable("Docker compression keeps its temporary tag locked 
 			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("unable to compress the layers of image")))
 			gomega.Expect(lockedOnBuild).To(gomega.BeTrue())
 		case temporaryTagFailureCanceled:
-			gomega.Expect(err).To(gomega.HaveOccurred())
-			gomega.Expect(ctx.Err()).To(gomega.MatchError(context.Canceled))
+			gomega.Expect(err).To(gomega.MatchError(context.Canceled))
 		case temporaryTagFailureLostResponse:
-			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("EOF")))
 		}
+		gomega.Expect(lateRef).To(gomega.BeEmpty())
 		gomega.Expect(existingRef).To(gomega.BeEmpty())
 		gomega.Expect(lockedOnCreate).To(gomega.BeTrue())
 		gomega.Expect(lockedOnRemove).To(gomega.BeTrue())
 		gomega.Expect(tagIsLocked(requestedRef)).To(gomega.BeFalse())
-		gomega.Expect(output.String()).NotTo(gomega.ContainSubstring("ERROR"))
+		gomega.Expect(output.String()).NotTo(gomega.Or(gomega.ContainSubstring("ERROR"), gomega.ContainSubstring("No such image")))
 	},
-	ginkgo.Entry("scratch import whose response is lost", true, temporaryTagFailureLostResponse),
-	ginkgo.Entry("scratch import interrupted by cancellation", true, temporaryTagFailureCanceled),
-	ginkgo.Entry("scratch import rejected without a tag", true, temporaryTagFailureRejected),
-	ginkgo.Entry("scratch build failure", true, temporaryTagFailureBuild),
-	ginkgo.Entry("stage tag rejected without a tag", false, temporaryTagFailureRejected),
-	ginkgo.Entry("stage tag whose response is lost", false, temporaryTagFailureLostResponse),
-	ginkgo.Entry("stage tag interrupted by cancellation", false, temporaryTagFailureCanceled),
-	ginkgo.Entry("stage build failure", false, temporaryTagFailureBuild),
+	ginkgo.Entry("scratch import whose response is lost", true, temporaryTagFailureLostResponse, false),
+	ginkgo.Entry("scratch import interrupted by cancellation", true, temporaryTagFailureCanceled, false),
+	ginkgo.Entry("scratch import rejected without a tag", true, temporaryTagFailureRejected, false),
+	ginkgo.Entry("scratch build failure", true, temporaryTagFailureBuild, false),
+	ginkgo.Entry("stage tag rejected without a tag", false, temporaryTagFailureRejected, false),
+	ginkgo.Entry("stage tag whose response is lost", false, temporaryTagFailureLostResponse, false),
+	ginkgo.Entry("stage tag interrupted by cancellation", false, temporaryTagFailureCanceled, false),
+	ginkgo.Entry("stage build failure", false, temporaryTagFailureBuild, false),
+	ginkgo.Entry("scratch import finished after its response is lost", true, temporaryTagFailureLostResponse, true),
+	ginkgo.Entry("scratch import finished after cancellation", true, temporaryTagFailureCanceled, true),
+	ginkgo.Entry("stage tag created after its response is lost", false, temporaryTagFailureLostResponse, true),
+	ginkgo.Entry("stage tag created after cancellation", false, temporaryTagFailureCanceled, true),
 )
 
 type temporaryTagFailure string
@@ -214,10 +230,16 @@ const (
 	temporaryTagFailureBuild        temporaryTagFailure = "build"
 )
 
+func stubLateCompressionTagTimeout(timeout time.Duration) {
+	ginkgo.DeferCleanup(gostub.Stub(&lateCompressionTagTimeout, timeout).Reset)
+}
+
 func newDockerServerContext(ctx context.Context, server *httptest.Server) context.Context {
-	for _, key := range []string{"DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION"} {
+	for _, key := range []string{"DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION", "BUILDX_BUILDER"} {
 		ginkgo.GinkgoT().Setenv(key, "")
 	}
+	// buildx saves the current builder in its config directory.
+	ginkgo.GinkgoT().Setenv("BUILDX_CONFIG", ginkgo.GinkgoT().TempDir())
 	ginkgo.GinkgoT().Setenv("DOCKER_HOST", "tcp://"+server.Listener.Addr().String())
 	dockerCtx, err := docker.NewContextWithStreams(ctx, io.Discard, io.Discard)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())

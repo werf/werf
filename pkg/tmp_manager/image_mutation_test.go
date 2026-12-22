@@ -54,10 +54,10 @@ var _ = ginkgo.Describe("image mutation tmp data", func() {
 				gomega.Expect(path).To(gomega.BeAnExistingFile())
 			}
 		},
-		ginkgo.Entry("orphaned OCI store", createDir, imageMutationMaxAge+time.Hour, true),
-		ginkgo.Entry("fresh OCI store", createDir, imageMutationMaxAge-time.Hour, false),
-		ginkgo.Entry("orphaned tarball", createTar, imageMutationMaxAge+time.Hour, true),
-		ginkgo.Entry("fresh tarball", createTar, imageMutationMaxAge-time.Hour, false),
+		ginkgo.Entry("orphaned OCI store", createDir, 25*time.Hour, true),
+		ginkgo.Entry("fresh OCI store", createDir, 23*time.Hour, false),
+		ginkgo.Entry("orphaned tarball", createTar, 25*time.Hour, true),
+		ginkgo.Entry("fresh tarball", createTar, 23*time.Hour, false),
 	)
 
 	ginkgo.DescribeTable("never removes what a matching symlink points at", func(ctx ginkgo.SpecContext, name string) {
