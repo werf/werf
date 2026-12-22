@@ -27,6 +27,10 @@ const (
 	// gitContextDirMaxAge is the same judgement for git archive export dirs, which only a deferred
 	// call removes: an archive export running longer than that loses its dir and fails.
 	gitContextDirMaxAge = time.Hour * 24
+
+	// imageMutationMaxAge is the same judgement for the saved images an imageSpec mutation works on:
+	// a mutation running longer than that loses its data and fails.
+	imageMutationMaxAge = time.Hour * 24
 )
 
 var (
