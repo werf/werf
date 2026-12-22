@@ -123,7 +123,7 @@ configVersion: 1
 build:
   compression:
     format: zstd
-    level: 19
+    level: 6
 ---
 image: weights-streamed
 dockerfile: Dockerfile.weights
@@ -141,7 +141,13 @@ If the level is omitted, the default level of the format is used. For `gzip`, le
 
 The level applies only to layers that have not yet been published in the selected format. A layer that the container backend has already compressed with the same format, for this or another image and at any level, is reused as is: base image layers and cached layers keep the level they were first published with.
 
-Whether a format pays off depends on the layer contents and on the consumers: `zstd` saves registry space and download time at the cost of decompression CPU, `none` avoids decompression entirely at the cost of space and traffic. Measure your own images before switching.
+### Choosing a compression level for model weights
+
+The current Buildah backend maps `zstd` levels to four encoder presets covering levels `1–2`, `3–5`, `6–9` and `10–22`. The same level number can give different results with the `zstd` command-line tool. To compare levels, use a new layer for each level. For example, copy the same file to different paths to prevent reuse of a compressed blob.
+
+In a local registry test with rootless Buildah, a 942 MiB tar layer containing the BF16 weights of `Qwen/Qwen2.5-0.5B` took 932 MiB at level 3, 733 MiB at level 6 and 735 MiB at level 10. In a single build with separate layers for levels 6 and 10, the `Store stage` step took 19 s and 222 s respectively. A higher level can slow down publishing without saving space.
+
+For cold starts, measure the time until the model is ready on your target nodes. `none` skips decompression but transfers the entire tar layer. The runtime may still need to extract files and load the weights into GPU memory.
 
 ### Cache
 
