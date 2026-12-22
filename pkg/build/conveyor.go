@@ -723,6 +723,31 @@ func (c *Conveyor) doDetermineStages(ctx context.Context) error {
 		return fmt.Errorf("unable to calculate images tree: %w", err)
 	}
 
+	return c.checkStapelCompressionSupported()
+}
+
+func (c *Conveyor) checkStapelCompressionSupported() error {
+	if !c.UseLegacyStapelBuilder(c.ContainerBackend) {
+		return nil
+	}
+
+	for _, img := range c.imagesTree.GetImages() {
+		if img.IsDockerfileImage {
+			continue
+		}
+		compression := img.LayerCompression()
+		if compression.Level == nil || (compression.Format != "" && compression.Format != imagePkg.LayerCompressionGzip) {
+			continue
+		}
+
+		// Docker commits Stapel layers as gzip before BuildKit can apply a level.
+		// Manifest-only stages bypass docker commit.
+		for _, stg := range img.GetStages() {
+			if stg.IsBuildable() {
+				return fmt.Errorf("image %q: Docker does not support setting the gzip compression level for Stapel builds: omit the level or use Buildah", img.Name)
+			}
+		}
+	}
 	return nil
 }
 

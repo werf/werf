@@ -137,6 +137,8 @@ The available formats:
 * `zstd`: levels `1`-`22`, the OCI image format with the `application/vnd.oci.image.layer.v1.tar+zstd` layers;
 * `none`: uncompressed layers, the OCI image format with the `application/vnd.oci.image.layer.v1.tar` layers; no level.
 
+Docker commits Stapel stages as gzip before BuildKit can apply a compression level. For Stapel images with such stages, omit the gzip level or use Buildah. This restriction also applies when you specify a level without a format.
+
 If the level is omitted, the default level of the format is used. For `gzip`, level `0` produces a gzip stream without compression, not an uncompressed layer: the layer media type stays gzip.
 
 The level applies only to layers that have not yet been published in the selected format. A layer that the container backend has already compressed with the same format, for this or another image and at any level, is reused as is: base image layers and cached layers keep the level they were first published with.
