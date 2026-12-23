@@ -251,13 +251,10 @@ func (r *gitHubPackages) parseReference(reference string) (string, string, error
 	}
 
 	repositoryWithoutRegistry := strings.TrimPrefix(parsedReference.RepositoryStr(), parsedReference.RegistryStr()+"/")
-	orgOrUserNameAndPackageName := strings.SplitN(repositoryWithoutRegistry, "/", 2)
-	orgOrUserName := orgOrUserNameAndPackageName[0]
-	packageName := strings.ReplaceAll(orgOrUserNameAndPackageName[1], "/", "%2F")
-
+	orgOrUserName, packageName, _ := strings.Cut(repositoryWithoutRegistry, "/")
 	if orgOrUserName == "" || packageName == "" {
 		return "", "", fmt.Errorf("unexpected reference %s: cannot parse organization and package name", reference)
 	}
 
-	return orgOrUserName, packageName, nil
+	return orgOrUserName, strings.ReplaceAll(packageName, "/", "%2F"), nil
 }
