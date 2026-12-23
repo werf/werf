@@ -35,14 +35,13 @@ var _ = Describe("Complex converge", Label("e2e", "converge", "complex"), func()
 
 				By("state0: running export")
 				werfProject := werf.NewProject(SuiteData.WerfBinPath, SuiteData.GetTestRepoPath(repoDirname))
-				imageTemplate := `werf-export-%image%`
-				tag := utils.GetRandomString(10)
-				imageName := fmt.Sprintf("%s:%s", suite_init.TestRepo(imageTemplate), tag)
+				exportID := utils.GetRandomString(10)
+				imageTemplate := suite_init.TestRepo(fmt.Sprintf("werf-export-%%image%%-%s", exportID))
 				for _, exportedImage := range opts.ImageNames {
-					newExportRepo("werf-export-" + exportedImage)
+					newExportRepo(fmt.Sprintf("werf-export-%s-%s", exportedImage, exportID))
 				}
 
-				exportArgs := getExportArgs(imageName, commonTestOptions{
+				exportArgs := getExportArgs(imageTemplate, commonTestOptions{
 					Platforms: opts.Platforms,
 				})
 
@@ -60,7 +59,7 @@ var _ = Describe("Complex converge", Label("e2e", "converge", "complex"), func()
 				defer cancel()
 
 				for _, imageName := range opts.ImageNames {
-					i := fmt.Sprintf("%s/werf-export-%s:%s", suite_init.TestRegistry(), imageName, tag)
+					i := suite_init.TestRepo(fmt.Sprintf("werf-export-%s-%s", imageName, exportID))
 					ref, err := name.ParseReference(i)
 					Expect(err).ShouldNot(HaveOccurred())
 
