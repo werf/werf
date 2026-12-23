@@ -37,6 +37,7 @@ import (
 	"go.podman.io/buildah/pkg/parse"
 	"go.podman.io/buildah/pkg/sshagent"
 	"go.podman.io/common/libimage"
+	"go.podman.io/common/pkg/retry"
 	imgimage "go.podman.io/image/v5/image"
 	"go.podman.io/image/v5/manifest"
 	imgstor "go.podman.io/image/v5/storage"
@@ -692,6 +693,19 @@ func (b *NativeBuildah) FromCommand(ctx context.Context, container, image string
 	return builder.Container, builder.Save()
 }
 
+// A pull reuses layers that are already in the storage. If another process removes the last image that holds such
+// a layer before the pulled image is created, the pull fails and only a new pull downloads the layer again.
+// Buildah does the same on commit, see retryCopyImage there.
+func retryOnLayerUnknown(ctx context.Context, delay time.Duration, operation func() error) error {
+	return retry.IfNecessary(ctx, operation, &retry.Options{
+		MaxRetry: MaxPullPushRetries,
+		Delay:    delay,
+		IsErrorRetryable: func(err error) bool {
+			return errors.Is(err, storage.ErrLayerUnknown)
+		},
+	})
+}
+
 func (b *NativeBuildah) Pull(ctx context.Context, ref string, opts PullOpts) (string, error) {
 	defer opstats.Observe(ctx, "buildah: image pull")()
 	sysCtx, err := b.getSystemContext(opts.TargetPlatform)
@@ -709,8 +723,12 @@ func (b *NativeBuildah) Pull(ctx context.Context, ref string, opts PullOpts) (st
 		PullPolicy:          define.PullIfNewer,
 	}
 
-	imageID, err := buildah.Pull(ctx, ref, pullOpts)
-	if err != nil {
+	var imageID string
+	if err := retryOnLayerUnknown(ctx, PullPushRetryDelay, func() error {
+		var err error
+		imageID, err = buildah.Pull(ctx, ref, pullOpts)
+		return err
+	}); err != nil {
 		return "", fmt.Errorf("error pulling image %q: %w", ref, err)
 	}
 
