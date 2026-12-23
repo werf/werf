@@ -123,7 +123,6 @@ func parseOrdinaryRegularFileEntry(result *Result, entry ordinaryEntry) error {
 
 	if stageCode != '.' {
 		result.Index.pathList = append(result.Index.pathList, entry.path)
-		result.Index.addToChecksum(entry.path, entry.mi, entry.hI)
 	}
 
 	if worktreeCode != '.' {
@@ -160,7 +159,6 @@ func parseOrdinarySubmoduleEntry(result *Result, entry ordinaryEntry) error {
 
 	if stageCode != '.' {
 		result.Index.submodules = append(result.Index.submodules, newSubmoduleFunc(stageCode))
-		result.Index.addToChecksum(entry.path, entry.mi, entry.hI)
 	}
 
 	if worktreeCode != '.' {
@@ -206,7 +204,6 @@ func parseUnmergedEntry(result *Result, entryLine string) error {
 
 	if stageCode != '.' {
 		result.Index.pathList = append(result.Index.pathList, entry.path)
-		result.Index.addToChecksum(entry.path)
 	}
 
 	if worktreeCode != '.' {
