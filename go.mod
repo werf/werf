@@ -502,5 +502,5 @@ replace (
 	github.com/docker/buildx => github.com/werf/3p-buildx v0.0.0-20261220184159-ab404ae4916e
 	github.com/mattn/go-sqlite3 => github.com/mattn/go-sqlite3 v1.14.22 // v2.0.1+incompatible is a mistagged 2019 release bundling SQLite 3.30.1; the image blob-info cache needs sqlite_schema (SQLite >= 3.33)
 	github.com/spf13/cobra => github.com/werf/3p-cobra v0.0.0-20260403075225-552c82797324 // adds EnableErrorOnUnknownSubcommand, not yet in upstream
-	go.podman.io/storage => github.com/werf/3p-container-libs/storage v1.63.1-0.20261008114302-204b1b85b362
+	go.podman.io/storage => github.com/werf/3p-container-libs/storage v1.63.1-0.20261223125710-cadbcd411a15
 )
