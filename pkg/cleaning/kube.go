@@ -2,6 +2,7 @@ package cleaning
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -96,17 +97,10 @@ func GetAllContextsClients(opts GetAllContextsClientsOptions) ([]*ContextClient,
 		CADataBase64:        opts.CADataBase64,
 	})
 	if err != nil {
-		return nil, err
-	}
-	if tokenClient != nil {
-		return []*ContextClient{tokenClient}, nil
+		return nil, errors.Join(outOfClusterErr, err)
 	}
 
-	if outOfClusterErr != nil {
-		return nil, outOfClusterErr
-	}
-
-	return nil, nil
+	return []*ContextClient{tokenClient}, nil
 }
 
 func makeOutOfClusterClientConfigError(configPath, context string, err error) error {
