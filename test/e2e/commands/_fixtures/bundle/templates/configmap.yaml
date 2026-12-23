@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test1
+data:
+  release: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  preserved: {{ .Values.preserved }}
+  overridden: {{ .Values.overridden }}
