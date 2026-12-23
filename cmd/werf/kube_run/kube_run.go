@@ -913,6 +913,9 @@ func waitDeletion(ctx context.Context, get func(ctx context.Context) (v1.Object,
 		obj, err := get(ctx)
 		if errorsK8s.IsNotFound(err) {
 			return true, nil
+		} else if errorsK8s.IsForbidden(err) {
+			logboek.Context(ctx).Warn().LogF("WARNING: unable to check that the previously created resource is deleted: %s\n", err)
+			return true, nil
 		} else if err != nil {
 			return false, err
 		}
