@@ -1472,6 +1472,11 @@ func (backend *BuildahBackend) PostManifest(ctx context.Context, ref string, opt
 	if err != nil {
 		return fmt.Errorf("unable to create container using scratch base image: %w", err)
 	}
+	defer func() {
+		if err := backend.buildah.Rm(ctx, containerID, buildah.RmOpts{}); err != nil {
+			logboek.Context(ctx).Error().LogF("ERROR: unable to remove temporary container %q: %s\n", containerID, err)
+		}
+	}()
 
 	if err := backend.buildah.Config(ctx, containerID, buildah.ConfigOpts{Labels: opts.Labels}); err != nil {
 		return fmt.Errorf("unable to configure container %q labels: %w", containerID, err)
