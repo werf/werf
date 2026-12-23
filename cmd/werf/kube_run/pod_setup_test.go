@@ -12,7 +12,9 @@ import (
 	imgtypes "go.podman.io/image/v5/types"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 const (
@@ -64,7 +66,7 @@ var _ = ginkgo.Describe("Pod setup", func() {
 	ginkgo.It("merges werf settings into user overrides", func() {
 		cmdData.AutoPullSecret = true
 		cmdData.registryCredsFound = true
-		cmdData.Overrides = templateOverrides(`{
+		overrides := templateOverrides(`{
 			"metadata": {"annotations": {"shared": "user"}, "labels": {"user": "label"}},
 			"spec": {
 				"imagePullSecrets": [{"name": "user-secret"}],
@@ -79,7 +81,7 @@ var _ = ginkgo.Describe("Pod setup", func() {
 			"%container_image%": "app:1",
 		})
 
-		data, err := generateOverrides(testPod, "pull-secret", map[string]string{"shared": "werf", "werf": "annotation"}, map[string]string{"werf": "label"})
+		data, err := generateOverrides(testPod, "pull-secret", overrides, map[string]string{"shared": "werf", "werf": "annotation"}, map[string]string{"werf": "label"})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		var pod corev1.Pod
@@ -157,5 +159,28 @@ var _ = ginkgo.Describe("Pod setup", func() {
 		ginkgo.Entry("pod and secret with --rm", cmdDataType{Rm: true, registryCredsFound: true}, false, false, true),
 		ginkgo.Entry("the namespace too with --rm-with-namespace", cmdDataType{Rm: true, RmWithNamespace: true, registryCredsFound: true}, false, false, false),
 		ginkgo.Entry("nothing without --rm", cmdDataType{registryCredsFound: true}, true, true, true),
+	)
+
+	ginkgo.DescribeTable("waits until resources that are being deleted are gone", func(ctx ginkgo.SpecContext, rmWithNamespace bool, object runtime.Object, expectedGets int) {
+		cmdData.Rm = true
+		cmdData.RmWithNamespace = rmWithNamespace
+
+		gets := 0
+		client := fake.NewClientset()
+		client.PrependReactor("get", "*", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			resource := lo.Ternary(rmWithNamespace, "namespaces", "pods")
+			if action.GetResource().Resource != resource {
+				return false, nil, nil
+			}
+			gets++
+			return gets < 3, object, nil
+		})
+
+		gomega.Expect(waitResourcesDeletion(ctx, testPod, testNamespace, staticClientFactory{client: client})).To(gomega.Succeed())
+		gomega.Expect(gets).To(gomega.Equal(expectedGets))
+	},
+		ginkgo.Entry("a pod", false, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &metav1.Time{}}}, 3),
+		ginkgo.Entry("a namespace with --rm-with-namespace", true, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &metav1.Time{}}}, 3),
+		ginkgo.Entry("but not a pod that could not be deleted", false, &corev1.Pod{}, 1),
 	)
 })
