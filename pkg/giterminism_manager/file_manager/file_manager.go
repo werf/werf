@@ -206,23 +206,17 @@ func (f *FileManager) ConfigGoTemplateFilesGlob(ctx context.Context, pattern str
 func (f *FileManager) ConfigGoTemplateFilesExists(ctx context.Context, relPath string) (bool, error) {
 	exist, err := f.fileReader.ConfigGoTemplateFilesExists(ctx, relPath)
 	if err != nil {
-		if includes.IsFileExists(ctx, f.includes, relPath) {
-			return true, nil
-		}
 		return false, err
 	}
-	return exist, nil
+	return exist || includes.IsFileExists(ctx, f.includes, relPath) || includes.IsDirExists(ctx, f.includes, relPath), nil
 }
 
 func (f *FileManager) ConfigGoTemplateFilesIsDir(ctx context.Context, relPath string) (bool, error) {
 	exist, err := f.fileReader.ConfigGoTemplateFilesIsDir(ctx, relPath)
 	if err != nil {
-		if includes.IsDirExists(ctx, f.includes, relPath) {
-			return true, nil
-		}
 		return false, err
 	}
-	return exist, nil
+	return exist || includes.IsDirExists(ctx, f.includes, relPath), nil
 }
 
 func (f *FileManager) ReadDockerfile(ctx context.Context, relPath string) ([]byte, error) {
