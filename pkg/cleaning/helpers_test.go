@@ -119,8 +119,10 @@ func (f *fakeStorageManager) ForEachGetStageCustomTagMetadata(ctx context.Contex
 }
 
 func (f *fakeStorageManager) GetFinalStagesStorage() storage.StagesStorage {
-	return nil
+	return f.final
 }
+
+func (f *fakePrimaryStagesStorage) Address() string { return f.address }
 
 func (f *fakePrimaryStagesStorage) GetAllAndGroupImageMetadataByImageName(_ context.Context, _ string, _ []string, _ ...storage.Option) (map[string]map[string][]string, map[string]map[string][]string, error) {
 	return nil, nil, nil
