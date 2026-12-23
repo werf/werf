@@ -19,8 +19,6 @@ type GitRepository interface {
 	PlainOpen() (*git.Repository, error)
 	GetName() string
 	ReadCommitFile(ctx context.Context, commit, path string) (data []byte, err error)
-	IsCommitDirectoryExist(ctx context.Context, commit, path string) (exist bool, err error)
-	IsCommitFileExist(ctx context.Context, commit, path string) (exist bool, err error)
 }
 
 type gitRepository struct {

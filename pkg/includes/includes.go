@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
+	"strings"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -286,13 +289,15 @@ func (i *Include) ListFilesByGlobs(ctx context.Context, patterns []string) []str
 }
 
 func IsDirExists(ctx context.Context, includes []*Include, relPath string) bool {
+	dirPath := path.Clean(filepath.ToSlash(relPath))
 	for _, i := range includes {
 		if i == nil {
 			continue
 		}
-		exists, _ := i.repo.IsCommitDirectoryExist(ctx, i.commitHash, relPath)
-		if exists {
-			return true
+		for toPath := range i.objects {
+			if dirPath == "." || strings.HasPrefix(filepath.ToSlash(toPath), dirPath+"/") {
+				return true
+			}
 		}
 	}
 	return false
@@ -303,8 +308,7 @@ func IsFileExists(ctx context.Context, includes []*Include, relPath string) bool
 		if i == nil {
 			continue
 		}
-		exists, _ := i.repo.IsCommitFileExist(ctx, i.commitHash, relPath)
-		if exists {
+		if _, ok := i.objects[relPath]; ok {
 			return true
 		}
 	}
