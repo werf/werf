@@ -16,9 +16,10 @@ func TestSuite(t *testing.T) {
 var SuiteData = struct {
 	suite_init.SuiteData
 
-	WerfFromAddr    string
-	WerfToAddr      string
-	WerfArchiveAddr string
+	WerfFromAddr        string
+	WerfToAddr          string
+	WerfArchiveAddr     string
+	WerfFromArchiveAddr string
 }{}
 
 var (

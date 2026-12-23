@@ -1,8 +1,13 @@
 package e2e_stages_copy_test
 
 import (
+	"context"
 	"fmt"
-	"strconv"
+	"regexp"
+
+	"github.com/google/go-containerregistry/pkg/crane"
+	. "github.com/onsi/gomega"
+	"github.com/samber/lo"
 
 	"github.com/werf/werf/v3/test/pkg/suite_init"
 	"github.com/werf/werf/v3/test/pkg/utils"
@@ -28,7 +33,8 @@ func setupEnv() {
 
 	SuiteData.WerfFromAddr = suite_init.TestRepo(fmt.Sprintf("%s-%s", SuiteData.ProjectName, utils.GetRandomString(6)))
 	SuiteData.WerfToAddr = suite_init.TestRepo(fmt.Sprintf("%s-%s", SuiteData.ProjectName, utils.GetRandomString(6)))
-	SuiteData.CleanupRepositories = []string{SuiteData.WerfFromAddr, SuiteData.WerfToAddr}
+	SuiteData.WerfFromArchiveAddr = suite_init.TestRepo(fmt.Sprintf("%s-%s", SuiteData.ProjectName, utils.GetRandomString(6)))
+	SuiteData.CleanupRepositories = []string{SuiteData.WerfFromAddr, SuiteData.WerfToAddr, SuiteData.WerfFromArchiveAddr}
 
 	SuiteData.WerfArchiveAddr = archiveAddr
 }
@@ -42,10 +48,46 @@ func getStagesCopyArgs(fromStorage, toStorage string, opts commonTestOptions) []
 	}
 
 	if opts.All != nil {
-		stagesCopyArgs = append(stagesCopyArgs, "--all", strconv.FormatBool(*opts.All))
+		stagesCopyArgs = append(stagesCopyArgs, fmt.Sprintf("--all=%t", *opts.All))
 	}
 
 	stagesCopyArgs = append(stagesCopyArgs, opts.ExtraArgs...)
 
 	return stagesCopyArgs
+}
+
+var stageTagRegexp = regexp.MustCompile(`^[0-9a-f]{56}-\d+$`)
+
+func listStageTags(ctx context.Context, repo string) []string {
+	tags, err := crane.ListTags(repo, crane.Insecure, crane.WithContext(ctx))
+	Expect(err).NotTo(HaveOccurred())
+
+	stageTags := lo.Filter(tags, func(tag string, _ int) bool { return stageTagRegexp.MatchString(tag) })
+	Expect(stageTags).NotTo(BeEmpty())
+
+	return stageTags
+}
+
+func expectSameImages(ctx context.Context, fromRepo, toRepo string, tags []string) {
+	for _, tag := range tags {
+		fromConfig, err := crane.Config(fromRepo+":"+tag, crane.Insecure, crane.WithContext(ctx))
+		Expect(err).NotTo(HaveOccurred())
+		toConfig, err := crane.Config(toRepo+":"+tag, crane.Insecure, crane.WithContext(ctx))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(toConfig).To(MatchJSON(fromConfig))
+	}
+}
+
+func expectCopiedStages(ctx context.Context, fromRepo, toRepo string, all bool) {
+	fromTags := listStageTags(ctx, fromRepo)
+	toTags := listStageTags(ctx, toRepo)
+
+	if all {
+		Expect(toTags).To(ConsistOf(fromTags))
+	} else {
+		Expect(fromTags).To(ContainElements(toTags))
+		Expect(len(toTags)).To(BeNumerically("<", len(fromTags)))
+	}
+
+	expectSameImages(ctx, fromRepo, toRepo, toTags)
 }
