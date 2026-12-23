@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -17,9 +19,32 @@ import (
 
 var DefaultAddress = "https://synchronization.werf.io"
 
-func Run(_ context.Context, ip, port string, distributedLockerBackendFactoryFunc func(clientID string) (distributed_locker.DistributedLockerBackend, error)) error {
-	h := newHandler(distributedLockerBackendFactoryFunc)
-	return http.ListenAndServe(fmt.Sprintf("%s:%s", ip, port), h)
+const shutdownTimeout = 10 * time.Second
+
+// Run serves until ctx is done, then stops accepting connections and waits for the requests in flight.
+func Run(ctx context.Context, ip, port string, distributedLockerBackendFactoryFunc func(clientID string) (distributed_locker.DistributedLockerBackend, error)) error {
+	srv := &http.Server{
+		Addr:    fmt.Sprintf("%s:%s", ip, port),
+		Handler: newHandler(distributedLockerBackendFactoryFunc),
+	}
+
+	shutdownErrCh := make(chan error, 1)
+	stop := context.AfterFunc(ctx, func() {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		shutdownErrCh <- srv.Shutdown(shutdownCtx)
+	})
+	defer stop()
+
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve on %s: %w", srv.Addr, err)
+	}
+
+	if err := <-shutdownErrCh; err != nil {
+		return fmt.Errorf("shut down server: %w", err)
+	}
+
+	return nil
 }
 
 type handler struct {
