@@ -401,7 +401,7 @@ func (storage *RepoStagesStorage) GetStagesIDsByDigest(ctx context.Context, _, d
 
 		realTag := strings.TrimSuffix(tag, RepoRejectedStageImageRecord_ImageTagSuffix)
 
-		if _, creationTs, err := getDigestAndCreationTsFromRepoStageImageTag(realTag); err != nil {
+		if rejectedDigest, creationTs, err := getDigestAndCreationTsFromRepoStageImageTag(realTag); err != nil {
 			if isUnexpectedTagFormatError(err) {
 				logboek.Context(ctx).Info().LogF("Unexpected tag %q format: %s\n", realTag, err)
 				continue
@@ -409,7 +409,7 @@ func (storage *RepoStagesStorage) GetStagesIDsByDigest(ctx context.Context, _, d
 			return nil, fmt.Errorf("unable to get digest and creation timestamp from rejected stage tag %q: %w", tag, err)
 		} else {
 			logboek.Context(ctx).Info().LogF("Found rejected stage %q\n", tag)
-			rejectedStages = append(rejectedStages, *image.NewStageID(digest, creationTs))
+			rejectedStages = append(rejectedStages, *image.NewStageID(rejectedDigest, creationTs))
 		}
 	}
 
