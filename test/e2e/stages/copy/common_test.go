@@ -91,3 +91,15 @@ func expectCopiedStages(ctx context.Context, fromRepo, toRepo string, all bool) 
 
 	expectSameImages(ctx, fromRepo, toRepo, toTags)
 }
+
+var multiplatformTagRegexp = regexp.MustCompile(`^[0-9a-f]{56}$`)
+
+func getMultiplatformTag(ctx context.Context, repo string) string {
+	tags, err := crane.ListTags(repo, crane.Insecure, crane.WithContext(ctx))
+	Expect(err).NotTo(HaveOccurred())
+
+	multiplatformTags := lo.Filter(tags, func(tag string, _ int) bool { return multiplatformTagRegexp.MatchString(tag) })
+	Expect(multiplatformTags).To(HaveLen(1))
+
+	return multiplatformTags[0]
+}

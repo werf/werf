@@ -1,6 +1,7 @@
 package docker_registry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -764,4 +765,16 @@ func (a *fakeVendorAPI) client() *http.Client {
 			Request:    req,
 		}, nil
 	})}
+}
+
+func configDigest(img v1.Image) v1.Hash {
+	digest, err := img.ConfigName()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return digest
+}
+
+type bytesArchiveOpener []byte
+
+func (opener bytesArchiveOpener) Open() (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(opener)), nil
 }
