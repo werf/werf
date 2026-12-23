@@ -60,9 +60,7 @@ type GitRepo interface {
 	Unshallow(ctx context.Context) error
 	SyncWithOrigin(ctx context.Context) error
 
-	CreateDetachedMergeCommit(ctx context.Context, fromCommit, toCommit string) (string, error)
 	GetCommitTreeEntry(ctx context.Context, commit, path string) (*ls_tree.LsTreeEntry, error)
-	GetMergeCommitParents(ctx context.Context, commit string) ([]string, error)
 	GetOrCreateArchive(ctx context.Context, opts ArchiveOptions) (Archive, error)
 	GetOrCreateChangedPaths(ctx context.Context, fromCommit, toCommit string) ([]true_git.ChangedPath, error)
 	GetOrCreateChecksum(ctx context.Context, opts ChecksumOptions) (string, error)
@@ -70,14 +68,12 @@ type GitRepo interface {
 	HeadCommitHash(ctx context.Context) (string, error)
 	HeadCommitTime(ctx context.Context) (*time.Time, error)
 	CommitMetadata(ctx context.Context, commit string) (CommitMetadata, error)
-	IsAncestor(ctx context.Context, ancestorCommit, descendantCommit string) (bool, error)
 	IsCommitDirectoryExist(ctx context.Context, commit, path string) (bool, error)
 	IsCommitExists(ctx context.Context, commit string) (bool, error)
 	IsCommitFileExist(ctx context.Context, commit, path string) (bool, error)
 	IsAnyCommitTreeEntriesMatched(ctx context.Context, commit, pathScope string, pathMatcher path_matcher.PathMatcher, allFiles bool) (bool, error)
 	IsCommitTreeEntryDirectory(ctx context.Context, commit, relPath string) (bool, error)
 	IsCommitTreeEntryExist(ctx context.Context, commit, relPath string) (bool, error)
-	IsEmpty(ctx context.Context) (bool, error)
 	LatestBranchCommit(ctx context.Context, branch string) (string, error)
 	ListCommitFilesWithGlob(ctx context.Context, commit, dir, glob string, opts ListCommitFilesWithGlobOptions) ([]string, error)
 	ReadCommitFile(ctx context.Context, commit, path string) ([]byte, error)
@@ -85,7 +81,6 @@ type GitRepo interface {
 	ResolveAndCheckCommitFilePath(ctx context.Context, commit, path string, checkSymlinkTargetFunc func(resolvedPath string) error) (string, error)
 	ResolveCommitFilePath(ctx context.Context, commit, path string) (string, error)
 	TagCommit(ctx context.Context, tag string) (string, error)
-	WalkCommitFiles(ctx context.Context, commit, dir string, pathMatcher path_matcher.PathMatcher, fileFunc func(notResolvedPath string) error) error
 
 	StatusPathList(ctx context.Context, pathMatcher path_matcher.PathMatcher) (list []string, err error)
 	ValidateStatusResult(ctx context.Context, pathMatcher path_matcher.PathMatcher) error
@@ -116,9 +111,7 @@ type gitRepo interface {
 type Patch interface {
 	GetFilePath() string
 	IsEmpty() bool
-	HasBinary() bool
 	GetPaths() []string
-	GetBinaryPaths() []string
 	GetPathsToRemove() []string
 }
 

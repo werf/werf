@@ -143,30 +143,6 @@ func (repo *Remote) ValidateEndpoint() error {
 	return nil
 }
 
-func (repo *Remote) CreateDetachedMergeCommit(ctx context.Context, fromCommit, toCommit string) (string, error) {
-	var res string
-	err := repo.withMirror(ctx, toCommit, func() error {
-		var err error
-		if _, err := repo.ensureMirrorData(ctx, fromCommit); err != nil {
-			return err
-		}
-
-		res, err = repo.createDetachedMergeCommit(ctx, repo.GetClonePath(), repo.GetClonePath(), repo.getWorkTreeCacheDir(repo.getRepoID()), fromCommit, toCommit)
-		return err
-	})
-	return res, err
-}
-
-func (repo *Remote) GetMergeCommitParents(ctx context.Context, commit string) ([]string, error) {
-	var res []string
-	err := repo.withMirror(ctx, commit, func() error {
-		var err error
-		res, err = repo.getMergeCommitParents(repo.GetClonePath(), commit)
-		return err
-	})
-	return res, err
-}
-
 func (repo *Remote) StatusPathList(ctx context.Context, pathMatcher path_matcher.PathMatcher) ([]string, error) {
 	panic("not implemented")
 }
@@ -231,35 +207,11 @@ func (repo *Remote) RemoteOriginUrl(ctx context.Context) (string, error) {
 	return res, err
 }
 
-func (repo *Remote) IsEmpty(ctx context.Context) (bool, error) {
-	var res bool
-	err := repo.withMirror(ctx, "", func() error {
-		var err error
-		res, err = repo.isEmpty(ctx, repo.GetClonePath())
-		return err
-	})
-	return res, err
-}
-
 func (repo *Remote) IsShallowClone(ctx context.Context) (bool, error) {
 	var res bool
 	err := repo.withMirror(ctx, "", func() error {
 		var err error
 		res, err = true_git.IsShallowClone(ctx, repo.GetClonePath())
-		return err
-	})
-	return res, err
-}
-
-func (repo *Remote) IsAncestor(ctx context.Context, ancestorCommit, descendantCommit string) (bool, error) {
-	var res bool
-	err := repo.withMirror(ctx, descendantCommit, func() error {
-		var err error
-		if _, err := repo.ensureMirrorData(ctx, ancestorCommit); err != nil {
-			return err
-		}
-
-		res, err = true_git.IsAncestor(ctx, ancestorCommit, descendantCommit, repo.GetClonePath())
 		return err
 	})
 	return res, err
@@ -929,26 +881,6 @@ func (repo *Remote) withMirrorKindLock(ctx context.Context, kind mirrorKind, f f
 	}
 
 	return werf.HostLocker().WithLock(ctx, repoIDLockName, opts, withMirror)
-}
-
-func (repo *Remote) TagsList(ctx context.Context) ([]string, error) {
-	var res []string
-	err := repo.withMirror(ctx, "", func() error {
-		var err error
-		res, err = repo.tagsList(repo.GetClonePath())
-		return err
-	})
-	return res, err
-}
-
-func (repo *Remote) RemoteBranchesList(ctx context.Context) ([]string, error) {
-	var res []string
-	err := repo.withMirror(ctx, "", func() error {
-		var err error
-		res, err = repo.remoteBranchesList(repo.GetClonePath())
-		return err
-	})
-	return res, err
 }
 
 func (repo *Remote) withMirror(ctx context.Context, commit string, f func() error) error {

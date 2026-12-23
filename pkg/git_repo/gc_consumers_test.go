@@ -163,19 +163,10 @@ var _ = Describe("Git cache consumers under GC eviction", func() {
 				paths, err := repo.GetOrCreateChangedPaths(ctx, from, to)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(paths).To(HaveLen(2))
-			case "ancestor":
-				Expect(repo.IsAncestor(ctx, from, to)).To(BeFalse())
-				Expect(repo.IsCommitExists(ctx, from)).To(BeTrue())
-			case "merge":
-				commit, err := repo.CreateDetachedMergeCommit(ctx, from, to)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(repo.GetMergeCommitParents(ctx, commit)).To(ConsistOf(from, to))
 			}
 		},
 			Entry("patch", "patch"),
 			Entry("changed paths", "changed paths"),
-			Entry("ancestor", "ancestor"),
-			Entry("merge", "merge"),
 		)
 
 		It("restores an evicted full mirror and keeps serving the originally resolved commit", func(ctx SpecContext) {

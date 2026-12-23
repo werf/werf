@@ -3,7 +3,6 @@ package git_repo
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	pathPkg "path"
 	"path/filepath"
@@ -138,27 +137,6 @@ func (repo *Base) remoteOriginUrl(repoPath string) (string, error) {
 	}
 
 	return "", nil
-}
-
-func (repo *Base) isEmpty(ctx context.Context, repoPath string) (bool, error) {
-	repository, err := repo.PlainOpen(repoPath)
-	if err != nil {
-		return false, fmt.Errorf("cannot open repo %q: %w", repoPath, err)
-	}
-
-	commitIter, err := repository.CommitObjects()
-	if err != nil {
-		return false, err
-	}
-
-	_, err = commitIter.Next()
-	if err == io.EOF {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return false, nil
 }
 
 func getHeadCommit(ctx context.Context, repoPath string) (string, error) {
@@ -370,56 +348,6 @@ func HasSubmodulesInCommit(commit *object.Commit) (bool, error) {
 	return true, nil
 }
 
-func (repo *Base) createDetachedMergeCommit(ctx context.Context, gitDir, path, workTreeCacheDir, fromCommit, toCommit string) (string, error) {
-	if lock, err := CommonGitDataManager.LockGC(ctx, true); err != nil {
-		return "", err
-	} else {
-		defer werf.HostLocker().ReleaseLock(lock)
-	}
-
-	repository, err := repo.PlainOpen(path)
-	if err != nil {
-		return "", fmt.Errorf("cannot open repo at %s: %w", path, err)
-	}
-	commitHash, err := newHash(toCommit)
-	if err != nil {
-		return "", fmt.Errorf("bad commit hash %s: %w", toCommit, err)
-	}
-	v1MergeIntoCommitObj, err := repository.CommitObject(commitHash)
-	if err != nil {
-		return "", fmt.Errorf("bad commit %s: %w", toCommit, err)
-	}
-	hasSubmodules, err := HasSubmodulesInCommit(v1MergeIntoCommitObj)
-	if err != nil {
-		return "", err
-	}
-
-	return true_git.CreateDetachedMergeCommit(ctx, gitDir, workTreeCacheDir, fromCommit, toCommit, true_git.CreateDetachedMergeCommitOptions{HasSubmodules: hasSubmodules})
-}
-
-func (repo *Base) getMergeCommitParents(gitDir, commit string) ([]string, error) {
-	repository, err := repo.PlainOpen(gitDir)
-	if err != nil {
-		return nil, fmt.Errorf("cannot open repo at %s: %w", gitDir, err)
-	}
-	commitHash, err := newHash(commit)
-	if err != nil {
-		return nil, fmt.Errorf("bad commit hash %s: %w", commit, err)
-	}
-	commitObj, err := repository.CommitObject(commitHash)
-	if err != nil {
-		return nil, fmt.Errorf("bad commit %s: %w", commit, err)
-	}
-
-	var res []string
-
-	for _, parent := range commitObj.ParentHashes {
-		res = append(res, parent.String())
-	}
-
-	return res, nil
-}
-
 func (repo *Base) getOrCreateArchive(ctx context.Context, repoPath, gitDir, repoID, workTreeCacheDir string, opts ArchiveOptions) (Archive, error) {
 	repo.Cache.archivesMutex.Lock()
 	defer repo.Cache.archivesMutex.Unlock()
@@ -550,70 +478,6 @@ func (repo *Base) isCommitExists(ctx context.Context, repoPath, gitDir, commit s
 	}
 
 	return true, nil
-}
-
-func (repo *Base) tagsList(repoPath string) ([]string, error) {
-	repository, err := repo.PlainOpen(repoPath)
-	if err != nil {
-		return nil, fmt.Errorf("cannot open repo %q: %w", repoPath, err)
-	}
-
-	tags, err := repository.Tags()
-	if err != nil {
-		return nil, err
-	}
-
-	res := make([]string, 0)
-
-	if err := tags.ForEach(func(ref *plumbing.Reference) error {
-		obj, err := repository.TagObject(ref.Hash())
-		switch err {
-		case nil:
-			res = append(res, obj.Name)
-		case plumbing.ErrObjectNotFound:
-			res = append(res, strings.TrimPrefix(ref.Name().String(), "refs/tags/"))
-		default:
-			// Some other error
-			return err
-		}
-
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-
-	return res, nil
-}
-
-func (repo *Base) remoteBranchesList(repoPath string) ([]string, error) {
-	repository, err := repo.PlainOpen(repoPath)
-	if err != nil {
-		return nil, fmt.Errorf("cannot open repo %q: %w", repoPath, err)
-	}
-
-	branches, err := repository.References()
-	if err != nil {
-		return nil, err
-	}
-
-	remoteBranchPrefix := "refs/remotes/origin/"
-
-	res := make([]string, 0)
-	err = branches.ForEach(func(r *plumbing.Reference) error {
-		refName := r.Name().String()
-		if strings.HasPrefix(refName, remoteBranchPrefix) {
-			value := strings.TrimPrefix(refName, remoteBranchPrefix)
-			if value != "HEAD" {
-				res = append(res, value)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return res, nil
 }
 
 func (repo *Base) getOrCreateChecksum(ctx context.Context, repoHandle repo_handle.Handle, opts ChecksumOptions) (string, error) {
@@ -1069,10 +933,6 @@ func (repo *Base) IsAnyCommitTreeEntriesMatched(ctx context.Context, commit, pat
 	}
 
 	return !result.IsEmpty(), nil
-}
-
-func (repo *Base) WalkCommitFiles(ctx context.Context, commit, dir string, pathMatcher path_matcher.PathMatcher, fileFunc func(notResolvedPath string) error) error {
-	return repo.walkCommitFiles(ctx, commit, dir, pathMatcher, fileFunc, nil)
 }
 
 func (repo *Base) walkCommitFiles(ctx context.Context, commit, dir string, pathMatcher path_matcher.PathMatcher, fileFunc func(notResolvedPath string) error, skipSymlinkPathFunc func(notResolvedPath string) bool) error {

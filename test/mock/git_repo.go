@@ -61,21 +61,6 @@ func (mr *MockGitRepoMockRecorder) CommitMetadata(ctx, commit any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitMetadata", reflect.TypeOf((*MockGitRepo)(nil).CommitMetadata), ctx, commit)
 }
 
-// CreateDetachedMergeCommit mocks base method.
-func (m *MockGitRepo) CreateDetachedMergeCommit(ctx context.Context, fromCommit, toCommit string) (string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateDetachedMergeCommit", ctx, fromCommit, toCommit)
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CreateDetachedMergeCommit indicates an expected call of CreateDetachedMergeCommit.
-func (mr *MockGitRepoMockRecorder) CreateDetachedMergeCommit(ctx, fromCommit, toCommit any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateDetachedMergeCommit", reflect.TypeOf((*MockGitRepo)(nil).CreateDetachedMergeCommit), ctx, fromCommit, toCommit)
-}
-
 // FetchOrigin mocks base method.
 func (m *MockGitRepo) FetchOrigin(ctx context.Context, opts git_repo.FetchOptions) error {
 	m.ctrl.T.Helper()
@@ -103,21 +88,6 @@ func (m *MockGitRepo) GetCommitTreeEntry(ctx context.Context, commit, path strin
 func (mr *MockGitRepoMockRecorder) GetCommitTreeEntry(ctx, commit, path any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCommitTreeEntry", reflect.TypeOf((*MockGitRepo)(nil).GetCommitTreeEntry), ctx, commit, path)
-}
-
-// GetMergeCommitParents mocks base method.
-func (m *MockGitRepo) GetMergeCommitParents(ctx context.Context, commit string) ([]string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetMergeCommitParents", ctx, commit)
-	ret0, _ := ret[0].([]string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetMergeCommitParents indicates an expected call of GetMergeCommitParents.
-func (mr *MockGitRepoMockRecorder) GetMergeCommitParents(ctx, commit any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMergeCommitParents", reflect.TypeOf((*MockGitRepo)(nil).GetMergeCommitParents), ctx, commit)
 }
 
 // GetName mocks base method.
@@ -238,21 +208,6 @@ func (mr *MockGitRepoMockRecorder) HeadCommitTime(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HeadCommitTime", reflect.TypeOf((*MockGitRepo)(nil).HeadCommitTime), ctx)
 }
 
-// IsAncestor mocks base method.
-func (m *MockGitRepo) IsAncestor(ctx context.Context, ancestorCommit, descendantCommit string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsAncestor", ctx, ancestorCommit, descendantCommit)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// IsAncestor indicates an expected call of IsAncestor.
-func (mr *MockGitRepoMockRecorder) IsAncestor(ctx, ancestorCommit, descendantCommit any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsAncestor", reflect.TypeOf((*MockGitRepo)(nil).IsAncestor), ctx, ancestorCommit, descendantCommit)
-}
-
 // IsAnyCommitTreeEntriesMatched mocks base method.
 func (m *MockGitRepo) IsAnyCommitTreeEntriesMatched(ctx context.Context, commit, pathScope string, pathMatcher path_matcher.PathMatcher, allFiles bool) (bool, error) {
 	m.ctrl.T.Helper()
@@ -341,21 +296,6 @@ func (m *MockGitRepo) IsCommitTreeEntryExist(ctx context.Context, commit, relPat
 func (mr *MockGitRepoMockRecorder) IsCommitTreeEntryExist(ctx, commit, relPath any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsCommitTreeEntryExist", reflect.TypeOf((*MockGitRepo)(nil).IsCommitTreeEntryExist), ctx, commit, relPath)
-}
-
-// IsEmpty mocks base method.
-func (m *MockGitRepo) IsEmpty(ctx context.Context) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsEmpty", ctx)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// IsEmpty indicates an expected call of IsEmpty.
-func (mr *MockGitRepoMockRecorder) IsEmpty(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsEmpty", reflect.TypeOf((*MockGitRepo)(nil).IsEmpty), ctx)
 }
 
 // IsLocal mocks base method.
@@ -578,20 +518,6 @@ func (mr *MockGitRepoMockRecorder) ValidateStatusResult(ctx, pathMatcher any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ValidateStatusResult", reflect.TypeOf((*MockGitRepo)(nil).ValidateStatusResult), ctx, pathMatcher)
 }
 
-// WalkCommitFiles mocks base method.
-func (m *MockGitRepo) WalkCommitFiles(ctx context.Context, commit, dir string, pathMatcher path_matcher.PathMatcher, fileFunc func(string) error) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "WalkCommitFiles", ctx, commit, dir, pathMatcher, fileFunc)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// WalkCommitFiles indicates an expected call of WalkCommitFiles.
-func (mr *MockGitRepoMockRecorder) WalkCommitFiles(ctx, commit, dir, pathMatcher, fileFunc any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WalkCommitFiles", reflect.TypeOf((*MockGitRepo)(nil).WalkCommitFiles), ctx, commit, dir, pathMatcher, fileFunc)
-}
-
 // MockgitRepo is a mock of gitRepo interface.
 type MockgitRepo struct {
 	ctrl     *gomock.Controller
@@ -631,21 +557,6 @@ func (mr *MockgitRepoMockRecorder) CommitMetadata(ctx, commit any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitMetadata", reflect.TypeOf((*MockgitRepo)(nil).CommitMetadata), ctx, commit)
 }
 
-// CreateDetachedMergeCommit mocks base method.
-func (m *MockgitRepo) CreateDetachedMergeCommit(ctx context.Context, fromCommit, toCommit string) (string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateDetachedMergeCommit", ctx, fromCommit, toCommit)
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CreateDetachedMergeCommit indicates an expected call of CreateDetachedMergeCommit.
-func (mr *MockgitRepoMockRecorder) CreateDetachedMergeCommit(ctx, fromCommit, toCommit any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateDetachedMergeCommit", reflect.TypeOf((*MockgitRepo)(nil).CreateDetachedMergeCommit), ctx, fromCommit, toCommit)
-}
-
 // FetchOrigin mocks base method.
 func (m *MockgitRepo) FetchOrigin(ctx context.Context, opts git_repo.FetchOptions) error {
 	m.ctrl.T.Helper()
@@ -673,21 +584,6 @@ func (m *MockgitRepo) GetCommitTreeEntry(ctx context.Context, commit, path strin
 func (mr *MockgitRepoMockRecorder) GetCommitTreeEntry(ctx, commit, path any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCommitTreeEntry", reflect.TypeOf((*MockgitRepo)(nil).GetCommitTreeEntry), ctx, commit, path)
-}
-
-// GetMergeCommitParents mocks base method.
-func (m *MockgitRepo) GetMergeCommitParents(ctx context.Context, commit string) ([]string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetMergeCommitParents", ctx, commit)
-	ret0, _ := ret[0].([]string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetMergeCommitParents indicates an expected call of GetMergeCommitParents.
-func (mr *MockgitRepoMockRecorder) GetMergeCommitParents(ctx, commit any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMergeCommitParents", reflect.TypeOf((*MockgitRepo)(nil).GetMergeCommitParents), ctx, commit)
 }
 
 // GetName mocks base method.
@@ -808,21 +704,6 @@ func (mr *MockgitRepoMockRecorder) HeadCommitTime(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HeadCommitTime", reflect.TypeOf((*MockgitRepo)(nil).HeadCommitTime), ctx)
 }
 
-// IsAncestor mocks base method.
-func (m *MockgitRepo) IsAncestor(ctx context.Context, ancestorCommit, descendantCommit string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsAncestor", ctx, ancestorCommit, descendantCommit)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// IsAncestor indicates an expected call of IsAncestor.
-func (mr *MockgitRepoMockRecorder) IsAncestor(ctx, ancestorCommit, descendantCommit any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsAncestor", reflect.TypeOf((*MockgitRepo)(nil).IsAncestor), ctx, ancestorCommit, descendantCommit)
-}
-
 // IsAnyCommitTreeEntriesMatched mocks base method.
 func (m *MockgitRepo) IsAnyCommitTreeEntriesMatched(ctx context.Context, commit, pathScope string, pathMatcher path_matcher.PathMatcher, allFiles bool) (bool, error) {
 	m.ctrl.T.Helper()
@@ -911,21 +792,6 @@ func (m *MockgitRepo) IsCommitTreeEntryExist(ctx context.Context, commit, relPat
 func (mr *MockgitRepoMockRecorder) IsCommitTreeEntryExist(ctx, commit, relPath any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsCommitTreeEntryExist", reflect.TypeOf((*MockgitRepo)(nil).IsCommitTreeEntryExist), ctx, commit, relPath)
-}
-
-// IsEmpty mocks base method.
-func (m *MockgitRepo) IsEmpty(ctx context.Context) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsEmpty", ctx)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// IsEmpty indicates an expected call of IsEmpty.
-func (mr *MockgitRepoMockRecorder) IsEmpty(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsEmpty", reflect.TypeOf((*MockgitRepo)(nil).IsEmpty), ctx)
 }
 
 // IsLocal mocks base method.
@@ -1148,20 +1014,6 @@ func (mr *MockgitRepoMockRecorder) ValidateStatusResult(ctx, pathMatcher any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ValidateStatusResult", reflect.TypeOf((*MockgitRepo)(nil).ValidateStatusResult), ctx, pathMatcher)
 }
 
-// WalkCommitFiles mocks base method.
-func (m *MockgitRepo) WalkCommitFiles(ctx context.Context, commit, dir string, pathMatcher path_matcher.PathMatcher, fileFunc func(string) error) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "WalkCommitFiles", ctx, commit, dir, pathMatcher, fileFunc)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// WalkCommitFiles indicates an expected call of WalkCommitFiles.
-func (mr *MockgitRepoMockRecorder) WalkCommitFiles(ctx, commit, dir, pathMatcher, fileFunc any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WalkCommitFiles", reflect.TypeOf((*MockgitRepo)(nil).WalkCommitFiles), ctx, commit, dir, pathMatcher, fileFunc)
-}
-
 // withRepoHandle mocks base method.
 func (m *MockgitRepo) withRepoHandle(ctx context.Context, commit string, f func(repo_handle.Handle) error) error {
 	m.ctrl.T.Helper()
@@ -1198,20 +1050,6 @@ func NewMockPatch(ctrl *gomock.Controller) *MockPatch {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockPatch) EXPECT() *MockPatchMockRecorder {
 	return m.recorder
-}
-
-// GetBinaryPaths mocks base method.
-func (m *MockPatch) GetBinaryPaths() []string {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetBinaryPaths")
-	ret0, _ := ret[0].([]string)
-	return ret0
-}
-
-// GetBinaryPaths indicates an expected call of GetBinaryPaths.
-func (mr *MockPatchMockRecorder) GetBinaryPaths() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBinaryPaths", reflect.TypeOf((*MockPatch)(nil).GetBinaryPaths))
 }
 
 // GetFilePath mocks base method.
@@ -1254,20 +1092,6 @@ func (m *MockPatch) GetPathsToRemove() []string {
 func (mr *MockPatchMockRecorder) GetPathsToRemove() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPathsToRemove", reflect.TypeOf((*MockPatch)(nil).GetPathsToRemove))
-}
-
-// HasBinary mocks base method.
-func (m *MockPatch) HasBinary() bool {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "HasBinary")
-	ret0, _ := ret[0].(bool)
-	return ret0
-}
-
-// HasBinary indicates an expected call of HasBinary.
-func (mr *MockPatchMockRecorder) HasBinary() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasBinary", reflect.TypeOf((*MockPatch)(nil).HasBinary))
 }
 
 // IsEmpty mocks base method.

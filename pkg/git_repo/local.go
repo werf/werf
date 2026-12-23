@@ -234,14 +234,6 @@ func (repo *Local) IsShallowClone(ctx context.Context) (bool, error) {
 	return true_git.IsShallowClone(ctx, repo.WorkTreeDir)
 }
 
-func (repo *Local) CreateDetachedMergeCommit(ctx context.Context, fromCommit, toCommit string) (string, error) {
-	return repo.createDetachedMergeCommit(ctx, repo.GitDir, repo.WorkTreeDir, repo.getRepoWorkTreeCacheDir(repo.getRepoID()), fromCommit, toCommit)
-}
-
-func (repo *Local) GetMergeCommitParents(_ context.Context, commit string) ([]string, error) {
-	return repo.getMergeCommitParents(repo.GitDir, commit)
-}
-
 func (repo *Local) status(ctx context.Context) (*status.Result, error) {
 	repo.mutex.Lock()
 	defer repo.mutex.Unlock()
@@ -256,14 +248,6 @@ func (repo *Local) status(ctx context.Context) (*status.Result, error) {
 	}
 
 	return repo.statusResult, nil
-}
-
-func (repo *Local) IsEmpty(ctx context.Context) (bool, error) {
-	return repo.isEmpty(ctx, repo.WorkTreeDir)
-}
-
-func (repo *Local) IsAncestor(ctx context.Context, ancestorCommit, descendantCommit string) (bool, error) {
-	return true_git.IsAncestor(ctx, ancestorCommit, descendantCommit, repo.GitDir)
 }
 
 func (repo *Local) RemoteOriginUrl(_ context.Context) (string, error) {
@@ -302,14 +286,6 @@ func (repo *Local) GetOrCreateChecksum(ctx context.Context, opts ChecksumOptions
 
 func (repo *Local) IsCommitExists(ctx context.Context, commit string) (bool, error) {
 	return repo.isCommitExists(ctx, repo.WorkTreeDir, repo.GitDir, commit)
-}
-
-func (repo *Local) TagsList(_ context.Context) ([]string, error) {
-	return repo.tagsList(repo.WorkTreeDir)
-}
-
-func (repo *Local) RemoteBranchesList(_ context.Context) ([]string, error) {
-	return repo.remoteBranchesList(repo.WorkTreeDir)
 }
 
 func (repo *Local) getRepoID() string {
@@ -479,15 +455,6 @@ func (repo *Local) statusPathList(ctx context.Context, pathMatcher path_matcher.
 	}
 
 	return result, nil
-}
-
-func (repo *Local) StatusIndexChecksum(ctx context.Context) (string, error) {
-	statusResult, err := repo.status(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	return statusResult.Index.Checksum(), nil
 }
 
 type treeEntryNotFoundInRepoError struct {
