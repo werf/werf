@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencontainers/runtime-spec/specs-go"
@@ -149,6 +150,17 @@ var _ = Describe("buildah", func() {
 		Entry("default network gets its own namespace", "default", define.NetworkDefault, false),
 		Entry("host network shares the host namespace", "host", define.NetworkEnabled, true),
 		Entry("none disables networking in its own namespace", "none", define.NetworkDisabled, false),
+	)
+
+	DescribeTable("generateRunMounts passes the mount mode in octal, as buildah parses it",
+		func(mountType instructions.MountType, mode uint64, expected string) {
+			mounts := generateRunMounts([]*instructions.Mount{{Type: mountType, Target: "/target", Mode: &mode}})
+			Expect(mounts).To(HaveLen(1))
+			Expect(strings.Split(mounts[0], ",")).To(ContainElement(expected))
+		},
+		Entry("cache", instructions.MountTypeCache, uint64(0o755), "mode=0755"),
+		Entry("secret", instructions.MountTypeSecret, uint64(0o400), "mode=0400"),
+		Entry("ssh", instructions.MountTypeSSH, uint64(0o600), "mode=0600"),
 	)
 
 	It("should reject a network mode buildah cannot honor", func() {
