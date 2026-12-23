@@ -85,7 +85,7 @@ func parseConfig(ctx context.Context, fileReader GiterminismManagerFileReader, c
 	}
 
 	if err := validate(config); err != nil {
-		return config, fmt.Errorf("includes config validation failed: %w\n\n%s", err, string(data))
+		return config, fmt.Errorf("includes config validation failed: %w", err)
 	}
 
 	return config, nil
@@ -99,11 +99,11 @@ func validate(config Config) error {
 
 		if include.BasicAuth != nil {
 			if include.BasicAuth.Username == "" {
-				return fmt.Errorf("username should be specified when using git basic auth")
+				return fmt.Errorf("include %s: username should be specified when using git basic auth", include.Git)
 			}
 
 			if !exactlyOne([]bool{include.BasicAuth.Password.Env != "", include.BasicAuth.Password.Src != "", include.BasicAuth.Password.PlainValue != ""}) {
-				err := fmt.Errorf("include %s: specify only env or src or plain as basic auth password source", include.BasicAuth)
+				err := fmt.Errorf("include %s: specify only env or src or plain as basic auth password source", include.Git)
 				return err
 			}
 		}
