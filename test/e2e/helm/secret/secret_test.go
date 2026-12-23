@@ -77,4 +77,17 @@ var _ = ginkgo.Describe("Helm secret", ginkgo.Label("e2e", "helm-secret", "simpl
 		decrypted := utils.SucceedCommandOutputString(ctx, projectDir, SuiteData.WerfBinPath, "helm", "secret", "values", "decrypt", encryptedPath)
 		gomega.Expect(decrypted).To(gomega.Equal(values))
 	})
+
+	ginkgo.It("should encrypt a file and decrypt it back byte for byte", func(ctx ginkgo.SpecContext) {
+		content := "-----BEGIN KEY-----\nsecret-content\n-----END KEY-----\n"
+		plainPath := filepath.Join(projectDir, "tls.key")
+		encryptedPath := filepath.Join(projectDir, "tls.key.enc")
+		gomega.Expect(os.WriteFile(plainPath, []byte(content), 0o600)).To(gomega.Succeed())
+
+		utils.RunSucceedCommand(ctx, projectDir, SuiteData.WerfBinPath, "helm", "secret", "file", "encrypt", plainPath, "-o", encryptedPath)
+		gomega.Expect(readFile(encryptedPath)).NotTo(gomega.ContainSubstring("secret-content"))
+
+		decrypted := utils.SucceedCommandOutputString(ctx, projectDir, SuiteData.WerfBinPath, "helm", "secret", "file", "decrypt", encryptedPath)
+		gomega.Expect(decrypted).To(gomega.Equal(content))
+	})
 })
