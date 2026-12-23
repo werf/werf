@@ -505,8 +505,8 @@ func envLine(envKey, envValue string) string {
 	switch cmdData.Shell {
 	case "powershell":
 		exportFormat = "$Env:%s = \"%s\""
-	case "cmd.exe":
-		exportFormat = "set %s=%s"
+	case "cmdexe":
+		exportFormat = "set \"%s=%s\""
 	default:
 		exportFormat = "export %s=\"%s\""
 	}
