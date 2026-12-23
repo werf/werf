@@ -556,7 +556,7 @@ func createSourceFile(data []byte) (string, error) {
 
 	var f *os.File
 	if cmdData.OutputFilePath != "" {
-		f, err = os.OpenFile(cmdData.OutputFilePath, os.O_RDWR|os.O_CREATE, 0o755)
+		f, err = os.OpenFile(cmdData.OutputFilePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 		if err != nil {
 			return "", err
 		}
