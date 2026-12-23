@@ -18,13 +18,13 @@ var _ = Describe("Linux Fallback with SSH Environment", func() {
 		name                   string
 		skipIfSSHSockEnvNotSet bool
 		sshEnv                 string
-		testPath               string
+		testPathPrefix         string
 		errMatcher             types.GomegaMatcher
 		validationFunc         func()
 	}
 
 	const (
-		longPath = "/tmp/werf-test-agent-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		longPathPrefix = "werf-test-agent-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	)
 
 	DescribeTable("should handle different SSH agent fallback scenarios",
@@ -44,11 +44,11 @@ var _ = Describe("Linux Fallback with SSH Environment", func() {
 
 			home, _ := os.UserHomeDir()
 
-			err := os.MkdirAll(tc.testPath, os.ModePerm)
+			testPath, err := os.MkdirTemp("/tmp", tc.testPathPrefix)
 			Expect(err).NotTo(HaveOccurred())
-			defer os.RemoveAll(tc.testPath)
+			defer os.RemoveAll(testPath)
 
-			err = werf.Init(tc.testPath, home)
+			err = werf.Init(testPath, home)
 			Expect(err).NotTo(HaveOccurred())
 
 			err = Init(ctx, []string{})
@@ -60,7 +60,7 @@ var _ = Describe("Linux Fallback with SSH Environment", func() {
 			name:                   "with SSH_ENV set",
 			skipIfSSHSockEnvNotSet: true,
 			sshEnv:                 "",
-			testPath:               "/tmp/werf-test-agent",
+			testPathPrefix:         "werf-test-agent-",
 			errMatcher:             BeNil(),
 			validationFunc: func() {
 				valid, err := validateAgentSock(SSHAuthSock)
@@ -72,7 +72,7 @@ var _ = Describe("Linux Fallback with SSH Environment", func() {
 			name:                   "without SSH_ENV",
 			skipIfSSHSockEnvNotSet: false,
 			sshEnv:                 "",
-			testPath:               "/tmp/werf-test-agent",
+			testPathPrefix:         "werf-test-agent-",
 			errMatcher:             BeNil(),
 			validationFunc: func() {
 				if SSHAuthSock != "" {
@@ -86,7 +86,7 @@ var _ = Describe("Linux Fallback with SSH Environment", func() {
 			name:                   "with SSH_ENV and wild tmp path",
 			skipIfSSHSockEnvNotSet: true,
 			sshEnv:                 "",
-			testPath:               longPath,
+			testPathPrefix:         longPathPrefix,
 			errMatcher:             BeNil(),
 			validationFunc: func() {
 				valid, err := validateAgentSock(SSHAuthSock)
@@ -97,8 +97,8 @@ var _ = Describe("Linux Fallback with SSH Environment", func() {
 		Entry("with SSH_ENV and long path", testCase{
 			name:                   "with SSH_ENV and long path",
 			skipIfSSHSockEnvNotSet: false,
-			sshEnv:                 longPath,
-			testPath:               "/tmp/werf-test-agent",
+			sshEnv:                 "/tmp/" + longPathPrefix,
+			testPathPrefix:         "werf-test-agent-",
 			errMatcher:             Not(BeNil()),
 			validationFunc:         func() {},
 		}),
