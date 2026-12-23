@@ -27,6 +27,8 @@ const (
 	kubeNamespaceFilePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 )
 
+var inClusterConfigExists = hasInClusterConfig // for stubbing in tests
+
 type KubeConfigOptions struct {
 	Context             string
 	ConfigPath          string
@@ -78,7 +80,12 @@ func GetAllContextsClients(opts GetAllContextsClientsOptions) ([]*ContextClient,
 		return contexts, nil
 	}
 
-	if hasInClusterConfig() {
+	if inClusterConfigExists() {
+		// Scanning only this cluster would leave the images deployed to the clusters of the kube config unprotected.
+		if outOfClusterErr != nil {
+			return nil, fmt.Errorf("kube config cannot be used, refusing to fall back to the in-cluster configuration: %w", outOfClusterErr)
+		}
+
 		contextClient, err := getInClusterContextClient()
 		if err != nil {
 			return nil, err

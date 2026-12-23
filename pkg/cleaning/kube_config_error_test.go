@@ -42,4 +42,29 @@ var _ = ginkgo.Describe("GetAllContextsClients with an unusable kube config", fu
 		gomega.Expect(clients).To(gomega.HaveLen(1))
 		gomega.Expect(clients[0].ContextName).To(gomega.Equal("token"))
 	})
+
+	ginkgo.Context("inside a cluster", func() {
+		ginkgo.BeforeEach(func() {
+			original := inClusterConfigExists
+			inClusterConfigExists = func() bool { return true }
+			ginkgo.DeferCleanup(func() { inClusterConfigExists = original })
+		})
+
+		ginkgo.It("does not fall back to the in-cluster configuration", func() {
+			_, err := GetAllContextsClients(GetAllContextsClientsOptions{
+				ConfigPath:   brokenConfig,
+				BearerToken:  "secret",
+				APIServerURL: "https://api.example.com",
+			})
+			gomega.Expect(err).To(gomega.MatchError(gomega.HavePrefix("kube config cannot be used, refusing to fall back to the in-cluster configuration: error loading config file")))
+		})
+
+		ginkgo.It("uses the in-cluster configuration when no kube config is specified", func() {
+			ginkgo.GinkgoT().Setenv("KUBECONFIG", brokenConfig+"-absent")
+			ginkgo.GinkgoT().Setenv("KUBERNETES_SERVICE_HOST", "")
+
+			_, err := GetAllContextsClients(GetAllContextsClientsOptions{})
+			gomega.Expect(err).To(gomega.MatchError(gomega.HavePrefix("in-cluster configuration problem: ")))
+		})
+	})
 })
