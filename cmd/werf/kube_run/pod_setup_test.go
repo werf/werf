@@ -2,17 +2,21 @@ package kube_run
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
 	"github.com/samber/lo"
 	"go.podman.io/image/v5/docker/reference"
 	imgtypes "go.podman.io/image/v5/types"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
@@ -182,5 +186,21 @@ var _ = ginkgo.Describe("Pod setup", func() {
 		ginkgo.Entry("a pod", false, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &metav1.Time{}}}, 3),
 		ginkgo.Entry("a namespace with --rm-with-namespace", true, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &metav1.Time{}}}, 3),
 		ginkgo.Entry("but not a pod that could not be deleted", false, &corev1.Pod{}, 1),
+	)
+
+	ginkgo.DescribeTable("handles a failed check of the previous resources", func(ctx ginkgo.SpecContext, resource string, getErr error, matcher types.GomegaMatcher) {
+		cmdData.Rm = true
+		cmdData.RmWithNamespace = true
+
+		client := fake.NewClientset()
+		client.PrependReactor("get", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+			return true, nil, getErr
+		})
+
+		gomega.Expect(waitResourcesDeletion(ctx, testPod, testNamespace, staticClientFactory{client: client})).To(matcher)
+	},
+		ginkgo.Entry("goes on without access to namespaces", "namespaces", apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, testNamespace, nil), gomega.Succeed()),
+		ginkgo.Entry("goes on without access to pods", "pods", apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, testPod, nil), gomega.Succeed()),
+		ginkgo.Entry("stops on any other error", "namespaces", apierrors.NewInternalError(errors.New("broken")), gomega.MatchError(gomega.ContainSubstring("broken"))),
 	)
 })
