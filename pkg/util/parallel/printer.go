@@ -33,14 +33,9 @@ func NewPrinter() *Printer {
 	return &Printer{}
 }
 
-// Enqueue appends a started task to the printing queue and returns its
-// start-order index.
-func (p *Printer) Enqueue(out *TaskOutput) int {
-	return p.EnqueueWithCallback(out, nil)
-}
-
-// EnqueueWithCallback appends a started task to the printing queue. The
-// callback runs under the queue lock, in printing order.
+// EnqueueWithCallback appends a started task to the printing queue and returns
+// its start-order index. The callback runs under the queue lock, in printing
+// order.
 func (p *Printer) EnqueueWithCallback(out *TaskOutput, onEnqueued func(startOrder int)) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()

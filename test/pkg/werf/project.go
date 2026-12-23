@@ -234,26 +234,6 @@ func (p *Project) Export(ctx context.Context, opts *ExportOptions) (combinedOut 
 	return string(outb)
 }
 
-func (p *Project) CiEnv(ctx context.Context, opts *CiEnvOptions) (combinedOut string) {
-	if opts == nil {
-		opts = &CiEnvOptions{}
-	}
-	args := append([]string{"ci-env"}, opts.ExtraArgs...)
-	outb := p.RunCommand(ctx, args, opts.CommonOptions)
-
-	return string(outb)
-}
-
-func (p *Project) HostCleanup(ctx context.Context, opts *HostCleanupOptions) (combinedOut string) {
-	if opts == nil {
-		opts = &HostCleanupOptions{}
-	}
-	args := append([]string{"host", "cleanup"}, opts.ExtraArgs...)
-	outb := p.RunCommand(ctx, args, opts.CommonOptions)
-
-	return string(outb)
-}
-
 func (p *Project) StagesCopy(ctx context.Context, opts *StagesCopyOptions) (combinedOut string) {
 	if opts == nil {
 		opts = &StagesCopyOptions{}

@@ -45,32 +45,6 @@ func (data *ContainerRegistryPerImplementationData) SetupRepo(ctx context.Contex
 	return false
 }
 
-func (data *ContainerRegistryPerImplementationData) TeardownRepo(ctx context.Context, repo, implementationName string, _ *StubsData) bool {
-	if implementationName == LocalRegistryImplementationName {
-		return true
-	}
-
-	registry, err := docker_registry.NewDockerRegistry(ctx, repo, implementationName, data.ContainerRegistryPerImplementation[implementationName].RegistryOptions)
-	Expect(err).Should(Succeed())
-
-	switch implementationName {
-	case docker_registry.AzureCrImplementationName, docker_registry.AwsEcrImplementationName, docker_registry.DockerHubImplementationName, docker_registry.GitHubPackagesImplementationName, docker_registry.HarborImplementationName, docker_registry.QuayImplementationName:
-		err := registry.DeleteRepo(ctx, repo)
-
-		switch {
-		case err == nil:
-		case docker_registry.IsAzureCrRepositoryNotFoundError(err),
-			docker_registry.IsDockerHubRepositoryNotFoundError(err),
-			docker_registry.IsHarborRepositoryNotFoundError(err),
-			docker_registry.IsQuayRepositoryNotFoundError(err):
-		default:
-			Expect(err).Should(Succeed())
-		}
-	}
-
-	return true
-}
-
 type containerRegistryImplementationData struct {
 	RegistryAddress        string
 	WerfImplementationName string
