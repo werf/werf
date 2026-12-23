@@ -226,7 +226,10 @@ func (r *Result) walkWithResult(f func(r *Result, sr *SubmoduleResult, lsTreeEnt
 	})
 
 	for _, submoduleResult := range r.submodulesResults {
-		if err := submoduleResult.walkWithResult(func(_ *Result, _ *SubmoduleResult, lsTreeEntry *LsTreeEntry) error {
+		if err := submoduleResult.walkWithResult(func(_ *Result, nestedSubmoduleResult *SubmoduleResult, lsTreeEntry *LsTreeEntry) error {
+			if nestedSubmoduleResult != nil {
+				return f(nil, nestedSubmoduleResult, lsTreeEntry)
+			}
 			return f(nil, submoduleResult, lsTreeEntry)
 		}); err != nil {
 			return err
@@ -341,7 +344,7 @@ func (r *Result) LsTreeEntryContent(mainRepoHandle repo_handle.Handle, relPath s
 	var entryRepoHandle repo_handle.Handle
 	var entry *LsTreeEntry
 
-	_ = r.walkWithResult(func(r *Result, sr *SubmoduleResult, e *LsTreeEntry) (err error) {
+	if err := r.walkWithResult(func(r *Result, sr *SubmoduleResult, e *LsTreeEntry) (err error) {
 		if filepath.ToSlash(e.FullFilepath) == filepath.ToSlash(relPath) {
 			switch {
 			case r != nil:
@@ -359,7 +362,9 @@ func (r *Result) LsTreeEntryContent(mainRepoHandle repo_handle.Handle, relPath s
 		}
 
 		return nil
-	})
+	}); err != nil {
+		return nil, fmt.Errorf("find repository of tree entry %s: %w", relPath, err)
+	}
 
 	if entry == nil {
 		return nil, fmt.Errorf("unable to get tree entry %s", relPath)
