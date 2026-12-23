@@ -29,7 +29,7 @@ type Interface interface {
 	CopyImage(ctx context.Context, sourceReference, destinationReference string, opts CopyImageOptions) error
 
 	PushImageArchive(ctx context.Context, archiveOpener ArchiveOpener, reference string) error
-	PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string) error
+	PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string, archivedLayers ArchivedLayers) error
 	PushManifestList(ctx context.Context, reference string, opts ManifestListOptions) error
 
 	String() string
@@ -46,6 +46,11 @@ type GenericApiInterface interface {
 type ArchiveOpener interface {
 	Open() (io.ReadCloser, error)
 }
+
+// ArchivedLayers holds digests of the layers which already restored images of the same archive bring
+// to the destination repo. PullImageArchive leaves them out of image indexes and adds its own ones,
+// so the images must be restored in the order they were pulled.
+type ArchivedLayers map[v1.Hash]struct{}
 
 type ManifestListOptions struct {
 	Manifests   []*image.Info

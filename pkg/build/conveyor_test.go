@@ -264,3 +264,54 @@ var _ = Describe("Conveyor stage image cache", func() {
 		})
 	})
 })
+
+var _ = Describe("Image info getters of the current build", func() {
+	stageDesc := func(tag string) *imagePkg.StageDesc {
+		return &imagePkg.StageDesc{StageID: imagePkg.NewStageID(tag, 0), Info: &imagePkg.Info{Name: "repo:" + tag}}
+	}
+
+	newPlatformImage := func(platform string, tags ...string) *image.Image {
+		img, err := image.NewImage(context.Background(), platform, "app", image.NoBaseImage, image.ImageOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		var stages []stage.Interface
+		for _, tag := range tags {
+			stg := stage.NewBaseStage(stage.Install, &stage.BaseStageOptions{ImageName: "app"})
+			stg.SetStageImage(&stage.StageImage{Image: &introspectImageStub{name: "repo:" + tag, stageDesc: stageDesc(tag)}})
+			stages = append(stages, stg)
+		}
+		img.SetStages(stages)
+		img.SetContentTagDesc(stageDesc(tags[len(tags)-1]))
+		return img
+	}
+
+	DescribeTable("lists every tag once",
+		func(images []*image.Image, commonTag string, expectedTags ...string) {
+			tree := &image.ImagesTree{}
+			for _, img := range images {
+				tree.AppendImageForTests(img)
+			}
+			if commonTag != "" {
+				multiplatformImage := image.NewMultiplatformImage("app", images, 0, 1)
+				multiplatformImage.SetStageDesc(stageDesc(commonTag))
+				tree.SetMultiplatformImage(multiplatformImage)
+			}
+			c := &Conveyor{
+				StorageManager: &manager.StorageManager{StagesStorage: newExportStagesStorageStub("repo")},
+				imagesTree:     tree,
+			}
+
+			getters, err := c.GetImageInfoGettersWithOpts(imagePkg.InfoGetterOptions{})
+			Expect(err).NotTo(HaveOccurred())
+
+			var tags []string
+			for _, getter := range getters {
+				tags = append(tags, getter.Tag)
+			}
+			Expect(tags).To(ConsistOf(expectedTags))
+		},
+		Entry("for one platform", []*image.Image{newPlatformImage("linux/amd64", "from", "install")}, "", "from", "install"),
+		Entry("for several platforms, with the common tag",
+			[]*image.Image{newPlatformImage("linux/amd64", "amd64-from", "amd64-install"), newPlatformImage("linux/arm64", "arm64-from", "arm64-install")},
+			"common", "amd64-from", "amd64-install", "arm64-from", "arm64-install", "common"),
+	)
+})

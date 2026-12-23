@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand"
 	"net"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	registry_api "github.com/werf/werf/v3/pkg/docker_registry/api"
 	"github.com/werf/werf/v3/pkg/docker_registry/container_registry_extensions"
 	"github.com/werf/werf/v3/pkg/image"
+	"github.com/werf/werf/v3/pkg/tmp_manager"
 	"github.com/werf/werf/v3/pkg/werf"
 )
 
@@ -624,13 +626,35 @@ func (api *api) PushImageArchive(ctx context.Context, archiveOpener ArchiveOpene
 		return fmt.Errorf("unable to parse reference %q: %w", reference, err)
 	}
 
-	img, err := tarball.Image(archiveOpener.Open, nil)
+	isIndex, err := isIndexArchive(archiveOpener)
 	if err != nil {
-		return fmt.Errorf("unable to open tarball image: %w", err)
+		return fmt.Errorf("unable to detect archive format: %w", err)
+	}
+
+	var imageOrIndex interface{}
+	if isIndex {
+		dir, err := tmp_manager.TempDir(indexArchiveTmpDirPattern)
+		if err != nil {
+			return fmt.Errorf("unable to create temp dir: %w", err)
+		}
+		defer removeIndexArchiveTmpDir(ctx, dir)
+
+		imageOrIndex, err = readIndexArchive(archiveOpener, dir)
+		if err != nil {
+			return fmt.Errorf("unable to read image index archive: %w", err)
+		}
+	} else {
+		imageOrIndex, err = tarball.Image(archiveOpener.Open, nil)
+		if err != nil {
+			return fmt.Errorf("unable to open tarball image: %w", err)
+		}
 	}
 
 	return api.pushWithRetry(ctx, func() error {
-		if err := api.writeToRemote(ctx, tag, img); err != nil {
+		if err := api.writeToRemote(ctx, tag, imageOrIndex); err != nil {
+			if isIndex && errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("a layer of image index %s is neither in the archive nor in the repo: %w", tag.String(), err)
+			}
 			return fmt.Errorf("write to the remote %s have failed: %w", tag.String(), err)
 		}
 		return nil
@@ -698,7 +722,7 @@ func (api *api) writeToRemote(ctx context.Context, ref name.Reference, imageOrIn
 	})
 }
 
-func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string) error {
+func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string, archivedLayers ArchivedLayers) error {
 	ref, err := name.ParseReference(reference, api.parseReferenceOptionsForHost(reference)...)
 	if err != nil {
 		return fmt.Errorf("unable to parse reference %q: %w", reference, err)
@@ -707,6 +731,17 @@ func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, r
 	desc, err := remote.Get(ref, api.defaultRemoteOptionsForHost(ctx, reference)...)
 	if err != nil {
 		return fmt.Errorf("getting reference %q: %w", reference, err)
+	}
+
+	if desc.MediaType.IsIndex() {
+		index, err := desc.ImageIndex()
+		if err != nil {
+			return fmt.Errorf("unable to resolve image index for reference %q: %w", reference, err)
+		}
+		if err := writeIndexArchive(ctx, index, archiveWriter, archivedLayers); err != nil {
+			return fmt.Errorf("unable to save image index %q to an archive: %w", reference, err)
+		}
+		return nil
 	}
 
 	img, err := desc.Image()
@@ -740,6 +775,10 @@ func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, r
 			return fmt.Errorf("unable to save image %q to a docker archive: mixed compressed and uncompressed layers cannot be restored safely, copy the image directly between registries", reference)
 		}
 		logboek.Context(ctx).Warn().LogF("Restoring Docker image %q from this archive will gzip its uncompressed layers.\n", reference)
+	} else {
+		for _, layer := range manifest.Layers {
+			archivedLayers[layer.Digest] = struct{}{}
+		}
 	}
 
 	c := make(chan v1.Update, 200)

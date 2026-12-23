@@ -29,7 +29,7 @@ var _ = ginkgo.DescribeTable("api.PullImageArchive", func(child manifestListChil
 	gomega.Expect(registry.writeToRemote(ctx, parsedRef, buildChildImage(child))).To(gomega.Succeed())
 
 	archive := &bytes.Buffer{}
-	err = registry.PullImageArchive(ctx, archive, ref)
+	err = registry.PullImageArchive(ctx, archive, ref, ArchivedLayers{})
 
 	if expectedErr != "" {
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(expectedErr)))
@@ -68,7 +68,7 @@ var _ = ginkgo.DescribeTable("legacy Docker stage archives", func(secondType typ
 	gomega.Expect(registry.writeToRemote(ctx, parsed, img)).To(gomega.Succeed())
 
 	var archive bytes.Buffer
-	err = registry.PullImageArchive(ctx, &archive, ref)
+	err = registry.PullImageArchive(ctx, &archive, ref, ArchivedLayers{})
 	if secondType == types.DockerLayer {
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("uncompressed")))
 		gomega.Expect(archive.Len()).To(gomega.BeZero())

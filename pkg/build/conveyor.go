@@ -535,17 +535,8 @@ func (c *Conveyor) GetImageInfoGettersWithOpts(opts imagePkg.InfoGetterOptions) 
 		if _, isLocal := c.StorageManager.GetStagesStorage().(*storage.LocalStagesStorage); !isLocal {
 			if len(targetPlatforms) > 1 {
 				img := c.imagesTree.GetMultiplatformImage(name)
-
-				for _, pImg := range img.Images {
-					for _, stg := range pImg.GetStages() {
-						stageImage := stg.GetStageImage()
-						if stageImage != nil {
-							stDesc := stageImage.Image.GetStageDesc()
-							getter := c.StorageManager.GetImageInfoGetter(stageImage.Image.Name(), stDesc, opts)
-							infoGetters = append(infoGetters, getter)
-						}
-					}
-				}
+				getter := c.StorageManager.GetImageInfoGetter(img.Name, img.GetStageDesc(), opts)
+				infoGetters = append(infoGetters, getter)
 			}
 		}
 	}

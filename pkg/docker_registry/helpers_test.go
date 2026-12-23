@@ -1,6 +1,8 @@
 package docker_registry
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/static"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -667,6 +670,18 @@ var (
 		layerType:       types.OCILayerZStd,
 		expectedTypeOut: types.OCIManifestSchema1,
 	}
+	dockerUncompressedChild = manifestListChild{
+		platform:     "linux/amd64",
+		manifestType: types.DockerManifestSchema2,
+		configType:   types.DockerConfigJSON,
+		layerType:    types.DockerUncompressedLayer,
+	}
+	ociGzipArm64Child = manifestListChild{
+		platform:     "linux/arm64",
+		manifestType: types.OCIManifestSchema1,
+		configType:   types.OCIConfigJSON,
+		layerType:    types.OCILayer,
+	}
 	ociUncompressedChild = manifestListChild{
 		platform:        "linux/arm64",
 		manifestType:    types.OCIManifestSchema1,
@@ -687,8 +702,12 @@ func buildChildImage(child manifestListChild) v1.Image {
 	platform, err := v1.ParsePlatform(child.platform)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
+	content := []byte("layer-" + child.platform)
+	if child.layerType == types.DockerLayer || child.layerType == types.OCILayer {
+		content = gzipBytes(content)
+	}
 	img, err := mutate.Append(empty.Image, mutate.Addendum{
-		Layer: static.NewLayer([]byte("layer-"+child.platform), child.layerType),
+		Layer: static.NewLayer(content, child.layerType),
 	})
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -764,4 +783,46 @@ func (a *fakeVendorAPI) client() *http.Client {
 			Request:    req,
 		}, nil
 	})}
+}
+
+func countStoredLayers(index v1.ImageIndex) int {
+	manifest, err := index.IndexManifest()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	count := 0
+	for _, desc := range manifest.Manifests {
+		img, err := index.Image(desc.Digest)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		layers, err := img.Layers()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, layer := range layers {
+			exists, err := partial.Exists(layer)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			if exists {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func configDigest(img v1.Image) v1.Hash {
+	digest, err := img.ConfigName()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return digest
+}
+
+func gzipBytes(data []byte) []byte {
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	_, err := w.Write(data)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(w.Close()).To(gomega.Succeed())
+	return buf.Bytes()
+}
+
+type bytesArchiveOpener []byte
+
+func (opener bytesArchiveOpener) Open() (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(opener)), nil
 }
