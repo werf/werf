@@ -1744,7 +1744,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, fmt.Sprintf("source=%s", mount.Source))
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))
@@ -1773,7 +1773,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, "required=true")
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))
@@ -1796,7 +1796,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, "required=true")
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))
