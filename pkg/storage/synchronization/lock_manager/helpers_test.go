@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 
+	"github.com/samber/lo"
+
 	"github.com/werf/lockgate"
 	"github.com/werf/werf/v3/pkg/storage"
 )
@@ -32,6 +34,31 @@ func (s *clientRecordStorage) PostClientIDRecord(_ context.Context, _ string, re
 	}
 	s.records = append(s.records, record)
 	return nil
+}
+
+type syncServerRecordStorage struct {
+	storage.StagesStorage
+	records  []*storage.SyncServerRecord
+	readErr  error
+	writeErr error
+}
+
+var _ storage.StagesStorage = (*syncServerRecordStorage)(nil)
+
+func (s *syncServerRecordStorage) GetSyncServerRecords(_ context.Context, _ string, _ ...storage.Option) ([]*storage.SyncServerRecord, error) {
+	return s.records, s.readErr
+}
+
+func (s *syncServerRecordStorage) PostSyncServerRecord(_ context.Context, _ string, record *storage.SyncServerRecord) error {
+	if s.writeErr != nil {
+		return s.writeErr
+	}
+	s.records = append(s.records, record)
+	return nil
+}
+
+func (s *syncServerRecordStorage) servers() []string {
+	return lo.Map(s.records, func(record *storage.SyncServerRecord, _ int) string { return record.Server })
 }
 
 type observedTestLocker struct {

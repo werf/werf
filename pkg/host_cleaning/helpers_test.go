@@ -1,8 +1,11 @@
 package host_cleaning
 
 import (
+	"os"
 	"runtime"
 	"slices"
+	"strings"
+	"time"
 
 	dockercontainer "github.com/moby/moby/api/types/container"
 	dockerimage "github.com/moby/moby/api/types/image"
@@ -79,4 +82,21 @@ func purgeFixtureImages() map[string]dockerimage.InspectResponse {
 	return map[string]dockerimage.InspectResponse{
 		stapel.ImageName(): {ID: "sha256:stapel-cleanup", Os: "linux", Architecture: runtime.GOARCH},
 	}
+}
+
+func readLines(path string) []string {
+	ginkgo.GinkgoHelper()
+	data, err := os.ReadFile(path)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+type unsupportedBackend struct {
+	container_backend.ContainerBackend
+}
+
+func makeOutdated(path string) {
+	ginkgo.GinkgoHelper()
+	longAgo := time.Now().AddDate(-1, 0, 0)
+	gomega.Expect(os.Chtimes(path, longAgo, longAgo)).To(gomega.Succeed())
 }
