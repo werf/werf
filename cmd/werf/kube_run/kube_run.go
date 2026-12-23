@@ -946,7 +946,7 @@ func createDockerRegistrySecret(ctx context.Context, name, namespace string, ref
 
 	logboek.Context(ctx).LogF("Creating secret %q ...\n", name)
 	if _, err := clientFactory.Static().CoreV1().Secrets(namespace).Create(ctx, secret, v1.CreateOptions{}); err != nil {
-		return fmt.Errorf("error creating secret %s/%s: %w", namespace, secret, err)
+		return fmt.Errorf("error creating secret %s/%s: %w", namespace, name, err)
 	}
 
 	return nil
