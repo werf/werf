@@ -2,6 +2,7 @@ package docker_registry
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/google/go-containerregistry/pkg/v1/partial"
 
 	"github.com/werf/logboek"
 	"github.com/werf/werf/v3/pkg/tmp_manager"
@@ -27,7 +29,7 @@ const (
 // writeIndexArchive saves a multi-platform image as a tarred OCI image layout: the docker archive
 // format used for single images can neither hold a manifest list nor preserve digests.
 // The oci-layout file goes first, isIndexArchive relies on it.
-func writeIndexArchive(ctx context.Context, index v1.ImageIndex, w io.Writer) error {
+func writeIndexArchive(ctx context.Context, index v1.ImageIndex, w io.Writer, archivedLayers ArchivedLayers) error {
 	dir, err := tmp_manager.TempDir(indexArchiveTmpDirPattern)
 	if err != nil {
 		return fmt.Errorf("create temp dir: %w", err)
@@ -38,7 +40,7 @@ func writeIndexArchive(ctx context.Context, index v1.ImageIndex, w io.Writer) er
 	if err != nil {
 		return fmt.Errorf("init OCI layout: %w", err)
 	}
-	if err := layoutPath.AppendIndex(index); err != nil {
+	if err := writeIndexToLayout(layoutPath, index, archivedLayers); err != nil {
 		return fmt.Errorf("write image index to OCI layout: %w", err)
 	}
 
@@ -56,6 +58,81 @@ func writeIndexArchive(ctx context.Context, index v1.ImageIndex, w io.Writer) er
 
 	if err := tarWriter.Close(); err != nil {
 		return fmt.Errorf("close archive: %w", err)
+	}
+
+	return nil
+}
+
+func writeIndexToLayout(layoutPath layout.Path, index v1.ImageIndex, archivedLayers ArchivedLayers) error {
+	manifest, err := index.IndexManifest()
+	if err != nil {
+		return fmt.Errorf("read index manifest: %w", err)
+	}
+
+	for _, desc := range manifest.Manifests {
+		img, err := index.Image(desc.Digest)
+		if err != nil {
+			return fmt.Errorf("get image %s: %w", desc.Digest, err)
+		}
+		if err := writeImageToLayout(layoutPath, img, desc.Digest, archivedLayers); err != nil {
+			return fmt.Errorf("write image %s: %w", desc.Digest, err)
+		}
+	}
+
+	desc, err := partial.Descriptor(index)
+	if err != nil {
+		return fmt.Errorf("get index descriptor: %w", err)
+	}
+	rawManifest, err := index.RawManifest()
+	if err != nil {
+		return fmt.Errorf("read index manifest: %w", err)
+	}
+	if err := layoutPath.WriteBlob(desc.Digest, io.NopCloser(bytes.NewReader(rawManifest))); err != nil {
+		return fmt.Errorf("write index manifest: %w", err)
+	}
+
+	return layoutPath.AppendDescriptor(*desc)
+}
+
+func writeImageToLayout(layoutPath layout.Path, img v1.Image, digest v1.Hash, archivedLayers ArchivedLayers) error {
+	manifest, err := img.Manifest()
+	if err != nil {
+		return fmt.Errorf("read manifest: %w", err)
+	}
+
+	for _, desc := range manifest.Layers {
+		if _, archived := archivedLayers[desc.Digest]; archived {
+			continue
+		}
+
+		layer, err := img.LayerByDigest(desc.Digest)
+		if err != nil {
+			return fmt.Errorf("get layer %s: %w", desc.Digest, err)
+		}
+		blob, err := layer.Compressed()
+		if err != nil {
+			return fmt.Errorf("read layer %s: %w", desc.Digest, err)
+		}
+		if err := layoutPath.WriteBlob(desc.Digest, blob); err != nil {
+			return fmt.Errorf("write layer %s: %w", desc.Digest, err)
+		}
+		archivedLayers[desc.Digest] = struct{}{}
+	}
+
+	rawConfig, err := img.RawConfigFile()
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	if err := layoutPath.WriteBlob(manifest.Config.Digest, io.NopCloser(bytes.NewReader(rawConfig))); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+
+	rawManifest, err := img.RawManifest()
+	if err != nil {
+		return fmt.Errorf("read manifest: %w", err)
+	}
+	if err := layoutPath.WriteBlob(digest, io.NopCloser(bytes.NewReader(rawManifest))); err != nil {
+		return fmt.Errorf("write manifest: %w", err)
 	}
 
 	return nil

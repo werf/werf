@@ -1,6 +1,9 @@
 package e2e_stages_copy_test
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/google/go-containerregistry/pkg/crane"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -31,6 +34,9 @@ var _ = ginkgo.Describe("Multi-platform stages copy", ginkgo.Label("e2e", "stage
 			}
 			stagesCopy(SuiteData.WerfFromAddr, SuiteData.WerfToAddr, &all)
 			stagesCopy(SuiteData.WerfFromAddr, SuiteData.WerfArchiveAddr, &all)
+			archivePath := filepath.Join(SuiteData.GetTestRepoPath("repo"), strings.TrimPrefix(SuiteData.WerfArchiveAddr, "archive:"))
+			// The manifest list, 2 manifests and 2 configs: with the default compression the layers are stored only in the platform stages.
+			gomega.Expect(listArchivedBlobs(ctx, archivePath, commonTag)).To(gomega.HaveLen(5))
 			stagesCopy(SuiteData.WerfArchiveAddr, SuiteData.WerfFromArchiveAddr, nil)
 
 			for _, repo := range []string{SuiteData.WerfToAddr, SuiteData.WerfFromArchiveAddr} {

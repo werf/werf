@@ -1,14 +1,19 @@
 package e2e_stages_copy_test
 
 import (
+	"archive/tar"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/crane"
 	. "github.com/onsi/gomega"
 	"github.com/samber/lo"
 
+	"github.com/werf/werf/v3/pkg/build/stages"
 	"github.com/werf/werf/v3/test/pkg/suite_init"
 	"github.com/werf/werf/v3/test/pkg/utils"
 )
@@ -102,4 +107,22 @@ func getMultiplatformTag(ctx context.Context, repo string) string {
 	Expect(multiplatformTags).To(HaveLen(1))
 
 	return multiplatformTags[0]
+}
+
+func listArchivedBlobs(ctx context.Context, archivePath, tag string) []string {
+	archive, err := stages.NewArchiveStorageFileReader(archivePath).ReadArchiveStage(ctx, tag)
+	Expect(err).NotTo(HaveOccurred())
+	defer archive.Close()
+
+	var blobs []string
+	for tarReader := tar.NewReader(archive); ; {
+		header, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			return blobs
+		}
+		Expect(err).NotTo(HaveOccurred())
+		if strings.HasPrefix(header.Name, "blobs/") {
+			blobs = append(blobs, header.Name)
+		}
+	}
 }

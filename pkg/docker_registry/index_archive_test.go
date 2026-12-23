@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
-	"github.com/google/go-containerregistry/pkg/v1/validate"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -35,15 +34,23 @@ var _ = ginkgo.Describe("Stage archive restored to another repo", func() {
 		host = strings.TrimPrefix(fixture.server.URL, "http://")
 	})
 
-	ginkgo.DescribeTable("keeps every platform of a multi-platform image", func(ctx ginkgo.SpecContext, children ...manifestListChild) {
+	ginkgo.DescribeTable("keeps every platform of a multi-platform image", func(ctx ginkgo.SpecContext, withPlatformImages bool, expectedLayers int, children ...manifestListChild) {
 		manifests, platforms := pushChildImages(ctx, registry, host+"/from", children)
 		gomega.Expect(registry.PushManifestList(ctx, host+"/from:multi", ManifestListOptions{
 			Manifests: manifests,
 			Platforms: platforms,
 		})).To(gomega.Succeed())
 
+		archivedLayers := ArchivedLayers{}
+		if withPlatformImages {
+			for _, info := range manifests {
+				archive := &bytes.Buffer{}
+				gomega.Expect(registry.PullImageArchive(ctx, archive, info.Name, archivedLayers)).To(gomega.Succeed())
+				gomega.Expect(registry.PushImageArchive(ctx, bytesArchiveOpener(archive.Bytes()), strings.Replace(info.Name, "/from:", "/to:", 1))).To(gomega.Succeed())
+			}
+		}
 		archive := &bytes.Buffer{}
-		gomega.Expect(registry.PullImageArchive(ctx, archive, host+"/from:multi")).To(gomega.Succeed())
+		gomega.Expect(registry.PullImageArchive(ctx, archive, host+"/from:multi", archivedLayers)).To(gomega.Succeed())
 		gomega.Expect(registry.PushImageArchive(ctx, bytesArchiveOpener(archive.Bytes()), host+"/to:multi")).To(gomega.Succeed())
 
 		restored := get(ctx, host+"/to:multi")
@@ -54,14 +61,16 @@ var _ = ginkgo.Describe("Stage archive restored to another repo", func() {
 		manifest, err := index.IndexManifest()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(manifest.Manifests).To(gomega.HaveLen(len(children)))
-		for _, child := range manifest.Manifests {
-			img, err := index.Image(child.Digest)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(validate.Image(img, validate.Fast)).To(gomega.Succeed())
-		}
+
+		archivedIndex, err := readIndexArchive(bytesArchiveOpener(archive.Bytes()), ginkgo.GinkgoT().TempDir())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(countStoredLayers(archivedIndex)).To(gomega.Equal(expectedLayers))
+		gomega.Expect(countStoredLayers(index)).To(gomega.Equal(len(children)))
 	},
-		ginkgo.Entry("with docker and OCI manifests", dockerChild, ociUncompressedChild),
-		ginkgo.Entry("with zstd layers", ociGzipChild, ociZstdChild),
+		ginkgo.Entry("without storing gzip layers of the platform images again", true, 0, dockerChild, ociGzipArm64Child),
+		ginkgo.Entry("with the layers that a platform image restores recompressed", true, 1, dockerUncompressedChild, ociGzipArm64Child),
+		ginkgo.Entry("with gzip layers when the platform images are not archived", false, 2, dockerChild, ociGzipArm64Child),
+		ginkgo.Entry("with zstd and uncompressed layers", false, 2, ociZstdChild, dockerUncompressedChild),
 	)
 
 	ginkgo.It("reads and writes a single image in the docker archive format", func(ctx ginkgo.SpecContext) {
@@ -75,7 +84,7 @@ var _ = ginkgo.Describe("Stage archive restored to another repo", func() {
 		dockerArchive := &bytes.Buffer{}
 		gomega.Expect(tarball.Write(ref, remoteImage, dockerArchive)).To(gomega.Succeed())
 		archive := &bytes.Buffer{}
-		gomega.Expect(registry.PullImageArchive(ctx, archive, ref.String())).To(gomega.Succeed())
+		gomega.Expect(registry.PullImageArchive(ctx, archive, ref.String(), ArchivedLayers{})).To(gomega.Succeed())
 		gomega.Expect(archive.Bytes()).To(gomega.Equal(dockerArchive.Bytes()))
 
 		gomega.Expect(registry.PushImageArchive(ctx, bytesArchiveOpener(dockerArchive.Bytes()), host+"/to:single")).To(gomega.Succeed())

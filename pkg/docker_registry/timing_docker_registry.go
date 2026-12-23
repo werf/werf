@@ -88,9 +88,9 @@ func (r *timingDockerRegistry) PushImageArchive(ctx context.Context, archiveOpen
 	return r.Interface.PushImageArchive(ctx, archiveOpener, reference)
 }
 
-func (r *timingDockerRegistry) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string) error {
+func (r *timingDockerRegistry) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string, archivedLayers ArchivedLayers) error {
 	defer observeRegistry(ctx, "image archive pull")()
-	return r.Interface.PullImageArchive(ctx, archiveWriter, reference)
+	return r.Interface.PullImageArchive(ctx, archiveWriter, reference, archivedLayers)
 }
 
 func (r *timingDockerRegistry) PushManifestList(ctx context.Context, reference string, opts ManifestListOptions) error {
