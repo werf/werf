@@ -56,6 +56,7 @@ var _ = Describe("Simple stages copy", Label("e2e", "stages copy", "simple"), fu
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("Copy stages")))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("From: %s", SuiteData.WerfFromAddr)))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("To: %s", SuiteData.WerfToAddr)))
+				expectCopiedStages(ctx, SuiteData.WerfFromAddr, SuiteData.WerfToAddr, opts.All)
 
 				By("state0: check that images were built successfully")
 				buildOut = werfProject.Build(ctx, &werf.BuildOptions{
@@ -120,6 +121,7 @@ var _ = Describe("Simple stages copy", Label("e2e", "stages copy", "simple"), fu
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("Copy stages")))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("From: %s", SuiteData.WerfFromAddr)))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("To: %s", SuiteData.WerfToAddr)))
+				expectCopiedStages(ctx, SuiteData.WerfFromAddr, SuiteData.WerfToAddr, stagesCopyAll)
 
 				By("state0: check that images were built successfully")
 				buildOut = werfProject.Build(ctx, &werf.BuildOptions{

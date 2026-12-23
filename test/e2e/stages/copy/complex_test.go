@@ -40,7 +40,7 @@ var _ = Describe("Complex stages copy", Label("e2e", "stages copy", "complex"), 
 				})
 				Expect(buildOut).To(ContainSubstring("Building stage"))
 
-				By("state0: execute stages copy to archive")
+				By("state0: execute stages copy")
 				stagesCopyArgs := getStagesCopyArgs(SuiteData.WerfFromAddr, SuiteData.WerfToAddr, commonTestOptions{
 					All: &opts.All,
 				})
@@ -54,6 +54,7 @@ var _ = Describe("Complex stages copy", Label("e2e", "stages copy", "complex"), 
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("Copy stages")))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("From: %s", SuiteData.WerfFromAddr)))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("To: %s", SuiteData.WerfToAddr)))
+				expectCopiedStages(ctx, SuiteData.WerfFromAddr, SuiteData.WerfToAddr, opts.All)
 
 				By("state0: check that images were built successfully")
 				buildOut = werfProject.Build(ctx, &werf.BuildOptions{
@@ -68,6 +69,8 @@ var _ = Describe("Complex stages copy", Label("e2e", "stages copy", "complex"), 
 			{
 				repoDirName := "repo"
 				fixtureRelPath := "complex/state1"
+
+				state0Tags := listStageTags(ctx, SuiteData.WerfFromAddr)
 
 				By("state1: changing files in test repo")
 				SuiteData.UpdateTestRepo(ctx, repoDirName, fixtureRelPath)
@@ -99,7 +102,7 @@ var _ = Describe("Complex stages copy", Label("e2e", "stages copy", "complex"), 
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("From: %s", SuiteData.WerfFromAddr)))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("To: %s", SuiteData.WerfArchiveAddr)))
 
-				stagesCopyArgs = getStagesCopyArgs(SuiteData.WerfArchiveAddr, SuiteData.WerfToAddr, commonTestOptions{})
+				stagesCopyArgs = getStagesCopyArgs(SuiteData.WerfArchiveAddr, SuiteData.WerfFromArchiveAddr, commonTestOptions{})
 				stagesCopyOut = werfProject.StagesCopy(ctx, &werf.StagesCopyOptions{
 					CommonOptions: werf.CommonOptions{
 						ShouldFail: false,
@@ -110,13 +113,17 @@ var _ = Describe("Complex stages copy", Label("e2e", "stages copy", "complex"), 
 				By("state1: check stages copy to container registry output")
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("Copy stages")))
 				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("From: %s", SuiteData.WerfArchiveAddr)))
-				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("To: %s", SuiteData.WerfToAddr)))
+				Expect(stagesCopyOut).To(ContainSubstring(fmt.Sprintf("To: %s", SuiteData.WerfFromArchiveAddr)))
+				expectCopiedStages(ctx, SuiteData.WerfFromAddr, SuiteData.WerfFromArchiveAddr, opts.All)
+				if !opts.All {
+					Expect(listStageTags(ctx, SuiteData.WerfFromArchiveAddr)).NotTo(ContainElement(BeElementOf(state0Tags)))
+				}
 
 				By("state1: check that images were built successfully")
 				buildOut = werfProject.Build(ctx, &werf.BuildOptions{
 					CommonOptions: werf.CommonOptions{
-						ShouldFail: !opts.All,
-						ExtraArgs:  []string{"--require-built-images", "--repo", SuiteData.WerfToAddr},
+						ShouldFail: false,
+						ExtraArgs:  []string{"--require-built-images", "--repo", SuiteData.WerfFromArchiveAddr},
 					},
 				})
 				Expect(buildOut).To(ContainSubstring("Use previously built image"))
