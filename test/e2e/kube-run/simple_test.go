@@ -1,6 +1,9 @@
 package e2e_kube_run_test
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -9,6 +12,7 @@ import (
 	"github.com/werf/common-go/pkg/util"
 	"github.com/werf/werf/v3/test/pkg/report"
 	"github.com/werf/werf/v3/test/pkg/suite_init"
+	"github.com/werf/werf/v3/test/pkg/utils"
 	"github.com/werf/werf/v3/test/pkg/werf"
 )
 
@@ -207,6 +211,42 @@ var _ = Describe("Simple kube-run", Label("e2e", "kube-run", "simple"), func() {
 			},
 			SpecTimeout(time.Minute*3),
 		),
+	)
+
+	DescribeTable("should copy files to and from the pod",
+		func(ctx SpecContext, exitCode int) {
+			setupEnv()
+			repoDirname := "repo0"
+			podName := "kube-run-copy-" + utils.GetRandomString(6)
+
+			SuiteData.InitTestRepo(ctx, repoDirname, "simple/state0")
+			werfProject := werf.NewProject(SuiteData.WerfBinPath, SuiteData.GetTestRepoPath(repoDirname))
+
+			localDir := GinkgoT().TempDir()
+			input := filepath.Join(localDir, "input.txt")
+			output := filepath.Join(localDir, "output.txt")
+			Expect(os.WriteFile(input, []byte("from host\n"), 0o644)).To(Succeed())
+
+			combinedOut := werfProject.KubeRun(ctx, &werf.KubeRunOptions{
+				Command: []string{"sh", "-ec", fmt.Sprintf(`cat /tmp/input.txt > /tmp/result.txt; echo "from $POD_NAME" >> /tmp/result.txt; exit %d`, exitCode)},
+				CommonOptions: werf.CommonOptions{
+					ShouldFail: exitCode != 0,
+					ExtraArgs: []string{
+						"--pod", podName,
+						"--copy-to", input + ":/tmp/input.txt",
+						"--copy-from", "/tmp/result.txt:" + output,
+						"--overrides", `{"spec":{"containers":[{"name":"%container_name%","image":"%container_image%","env":[{"name":"POD_NAME","value":"%pod_name%"}]}]}}`,
+					},
+				},
+			})
+			Expect(combinedOut).To(ContainSubstring("Cleaning up pod"))
+
+			result, err := os.ReadFile(output)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(result)).To(Equal("from host\nfrom " + podName + "\n"))
+		},
+		Entry("when the command succeeds", 0),
+		Entry("when the command fails", 1),
 	)
 })
 
