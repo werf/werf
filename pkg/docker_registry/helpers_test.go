@@ -720,3 +720,48 @@ func pushChildImages(ctx context.Context, registryAPI *api, repo string, childre
 
 	return manifests, platforms
 }
+
+type fakeVendorResponse struct {
+	status int
+	body   string
+}
+
+// fakeVendorAPI answers the requests listed in responses and fails the spec on
+// any other request, or on a request without the expected credentials.
+type fakeVendorAPI struct {
+	authorization string
+	responses     map[string]fakeVendorResponse
+	requests      []string
+	loginBody     map[string]string
+}
+
+func newFakeVendorAPI(authorization string) *fakeVendorAPI {
+	return &fakeVendorAPI{authorization: authorization, responses: map[string]fakeVendorResponse{}}
+}
+
+func (a *fakeVendorAPI) client() *http.Client {
+	return &http.Client{Transport: bearerRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		request := req.Method + " " + req.URL.String()
+		a.requests = append(a.requests, request)
+
+		response, ok := a.responses[request]
+		if !ok {
+			return nil, fmt.Errorf("unexpected request %s", request)
+		}
+
+		if req.Method == http.MethodPost {
+			if err := json.NewDecoder(req.Body).Decode(&a.loginBody); err != nil {
+				return nil, fmt.Errorf("decode login body: %w", err)
+			}
+		} else if actual := req.Header.Get("Authorization"); actual != a.authorization {
+			return nil, fmt.Errorf("unexpected authorization %q of %s", actual, request)
+		}
+
+		return &http.Response{
+			StatusCode: response.status,
+			Status:     http.StatusText(response.status),
+			Body:       io.NopCloser(strings.NewReader(response.body)),
+			Request:    req,
+		}, nil
+	})}
+}
