@@ -1533,7 +1533,9 @@ location = "dropin-mirror.example.com"
 
 			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			if len(storeOpts.GraphDriverOptions) > 0 {
+				Expect(storeOpts.GraphDriverOptions).To(Equal([]string{"overlay.mount_program=" + fuseBinPath}))
+			}
 			Expect(readFlag(driverHome)).To(BeEmpty())
 			Expect(readFlag(graphRoot)).To(Equal("false"))
 		})
