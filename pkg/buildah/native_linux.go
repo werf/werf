@@ -1694,6 +1694,27 @@ func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
 				return fs.SkipAll
 			}
 
+			xattrs, err := system.Llistxattr(path)
+			if isOverlayEntryGone(err) {
+				if entry.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if err != nil && !errors.Is(err, system.ENOTSUP) {
+				return fmt.Errorf("list xattrs of %q: %w", path, err)
+			}
+
+			for _, xattr := range xattrs {
+				switch {
+				case strings.HasPrefix(xattr, "user.fuseoverlayfs."), strings.HasPrefix(xattr, "user.containers."):
+					hasFuseOverlayfsTraces = true
+					return fs.SkipAll
+				case strings.HasPrefix(xattr, "trusted.overlay."), strings.HasPrefix(xattr, "user.overlay."):
+					hasNativeTraces = true
+				}
+			}
+
 			if !entry.IsDir() {
 				if entry.Type()&fs.ModeCharDevice == 0 {
 					return nil
@@ -1711,24 +1732,6 @@ func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
 				}
 
 				return nil
-			}
-
-			xattrs, err := system.Llistxattr(path)
-			if isOverlayEntryGone(err) {
-				return fs.SkipDir
-			}
-			if err != nil && !errors.Is(err, system.ENOTSUP) {
-				return fmt.Errorf("list xattrs of %q: %w", path, err)
-			}
-
-			for _, xattr := range xattrs {
-				switch {
-				case strings.HasPrefix(xattr, "user.fuseoverlayfs."), strings.HasPrefix(xattr, "user.containers."):
-					hasFuseOverlayfsTraces = true
-					return fs.SkipAll
-				case strings.HasPrefix(xattr, "trusted.overlay."), strings.HasPrefix(xattr, "user.overlay."):
-					hasNativeTraces = true
-				}
 			}
 
 			return nil

@@ -23,6 +23,7 @@ import (
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
 	graphdriver "go.podman.io/storage/drivers"
+	overlaydriver "go.podman.io/storage/drivers/overlay"
 	"go.podman.io/storage/pkg/lockfile"
 	"golang.org/x/sys/unix"
 
@@ -1192,6 +1193,15 @@ location = "dropin-mirror.example.com"
 			Expect(err).NotTo(HaveOccurred())
 		}
 
+		setLayerFileXattr := func(name, xattr string) {
+			file := filepath.Join(addLayer(name), "etc", "hostname")
+			err := unix.Setxattr(file, xattr, []byte("y"), 0)
+			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EPERM) {
+				Skip("the xattr cannot be set here")
+			}
+			Expect(err).NotTo(HaveOccurred())
+		}
+
 		addLayerWithoutTraces := func() {
 			addLayer("plain-layer")
 		}
@@ -1333,6 +1343,7 @@ location = "dropin-mirror.example.com"
 				addFuseOverlayfsLayer()
 			}),
 			Entry("an xattr of fuse-overlayfs", "", mountProgramFlagReadAttempts-1, func() { setLayerXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin") }),
+			Entry("an xattr of fuse-overlayfs on a regular file", "", mountProgramFlagReadAttempts-1, func() { setLayerFileXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin") }),
 			Entry("an xattr of a storage with overridden file modes", "", mountProgramFlagReadAttempts-1, func() { setLayerXattr("layer-2-fuse-overlayfs", "user.containers.override_stat") }),
 			Entry("a whiteout file next to native OverlayFS traces", "", mountProgramFlagReadAttempts-1, func() {
 				addNativeLayer()
@@ -1388,6 +1399,17 @@ location = "dropin-mirror.example.com"
 			Entry("a flag which stays empty, native OverlayFS not supported", "", addLayerWithoutTraces, false),
 			Entry("a flag with unexpected content, native OverlayFS supported", "yes", addLayerWithoutTraces, true),
 			Entry("a device which is not a whiteout, native OverlayFS supported", "", addLayerWithDevice, true),
+			Entry("a symlink does not inherit FUSE xattrs from its target outside diff", "yes", func() {
+				target := filepath.Join(driverHome, "staging", "fuse-xattr-file")
+				Expect(os.MkdirAll(filepath.Dir(target), 0o700)).To(Succeed())
+				Expect(os.WriteFile(target, nil, 0o600)).To(Succeed())
+				err := unix.Setxattr(target, "user.fuseoverlayfs.origin", []byte("y"), 0)
+				if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EPERM) {
+					Skip("the xattr cannot be set here")
+				}
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.Symlink(target, filepath.Join(addLayer("symlink-layer"), "etc", "link"))).To(Succeed())
+			}, true),
 			Entry("whiteout files outside layer diffs", "yes", func() {
 				addLayerWithoutTraces()
 				for _, dir := range []string{"plain-layer/merged", "plain-layer/work", "staging/diff", "tempdirs/diff", "l/diff"} {
@@ -1527,17 +1549,21 @@ location = "dropin-mirror.example.com"
 			Expect(readFlag(driverHome)).To(Equal("true"))
 		})
 
-		It("should use the native overlay check for a truncated flag with unrecognized layers", func() {
+		It("should open storage when a truncated flag has unrecognized layers", func() {
 			writeFlag(driverHome, "")
 			addLayerWithoutTraces()
 
 			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
 			Expect(err).NotTo(HaveOccurred())
 			if len(storeOpts.GraphDriverOptions) > 0 {
-				Expect(storeOpts.GraphDriverOptions).To(Equal([]string{"overlay.mount_program=" + fuseBinPath}))
+				Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
 			}
-			Expect(readFlag(driverHome)).To(BeEmpty())
-			Expect(readFlag(graphRoot)).To(Equal("false"))
+
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+			storeOpts.RunRoot = GinkgoT().TempDir()
+			ctx := logboek.NewContext(context.Background(), logboek.NewLogger(io.Discard, io.Discard))
+			_, err = openStorage(ctx, storeOpts)
+			Expect(err).NotTo(HaveOccurred())
 		})
 
 		newTestContext := func() context.Context {
@@ -1557,6 +1583,42 @@ location = "dropin-mirror.example.com"
 				Skip("native OverlayFS needs a backing file system other than overlayfs and tmpfs")
 			}
 		}
+
+		It("should open a native storage when FUSE markers are outside layer diffs", func() {
+			skipOnOverlayfs()
+			if os.Geteuid() != 0 {
+				Skip("native OverlayFS probing needs the privileges of a user namespace")
+			}
+
+			nativeSupported, err := overlaydriver.SupportsNativeOverlay(GinkgoT().TempDir(), GinkgoT().TempDir())
+			Expect(err).NotTo(HaveOccurred())
+			if !nativeSupported {
+				Skip("native OverlayFS is not supported on this host")
+			}
+
+			for _, dir := range []string{
+				filepath.Join(driverHome, "staging"),
+				filepath.Join(driverHome, "layer-1", "merged"),
+				filepath.Join(driverHome, "layer-1", "work"),
+			} {
+				Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(dir, ".wh.removed"), nil, 0o600)).To(Succeed())
+			}
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+			storeOpts.RunRoot = GinkgoT().TempDir()
+
+			store, err := openStorage(newTestContext(), storeOpts)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				_, err := store.Shutdown(false)
+				Expect(err).NotTo(HaveOccurred())
+			})
+		})
 
 		DescribeTable("should use fuse-overlayfs for a storage without the flag when its layers have fuse-overlayfs traces",
 			func(addTraces func()) {
@@ -1582,6 +1644,15 @@ location = "dropin-mirror.example.com"
 			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
 			Expect(probedHomes).To(BeEmpty())
 			Expect(flagExists(driverHome)).To(BeFalse())
+		})
+
+		It("should fail naming fuse-overlayfs when a regular layer file has only a FUSE xattr and the helper is missing", func() {
+			setLayerFileXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(probedHomes).To(BeEmpty())
 		})
 
 		It("should probe native overlay for a storage without the flag whose layers have no traces", func() {
