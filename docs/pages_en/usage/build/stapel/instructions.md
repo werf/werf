@@ -398,11 +398,6 @@ The _install_, _beforeSetup_, and _setup_ user stages also depend on changes in 
 
 > During the process of building an image, the source code is updated **only at one of the stages**; all subsequent stages are based on this stage and thus use the actualized files. The source files contained in the Git repository are added during the first build at the _gitArchive_ stage. All subsequent builds update the source files at _gitCache_, _gitLatestPatch_ stages, or at one of the following user stages: _install_, _beforeSetup_, _setup_.
 
-<br />
-<br />
-This stage is depicted as of the _Calculation digest phase_
-![git files actualized on specific stage]({{ "images/build/git_mapping_updated_on_stage.png" | true_relative_url }})
-
 The `git.stageDependencies` parameter specifies exactly which file changes trigger a rebuild of the user stages. It has the following syntax:
 
 ```yaml

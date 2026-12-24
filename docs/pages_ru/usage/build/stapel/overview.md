@@ -23,16 +23,16 @@ permalink: usage/build/stapel/overview.html
 
 _Конвейер стадий_ — набор условий и правил выполнения стадий, подразумевающий также четко определенный порядок выполнения стадий.
 
-<a class="google-drawings" href="{{ "images/reference/stages_and_images2.png" | true_relative_url }}" data-featherlight="image">
-<img src="{{ "images/reference/stages_and_images2_preview.png" | true_relative_url }}" >
+<a class="google-drawings" href="{{ "images/reference/stages_and_images2.svg" | true_relative_url }}" data-featherlight="image">
+<img src="{{ "images/reference/stages_and_images2.svg" | true_relative_url }}" >
 </a>
 
 Для каждой _стадии_ werf подсчитывает уникальный сборочный идентификатор — дайджест стадии.
 
 В случае отсутствия у стадии зависимостей она пропускается, и, соответственно, _конвейер стадий_ уменьшается на одну стадию.
 
-<a class="google-drawings" href="{{ "images/reference/stages_and_images4.png" | true_relative_url }}" data-featherlight="image">
-<img src="{{ "images/reference/stages_and_images4_preview.png" | true_relative_url }}">
+<a class="google-drawings" href="{{ "images/reference/stages_and_images4.svg" | true_relative_url }}" data-featherlight="image">
+<img src="{{ "images/reference/stages_and_images4.svg" | true_relative_url }}">
 </a>
 
 _Зависимости стадии_ — это данные, которые напрямую связаны и влияют на дайджест стадии. К зависимостям стадии относятся:

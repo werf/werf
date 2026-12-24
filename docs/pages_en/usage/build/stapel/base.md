@@ -80,6 +80,6 @@ To build a stage, werf runs a container with the `CMD` and `ENTRYPOINT` serv
 - `[]` for `CMD`;
 - `[""]` for `ENTRYPOINT`.
 
-On top of that, werf resets (using special empty values) `ENTRYPOINT` of the base image if the `CMD` parameter is specified in the configuration (`docker.CMD`).
+On top of that, werf resets `CMD` of the base image if `imageSpec.config.entrypoint` is specified without `imageSpec.config.cmd` (see [Working with CMD and ENTRYPOINT]({{ "usage/build/images.html#working-with-cmd-and-entrypoint" | true_relative_url }})).
 
 Otherwise, the behavior of werf is similar to that of [Docker](https://docs.docker.com/engine/reference/builder/#understand-how-cmd-and-entrypoint-interact).

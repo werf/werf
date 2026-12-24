@@ -502,6 +502,6 @@ replace (
 	github.com/docker/buildx => github.com/werf/3p-buildx v0.0.0-20261220184159-ab404ae4916e
 	github.com/mattn/go-sqlite3 => github.com/mattn/go-sqlite3 v1.14.22 // v2.0.1+incompatible is a mistagged 2019 release bundling SQLite 3.30.1; the image blob-info cache needs sqlite_schema (SQLite >= 3.33)
 	github.com/spf13/cobra => github.com/werf/3p-cobra v0.0.0-20260403075225-552c82797324 // adds EnableErrorOnUnknownSubcommand, not yet in upstream
-	// Remove the fork once a release includes https://github.com/podman-container-tools/container-libs/pull/1478 and the overlay detection race fix (werf/3p-container-libs@204b1b85b, not yet submitted upstream).
-	go.podman.io/storage => github.com/werf/3p-container-libs/storage v1.63.1-0.20261224102800-a72080e3b047
+	// Remove the fork once a release includes https://github.com/podman-container-tools/container-libs/pull/1478, the overlay detection race fix and the graph driver reload race fix (werf/3p-container-libs@204b1b85b and @3df011524, not yet submitted upstream).
+	go.podman.io/storage => github.com/werf/3p-container-libs/storage v1.63.1-0.20261224123208-894bcd532a4c
 )

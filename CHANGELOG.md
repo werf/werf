@@ -1,5 +1,33 @@
 # Changelog
 
+## [3.17.1](https://github.com/werf/werf/compare/v3.17.0...v3.17.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **build, buildah:** apply the RUN --mount mode as written ([#8322](https://github.com/werf/werf/issues/8322)) ([e3c6f44](https://github.com/werf/werf/commit/e3c6f44695439bcdfd5956ee5bc4b6a669eadd8e))
+* **build, buildah:** stop leaving a container after scratch stages ([#8327](https://github.com/werf/werf/issues/8327)) ([b2b7a51](https://github.com/werf/werf/commit/b2b7a51b2e23a3262917567a62f6458752af2852))
+* **build, buildah:** stop parallel builds failing on a missing layer dir ([#8315](https://github.com/werf/werf/issues/8315)) ([820eb5f](https://github.com/werf/werf/commit/820eb5fac79662646a0e809d4f2bf14b07fc4d12))
+* **build, buildah:** stop pulls failing with layer not known ([#8331](https://github.com/werf/werf/issues/8331)) ([a65f1de](https://github.com/werf/werf/commit/a65f1de3ce7faa6f767d78379fa577c3c2a3fcf8))
+* **build:** keep all platforms of images in stages copy ([#8338](https://github.com/werf/werf/issues/8338)) ([8a1bb2d](https://github.com/werf/werf/commit/8a1bb2d7ab7711bb8b9db8c2e45cd5f2b5ba0bdd))
+* **build:** keep the ssh key passphrase out of the missing key error ([#8318](https://github.com/werf/werf/issues/8318)) ([a4c6001](https://github.com/werf/werf/commit/a4c6001fc65b055d916f098e1a46b1502e09f254))
+* **build:** read base images from registry mirrors with a path ([#8326](https://github.com/werf/werf/issues/8326)) ([a6cc85e](https://github.com/werf/werf/commit/a6cc85e2c508127bed62633266c1f63dd39506e1))
+* **build:** reuse a stage when an unrelated one is rejected ([#8328](https://github.com/werf/werf/issues/8328)) ([b38d329](https://github.com/werf/werf/commit/b38d329a0e97e5a9af0882f95d2710da4813e145))
+* **build:** stop the synchronization server on SIGTERM ([#8311](https://github.com/werf/werf/issues/8311)) ([5ccd12c](https://github.com/werf/werf/commit/5ccd12c7c6deaacbfd3477993286196294f4b19a))
+* **ci-env:** set variables in scripts generated for cmd.exe ([#8319](https://github.com/werf/werf/issues/8319)) ([1304a2e](https://github.com/werf/werf/commit/1304a2edea60bfbf104612122b300351087840ca))
+* **ci-env:** stop leaving stale variables in the output file ([#8320](https://github.com/werf/werf/issues/8320)) ([065e55c](https://github.com/werf/werf/commit/065e55c08b72384652837f85b5a356f0a3593fc1))
+* **cleanup:** keep images when the kube config is broken in a cluster ([#8314](https://github.com/werf/werf/issues/8314)) ([4668ad0](https://github.com/werf/werf/commit/4668ad046bac614f30b06df745fe18b5f61f8f7c))
+* **cleanup:** keep running images deployed by digest or custom tag ([#8325](https://github.com/werf/werf/issues/8325)) ([1c6b494](https://github.com/werf/werf/commit/1c6b494ad85c1177236fc89b7f97e9c4b6bdd90e))
+* **cleanup:** report a ghcr.io repo without a package instead of panic ([#8309](https://github.com/werf/werf/issues/8309)) ([076f153](https://github.com/werf/werf/commit/076f15341cb09addef87a0af87fb9a86ae06dd7d))
+* **cleanup:** report why the kube config cannot be used ([#8310](https://github.com/werf/werf/issues/8310)) ([fb512fc](https://github.com/werf/werf/commit/fb512fced6c1a324a92e5e71483807d6139d4a36))
+* **deploy, values:** keep registry credentials out of the debug log ([#8316](https://github.com/werf/werf/issues/8316)) ([1bcf7b4](https://github.com/werf/werf/commit/1bcf7b47e286366cae95163be10ad6e13fb1b03c))
+* **giterminism:** make .Files.Exists and .Files.IsDir see included files ([#8321](https://github.com/werf/werf/issues/8321)) ([e381761](https://github.com/werf/werf/commit/e38176133edcfd624bd296986bce2e543e00c742))
+* **giterminism:** read files from submodules nested in submodules ([#8330](https://github.com/werf/werf/issues/8330)) ([7f16475](https://github.com/werf/werf/commit/7f1647549e094bf61c0d6eddc3d3c8481ee1b0fc))
+* **giterminism:** stop printing the password of a broken includes config ([#8329](https://github.com/werf/werf/issues/8329)) ([a53d4fb](https://github.com/werf/werf/commit/a53d4fb272ad46e1a511292ffccf77f70fef667a))
+* **kube-run:** keep --follow working without access to namespaces ([#8342](https://github.com/werf/werf/issues/8342)) ([f707796](https://github.com/werf/werf/commit/f707796ce226db0f014ef6a71c5efe3b94d6a6fc))
+* **kube-run:** keep registry credentials out of the pull secret error ([#8317](https://github.com/werf/werf/issues/8317)) ([b89d23b](https://github.com/werf/werf/commit/b89d23b81c4e63014ca1bb9d2c9a4efdf67fa304))
+* **kube-run:** run the image of the new commit with --follow ([#8340](https://github.com/werf/werf/issues/8340)) ([74fa37b](https://github.com/werf/werf/commit/74fa37b171dbd8f9e6783181ba055e51fc08083f))
+
 ## [3.17.0](https://github.com/werf/werf/compare/v3.16.0...v3.17.0) (2026-12-22)
 
 
