@@ -168,6 +168,7 @@ werf includes get-file .helm/charts/backend/templates/deployment.yaml
 
 Пример вывода:
 
+{% raw %}
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
@@ -197,6 +198,7 @@ spec:
               cpu: {{ $.Values.limits.cpu }}
               memory: {{ $.Values.limits.memory }}
 ```
+{% endraw %}
 
 ### Использование локальных репозиториев
 

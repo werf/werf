@@ -410,10 +410,6 @@ echo "Commands on the Before Install stage for 36e907f8b6a639bd99b4ea812dae7a290
 
 > Во время процесса сборки исходный код обновляется **только в рамках одной стадии**, последующие стадии, зависящие последовательно друг от друга, будут использовать также обновленную версию файлов.
 > Первая сборка добавляет файлы из Git-репозитория на стадии _gitArchive_. Все последующие сборки обновляют файлы на стадии _gitCache_, _gitLatestPatch_ или на одной из следующих пользовательских стадий: _install_, _beforeSetup_, _setup_.
-<br />
-<br />
-Пример этого этапа (фаза подсчета дайджестов, _calculating digests_):
-![git files actualized on specific stage]({{ "images/build/git_mapping_updated_on_stage.png" | true_relative_url }})
 
 Параметр `git.stageDependencies` задаёт, изменения каких файлов приводят к пересборке пользовательских стадий. Синтаксис:
 
