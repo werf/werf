@@ -155,6 +155,15 @@ var _ = ginkgo.Describe("Git history-based policy", func() {
 		ginkgo.Entry("last tag by the date of an annotated tag, not of its commit", tagKeepPolicy(".*", 1), []string{"first"}),
 	)
 
+	ginkgo.It("keeps the last two images of the main branch by default", func(ctx ginkgo.SpecContext) {
+		runGit(ctx, 4, "update-ref", "refs/remotes/origin/main", commits["third"])
+
+		gomega.Expect(cleanup.run(ctx)).To(gomega.Succeed())
+
+		gomega.Expect(keptStages()).To(gomega.ConsistOf("second", "third"))
+		gomega.Expect(storageManager.deletedStages).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("removes the metadata that refers to a missing stage, commit or image", func(ctx ginkgo.SpecContext) {
 		runGit(ctx, 10, "tag", "release", commits["first"])
 		const (
