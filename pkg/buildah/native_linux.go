@@ -48,8 +48,11 @@ import (
 	"go.podman.io/storage"
 	graphdriver "go.podman.io/storage/drivers"
 	"go.podman.io/storage/drivers/overlay"
+	"go.podman.io/storage/pkg/archive"
 	"go.podman.io/storage/pkg/homedir"
+	"go.podman.io/storage/pkg/lockfile"
 	"go.podman.io/storage/pkg/reexec"
+	"go.podman.io/storage/pkg/system"
 	"go.podman.io/storage/pkg/unshare"
 	"golang.org/x/sys/unix"
 
@@ -74,6 +77,18 @@ const (
 	overlayCheckFailureFileName = "overlay-false"
 	// The driver reads this file first: next to it a cached failure has no effect.
 	overlayCheckSuccessFileName = "overlay-true"
+
+	mountProgramFlagReadAttempts = 5
+	mountProgramFlagRereadDelay  = 10 * time.Millisecond
+)
+
+type overlayStorageMode string
+
+const (
+	overlayStorageModeFuseOverlayfs overlayStorageMode = "fuse-overlayfs"
+	overlayStorageModeNative        overlayStorageMode = "native"
+	overlayStorageModeNoLayers      overlayStorageMode = "no-layers"
+	overlayStorageModeUnknown       overlayStorageMode = "unknown"
 )
 
 var DefaultShell = []string{"/bin/sh", "-c"}
@@ -1414,6 +1429,16 @@ func formatPathWithDockerArchiveTransport(fileName string) string {
 }
 
 func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.StoreOptions, error) {
+	return newNativeStoreOptions(rootlessUID, driver, overlay.SupportsNativeOverlay, time.Sleep, lockGraphRoot)
+}
+
+func newNativeStoreOptions(
+	rootlessUID int,
+	driver StorageDriver,
+	supportsNativeOverlay func(home, runhome string) (bool, error),
+	waitBeforeFlagReread func(time.Duration),
+	lockStorage func(graphRoot string) (func(), error),
+) (*thirdparty.StoreOptions, error) {
 	var (
 		runRoot string
 		err     error
@@ -1444,9 +1469,18 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 
 	var graphDriverOptions []string
 	if driver == StorageDriverOverlay {
-		supportsNative, err := overlay.SupportsNativeOverlay(graphRoot, runRoot)
+		// The driver flag decides first: the graph root flag may say native while the driver still runs fuse-overlayfs.
+		usesMountProgram, err := overlayStorageUsesMountProgram(graphRoot, waitBeforeFlagReread, lockStorage)
 		if err != nil {
-			return nil, fmt.Errorf("unable to check native overlayfs support: %w", err)
+			return nil, fmt.Errorf("check overlay storage for fuse-overlayfs usage: %w", err)
+		}
+
+		supportsNative := false
+		if !usesMountProgram {
+			supportsNative, err = supportsNativeOverlay(graphRoot, runRoot)
+			if err != nil {
+				return nil, fmt.Errorf("unable to check native overlayfs support: %w", err)
+			}
 		}
 
 		if !supportsNative {
@@ -1518,6 +1552,210 @@ func hasMountProgramFlag(dirs ...string) (bool, error) {
 	}
 
 	return false, nil
+}
+
+func overlayStorageUsesMountProgram(
+	graphRoot string,
+	waitBeforeFlagReread func(time.Duration),
+	lockStorage func(graphRoot string) (func(), error),
+) (bool, error) {
+	driverHome := overlayDriverHome(graphRoot)
+	flagPath := filepath.Join(driverHome, mountProgramFlagFileName)
+
+	flag, exists, err := readSettledMountProgramFlag(flagPath, waitBeforeFlagReread)
+	if err != nil {
+		return false, err
+	}
+
+	if usesMountProgram, decided := flagDecision(flag, exists); decided {
+		return usesMountProgram, nil
+	}
+
+	// Without a driver directory there is no storage yet: the first run probes native OverlayFS.
+	if _, err := os.Lstat(driverHome); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat overlay driver directory: %w", err)
+	}
+
+	unlock, err := lockStorage(graphRoot)
+	if err != nil {
+		return false, fmt.Errorf("lock storage to check mount program flag %q: %w", flagPath, err)
+	}
+	defer unlock()
+
+	// The flag changes only under this lock: another process may have set it since the reads above.
+	flag, exists, err = readMountProgramFlag(flagPath)
+	if err != nil {
+		return false, err
+	}
+	if usesMountProgram, decided := flagDecision(flag, exists); decided {
+		return usesMountProgram, nil
+	}
+
+	mode, err := detectOverlayStorageMode(driverHome)
+	if err != nil {
+		return false, fmt.Errorf("scan storage with mount program flag %q: %w", flagPath, err)
+	}
+
+	switch mode {
+	case overlayStorageModeFuseOverlayfs:
+		return true, nil
+	case overlayStorageModeNative:
+		return false, nil
+	default:
+		return false, nil
+	}
+}
+
+// Decides by the flag alone; a missing or damaged flag is left to the layers.
+func flagDecision(flag string, exists bool) (bool, bool) {
+	switch {
+	case flag == "true":
+		return true, true
+	case exists && flag == "false":
+		return false, true
+	}
+
+	return false, false
+}
+
+func readMountProgramFlag(path string) (string, bool, error) {
+	content, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read mount program flag %q: %w", path, err)
+	}
+
+	return strings.TrimSpace(string(content)), true, nil
+}
+
+// The driver rewrites the flag in place, so an empty read is usually transient.
+func readSettledMountProgramFlag(flagPath string, waitBeforeFlagReread func(time.Duration)) (string, bool, error) {
+	flag, exists, err := readMountProgramFlag(flagPath)
+	for attempt := 1; err == nil && exists && flag == "" && attempt < mountProgramFlagReadAttempts; attempt++ {
+		waitBeforeFlagReread(mountProgramFlagRereadDelay)
+		flag, exists, err = readMountProgramFlag(flagPath)
+	}
+
+	return flag, exists, err
+}
+
+// The storage library initializes the overlay driver, and so rewrites its flag, only under this lock.
+func lockGraphRoot(graphRoot string) (func(), error) {
+	lock, err := lockfile.GetLockFile(filepath.Join(graphRoot, "storage.lock"))
+	if err != nil {
+		return nil, fmt.Errorf("get lock file: %w", err)
+	}
+
+	lock.Lock()
+
+	return lock.Unlock, nil
+}
+
+func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
+	layers, err := os.ReadDir(driverHome)
+	if err != nil {
+		return "", err
+	}
+
+	var hasLayers, hasNativeTraces, hasFuseOverlayfsTraces bool
+
+	for _, layer := range layers {
+		if !layer.IsDir() {
+			continue
+		}
+		switch layer.Name() {
+		case "l", "staging", "tempdirs":
+			continue
+		}
+
+		diff := filepath.Join(driverHome, layer.Name(), "diff")
+		err := filepath.WalkDir(diff, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				if isOverlayEntryGone(err) {
+					return nil
+				}
+				return err
+			}
+
+			if path == diff {
+				if !entry.IsDir() {
+					return nil
+				}
+				hasLayers = true
+			}
+
+			if strings.HasPrefix(entry.Name(), archive.WhiteoutPrefix) {
+				hasFuseOverlayfsTraces = true
+				return fs.SkipAll
+			}
+
+			xattrs, err := system.Llistxattr(path)
+			if isOverlayEntryGone(err) {
+				if entry.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if err != nil && !errors.Is(err, system.ENOTSUP) {
+				return fmt.Errorf("list xattrs of %q: %w", path, err)
+			}
+
+			for _, xattr := range xattrs {
+				switch {
+				case strings.HasPrefix(xattr, "user.fuseoverlayfs."), strings.HasPrefix(xattr, "user.containers."):
+					hasFuseOverlayfsTraces = true
+					return fs.SkipAll
+				case strings.HasPrefix(xattr, "trusted.overlay."), strings.HasPrefix(xattr, "user.overlay."):
+					hasNativeTraces = true
+				}
+			}
+
+			if !entry.IsDir() {
+				if entry.Type()&fs.ModeCharDevice == 0 {
+					return nil
+				}
+
+				var stat unix.Stat_t
+				if err := unix.Lstat(path, &stat); err != nil {
+					if isOverlayEntryGone(err) {
+						return nil
+					}
+					return fmt.Errorf("stat %q: %w", path, err)
+				}
+				if stat.Mode&unix.S_IFMT == unix.S_IFCHR && stat.Rdev == 0 {
+					hasNativeTraces = true
+				}
+
+				return nil
+			}
+
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		if hasFuseOverlayfsTraces {
+			return overlayStorageModeFuseOverlayfs, nil
+		}
+	}
+
+	switch {
+	case hasNativeTraces:
+		return overlayStorageModeNative, nil
+	case !hasLayers:
+		return overlayStorageModeNoLayers, nil
+	default:
+		return overlayStorageModeUnknown, nil
+	}
+}
+
+func isOverlayEntryGone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR)
 }
 
 func warnAboutFuseOverlayfs(ctx context.Context, graphRoot, runRoot string, mountProgramRemembered bool) {

@@ -15,7 +15,7 @@ func TestGiterminismConfig(t *testing.T) {
 
 var _ = Describe("goTemplateRendering.IsEnvNameAccepted", func() {
 	DescribeTable("handles literal, slash-delimited regex, and single-slash patterns without panicking",
-		func(yamlData, envName string, wantAccepted bool, wantErr bool) {
+		func(yamlData, envName string, wantAccepted, wantErr bool) {
 			cfg, err := NewConfig(context.Background(), fakeFileReader{
 				exist: true,
 				data:  []byte(yamlData),

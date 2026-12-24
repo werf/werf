@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	. "github.com/onsi/ginkgo/v2"
@@ -22,6 +23,8 @@ import (
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
 	graphdriver "go.podman.io/storage/drivers"
+	overlaydriver "go.podman.io/storage/drivers/overlay"
+	"go.podman.io/storage/pkg/lockfile"
 	"golang.org/x/sys/unix"
 
 	"github.com/werf/common-go/pkg/util"
@@ -1136,6 +1139,640 @@ location = "dropin-mirror.example.com"
 
 				Expect(output.String()).To(BeEmpty())
 			})
+		})
+	})
+
+	Describe("NewNativeStoreOptions", func() {
+		var (
+			graphRoot       string
+			driverHome      string
+			fuseBinPath     string
+			probedHomes     []string
+			nativeSupported bool
+			rereadWaits     int
+			lockedRoots     []string
+			probe           func(string, string) (bool, error)
+			wait            func(time.Duration)
+			lock            func(string) (func(), error)
+		)
+
+		writeFlag := func(dir, value string) {
+			Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, ".has-mount-program"), []byte(value), 0o600)).To(Succeed())
+		}
+
+		readFlag := func(dir string) string {
+			flag, err := os.ReadFile(filepath.Join(dir, ".has-mount-program"))
+			Expect(err).NotTo(HaveOccurred())
+			return string(flag)
+		}
+
+		openOverlay := func() (*thirdparty.StoreOptions, error) {
+			return newNativeStoreOptions(1000, StorageDriverOverlay, probe, wait, lock)
+		}
+
+		expectStorageUnlocked := func() {
+			storageLock, err := lockfile.GetLockFile(filepath.Join(graphRoot, "storage.lock"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storageLock.TryLock()).To(Succeed())
+			storageLock.Unlock()
+		}
+
+		addLayer := func(name string) string {
+			diff := filepath.Join(driverHome, name, "diff")
+			Expect(os.MkdirAll(filepath.Join(diff, "etc"), 0o700)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(diff, "etc", "hostname"), []byte("layer"), 0o600)).To(Succeed())
+			return diff
+		}
+
+		setLayerXattr := func(name, xattr string) {
+			err := unix.Setxattr(filepath.Join(addLayer(name), "etc"), xattr, []byte("y"), 0)
+			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EPERM) {
+				Skip("the xattr cannot be set here")
+			}
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		setLayerFileXattr := func(name, xattr string) {
+			file := filepath.Join(addLayer(name), "etc", "hostname")
+			err := unix.Setxattr(file, xattr, []byte("y"), 0)
+			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EPERM) {
+				Skip("the xattr cannot be set here")
+			}
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		addLayerWithoutTraces := func() {
+			addLayer("plain-layer")
+		}
+
+		addLayerWithDevice := func() {
+			err := unix.Mknod(filepath.Join(addLayer("device-layer"), "etc", "null"), unix.S_IFCHR, int(unix.Mkdev(1, 3)))
+			if errors.Is(err, unix.EPERM) {
+				Skip("creating a device needs privileges")
+			}
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		addFuseOverlayfsLayer := func() {
+			Expect(os.WriteFile(filepath.Join(addLayer("layer-2-fuse-overlayfs"), "etc", ".wh.removed"), nil, 0o600)).To(Succeed())
+		}
+
+		addNativeLayer := func() {
+			err := unix.Mknod(filepath.Join(addLayer("layer-1-native"), "etc", "removed"), unix.S_IFCHR, 0)
+			if errors.Is(err, unix.EPERM) {
+				Skip("the temp dir does not allow creating a whiteout device")
+			}
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		BeforeEach(func() {
+			dataHome := GinkgoT().TempDir()
+			GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
+			GinkgoT().Setenv("XDG_RUNTIME_DIR", GinkgoT().TempDir())
+			graphRoot = filepath.Join(dataHome, "containers", "storage")
+			driverHome = filepath.Join(graphRoot, "overlay")
+
+			fuseOverlayfsDir := GinkgoT().TempDir()
+			fuseBinPath = filepath.Join(fuseOverlayfsDir, "fuse-overlayfs")
+			// A script would not be found as an executable when the temp dir is mounted noexec.
+			Expect(os.Symlink("/bin/sh", fuseBinPath)).To(Succeed())
+			GinkgoT().Setenv("PATH", filepath.Dir(fuseBinPath))
+
+			probedHomes, nativeSupported, rereadWaits, lockedRoots = nil, true, 0, nil
+			probe = func(home, _ string) (bool, error) {
+				probedHomes = append(probedHomes, home)
+				return nativeSupported, nil
+			}
+			wait = func(time.Duration) { rereadWaits++ }
+			lock = func(root string) (func(), error) {
+				lockedRoots = append(lockedRoots, root)
+				return lockGraphRoot(root)
+			}
+		})
+
+		It("should use native overlay on the first run, when there is no storage and no flag yet", func() {
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphRoot).To(Equal(graphRoot))
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+			Expect(rereadWaits).To(BeZero())
+			Expect(lockedRoots).To(BeEmpty())
+			Expect(graphRoot).NotTo(BeADirectory())
+		})
+
+		It("should use native overlay when both flags are false and the probe succeeds", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "false")
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+			Expect(lockedRoots).To(BeEmpty())
+		})
+
+		It("should use fuse-overlayfs when the driver flag is false and the native probe fails", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "false")
+			nativeSupported = false
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+		})
+
+		It("should use fuse-overlayfs when only the driver flag is true", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "true")
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(probedHomes).To(BeEmpty())
+			Expect(lockedRoots).To(BeEmpty())
+		})
+
+		It("should fail naming fuse-overlayfs when only the driver flag is true and the binary is missing", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "true")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(probedHomes).To(BeEmpty())
+		})
+
+		It("should use fuse-overlayfs when the driver flag becomes true after an empty read", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+			wait = func(time.Duration) {
+				rereadWaits++
+				writeFlag(driverHome, "true")
+			}
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(rereadWaits).To(Equal(1))
+			Expect(probedHomes).To(BeEmpty())
+			Expect(lockedRoots).To(BeEmpty())
+		})
+
+		DescribeTable("should use fuse-overlayfs without the native check when the layers of a storage with a damaged driver flag have fuse-overlayfs traces",
+			func(flag string, expectedWaits int, addLayers func()) {
+				writeFlag(graphRoot, "false")
+				writeFlag(driverHome, flag)
+				addLayers()
+
+				storeOpts, err := openOverlay()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+				Expect(rereadWaits).To(Equal(expectedWaits))
+				Expect(probedHomes).To(BeEmpty())
+				Expect(lockedRoots).To(Equal([]string{graphRoot}))
+				// The flag is left to the driver, which rewrites it under the lock of the storage.
+				Expect(readFlag(driverHome)).To(Equal(flag))
+			},
+			Entry("a flag which stays empty, a whiteout file", "", mountProgramFlagReadAttempts-1, addFuseOverlayfsLayer),
+			Entry("a flag with unexpected content, a whiteout file", "yes", 0, addFuseOverlayfsLayer),
+			Entry("a layer directory without a diff beside a layer with a whiteout file", "yes", 0, func() {
+				Expect(os.MkdirAll(filepath.Join(driverHome, "layer-1-incomplete"), 0o700)).To(Succeed())
+				addFuseOverlayfsLayer()
+			}),
+			Entry("an xattr of fuse-overlayfs", "", mountProgramFlagReadAttempts-1, func() { setLayerXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin") }),
+			Entry("an xattr of fuse-overlayfs on a regular file", "", mountProgramFlagReadAttempts-1, func() { setLayerFileXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin") }),
+			Entry("an xattr of a storage with overridden file modes", "", mountProgramFlagReadAttempts-1, func() { setLayerXattr("layer-2-fuse-overlayfs", "user.containers.override_stat") }),
+			Entry("a whiteout file next to native OverlayFS traces", "", mountProgramFlagReadAttempts-1, func() {
+				addNativeLayer()
+				addFuseOverlayfsLayer()
+			}),
+		)
+
+		DescribeTable("should leave the choice to the native check when the layers of a storage with a damaged driver flag are native or absent",
+			func(flag string, expectedWaits int, addLayers func(), nativeOverlaySupported bool) {
+				writeFlag(graphRoot, "false")
+				writeFlag(driverHome, flag)
+				addLayers()
+				nativeSupported = nativeOverlaySupported
+
+				storeOpts, err := openOverlay()
+				Expect(err).NotTo(HaveOccurred())
+				if nativeOverlaySupported {
+					Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+				} else {
+					Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+				}
+				Expect(rereadWaits).To(Equal(expectedWaits))
+				Expect(probedHomes).To(Equal([]string{graphRoot}))
+				Expect(lockedRoots).To(Equal([]string{graphRoot}))
+				Expect(readFlag(driverHome)).To(Equal(flag))
+			},
+			Entry("a whiteout device, native OverlayFS supported", "", mountProgramFlagReadAttempts-1, addNativeLayer, true),
+			Entry("a whiteout device, native OverlayFS not supported", "", mountProgramFlagReadAttempts-1, addNativeLayer, false),
+			Entry("an xattr of native OverlayFS, native OverlayFS supported", "yes", 0, func() { setLayerXattr("layer-1-native", "user.overlay.opaque") }, true),
+			Entry("an xattr of native OverlayFS set by root, native OverlayFS supported", "yes", 0, func() { setLayerXattr("layer-1-native", "trusted.overlay.opaque") }, true),
+		)
+
+		DescribeTable("should use the native overlay check when the layers do not identify the storage mode",
+			func(flag string, addLayers func(), nativeOverlaySupported bool) {
+				writeFlag(graphRoot, "false")
+				writeFlag(driverHome, flag)
+				addLayers()
+				nativeSupported = nativeOverlaySupported
+
+				storeOpts, err := openOverlay()
+				Expect(err).NotTo(HaveOccurred())
+				if nativeOverlaySupported {
+					Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+				} else {
+					Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+				}
+				Expect(probedHomes).To(Equal([]string{graphRoot}))
+				Expect(lockedRoots).To(Equal([]string{graphRoot}))
+				Expect(readFlag(driverHome)).To(Equal(flag))
+				Expect(readFlag(graphRoot)).To(Equal("false"))
+			},
+			Entry("a flag which stays empty, native OverlayFS supported", "", addLayerWithoutTraces, true),
+			Entry("a flag which stays empty, native OverlayFS not supported", "", addLayerWithoutTraces, false),
+			Entry("a flag with unexpected content, native OverlayFS supported", "yes", addLayerWithoutTraces, true),
+			Entry("a device which is not a whiteout, native OverlayFS supported", "", addLayerWithDevice, true),
+			Entry("a symlink does not inherit FUSE xattrs from its target outside diff", "yes", func() {
+				target := filepath.Join(driverHome, "staging", "fuse-xattr-file")
+				Expect(os.MkdirAll(filepath.Dir(target), 0o700)).To(Succeed())
+				Expect(os.WriteFile(target, nil, 0o600)).To(Succeed())
+				err := unix.Setxattr(target, "user.fuseoverlayfs.origin", []byte("y"), 0)
+				if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EPERM) {
+					Skip("the xattr cannot be set here")
+				}
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.Symlink(target, filepath.Join(addLayer("symlink-layer"), "etc", "link"))).To(Succeed())
+			}, true),
+			Entry("whiteout files outside layer diffs", "yes", func() {
+				addLayerWithoutTraces()
+				for _, dir := range []string{"plain-layer/merged", "plain-layer/work", "staging/diff", "tempdirs/diff", "l/diff"} {
+					outsideDiff := filepath.Join(driverHome, dir)
+					Expect(os.MkdirAll(outsideDiff, 0o700)).To(Succeed())
+					Expect(os.WriteFile(filepath.Join(outsideDiff, ".wh.removed"), nil, 0o600)).To(Succeed())
+				}
+			}, true),
+		)
+
+		DescribeTable("should use the native overlay check for a storage without layers and with a damaged flag",
+			func(flag string, nativeOverlaySupported bool) {
+				writeFlag(graphRoot, "false")
+				writeFlag(driverHome, flag)
+				nativeSupported = nativeOverlaySupported
+
+				storeOpts, err := openOverlay()
+				Expect(err).NotTo(HaveOccurred())
+				if nativeOverlaySupported {
+					Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+				} else {
+					Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+				}
+				Expect(probedHomes).To(Equal([]string{graphRoot}))
+				Expect(lockedRoots).To(Equal([]string{graphRoot}))
+				Expect(readFlag(driverHome)).To(Equal(flag))
+			},
+			Entry("an empty flag and native overlay supported", "", true),
+			Entry("an empty flag and native overlay not supported", "", false),
+			Entry("a flag with unexpected content", "yes", true),
+		)
+
+		It("should fail naming fuse-overlayfs when the layers of a storage with a damaged driver flag have fuse-overlayfs traces and the binary is missing", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+			addFuseOverlayfsLayer()
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(probedHomes).To(BeEmpty())
+		})
+
+		It("should use the flag another process restored while this one waited for the lock of the storage", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+			addLayerWithoutTraces()
+			lock = func(root string) (func(), error) {
+				writeFlag(driverHome, "true")
+				return lockGraphRoot(root)
+			}
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(probedHomes).To(BeEmpty())
+			Expect(readFlag(driverHome)).To(Equal("true"))
+		})
+
+		It("should release the lock of the storage only after its layers are scanned", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+			unlocked := false
+			lock = func(string) (func(), error) {
+				return func() {
+					// The process which gets the lock next writes its layers with fuse-overlayfs.
+					addFuseOverlayfsLayer()
+					unlocked = true
+				}, nil
+			}
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(unlocked).To(BeTrue())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+		})
+
+		It("should fail with the driver flag path when the storage with a damaged driver flag cannot be locked", func() {
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+			lockFailure := errors.New("lock failed")
+			lock = func(string) (func(), error) { return nil, lockFailure }
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
+			Expect(err).To(MatchError(lockFailure))
+			Expect(probedHomes).To(BeEmpty())
+		})
+
+		It("should fail with the driver flag path when the layers of a storage with a damaged driver flag cannot be read", func() {
+			if os.Geteuid() == 0 {
+				Skip("root reads any directory")
+			}
+
+			writeFlag(graphRoot, "false")
+			writeFlag(driverHome, "")
+			unreadableDiff := addLayer("unreadable-layer")
+			Expect(os.Chmod(unreadableDiff, 0)).To(Succeed())
+			DeferCleanup(os.Chmod, unreadableDiff, os.FileMode(0o700))
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
+			Expect(err).To(MatchError(os.ErrPermission))
+			Expect(probedHomes).To(BeEmpty())
+		})
+
+		It("should hold the lock file of the storage until it is released", func() {
+			Expect(os.MkdirAll(graphRoot, 0o700)).To(Succeed())
+			storageLock, err := lockfile.GetLockFile(filepath.Join(graphRoot, "storage.lock"))
+			Expect(err).NotTo(HaveOccurred())
+
+			unlock, err := lockGraphRoot(graphRoot)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storageLock.TryLock()).NotTo(Succeed())
+
+			unlock()
+			expectStorageUnlocked()
+		})
+
+		It("should have the driver restore a truncated flag of a storage whose layers have fuse-overlayfs traces", func() {
+			writeFlag(driverHome, "")
+			addFuseOverlayfsLayer()
+
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(readFlag(driverHome)).To(BeEmpty())
+			expectStorageUnlocked()
+
+			// Making the driver home a private mount needs privileges the test may not have.
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+			storeOpts.RunRoot = GinkgoT().TempDir()
+			_, err = storage.GetStore(storage.StoreOptions(*storeOpts))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(readFlag(driverHome)).To(Equal("true"))
+		})
+
+		It("should open storage when a truncated flag has unrecognized layers", func() {
+			writeFlag(driverHome, "")
+			addLayerWithoutTraces()
+
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+			if len(storeOpts.GraphDriverOptions) > 0 {
+				Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			}
+
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+			storeOpts.RunRoot = GinkgoT().TempDir()
+			ctx := logboek.NewContext(context.Background(), logboek.NewLogger(io.Discard, io.Discard))
+			_, err = openStorage(ctx, storeOpts)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		newTestContext := func() context.Context {
+			return logboek.NewContext(context.Background(), logboek.NewLogger(io.Discard, io.Discard))
+		}
+
+		flagExists := func(dir string) bool {
+			_, err := os.Stat(filepath.Join(dir, ".has-mount-program"))
+			return err == nil
+		}
+
+		skipOnOverlayfs := func() {
+			var stat unix.Statfs_t
+			Expect(unix.Statfs(filepath.Dir(filepath.Dir(graphRoot)), &stat)).To(Succeed())
+			switch graphdriver.FsMagic(stat.Type) {
+			case graphdriver.FsMagicOverlay, graphdriver.FsMagicTmpFs:
+				Skip("native OverlayFS needs a backing file system other than overlayfs and tmpfs")
+			}
+		}
+
+		It("should open a native storage when FUSE markers are outside layer diffs", func() {
+			skipOnOverlayfs()
+			if os.Geteuid() != 0 {
+				Skip("native OverlayFS probing needs the privileges of a user namespace")
+			}
+
+			nativeSupported, err := overlaydriver.SupportsNativeOverlay(GinkgoT().TempDir(), GinkgoT().TempDir())
+			Expect(err).NotTo(HaveOccurred())
+			if !nativeSupported {
+				Skip("native OverlayFS is not supported on this host")
+			}
+
+			for _, dir := range []string{
+				filepath.Join(driverHome, "staging"),
+				filepath.Join(driverHome, "layer-1", "merged"),
+				filepath.Join(driverHome, "layer-1", "work"),
+			} {
+				Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(dir, ".wh.removed"), nil, 0o600)).To(Succeed())
+			}
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+			storeOpts.RunRoot = GinkgoT().TempDir()
+
+			store, err := openStorage(newTestContext(), storeOpts)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				_, err := store.Shutdown(false)
+				Expect(err).NotTo(HaveOccurred())
+			})
+		})
+
+		DescribeTable("should use fuse-overlayfs for a storage without the flag when its layers have fuse-overlayfs traces",
+			func(addTraces func()) {
+				addTraces()
+
+				storeOpts, err := openOverlay()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+				Expect(probedHomes).To(BeEmpty())
+				Expect(flagExists(driverHome)).To(BeFalse())
+			},
+			Entry("a whiteout file", addFuseOverlayfsLayer),
+			Entry("an xattr of fuse-overlayfs", func() {
+				setLayerXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin")
+			}),
+		)
+
+		It("should fail naming fuse-overlayfs for a storage without the flag with fuse-overlayfs traces when the binary is missing", func() {
+			addFuseOverlayfsLayer()
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(probedHomes).To(BeEmpty())
+			Expect(flagExists(driverHome)).To(BeFalse())
+		})
+
+		It("should fail naming fuse-overlayfs when a regular layer file has only a FUSE xattr and the helper is missing", func() {
+			setLayerFileXattr("layer-2-fuse-overlayfs", "user.fuseoverlayfs.origin")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(probedHomes).To(BeEmpty())
+		})
+
+		It("should probe native overlay for a storage without the flag whose layers have no traces", func() {
+			addLayerWithoutTraces()
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+			Expect(lockedRoots).To(Equal([]string{graphRoot}))
+			Expect(flagExists(driverHome)).To(BeFalse())
+		})
+
+		It("should probe native overlay without locking when the graph root exists but the driver has no directory", func() {
+			writeFlag(graphRoot, "false")
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+			Expect(lockedRoots).To(BeEmpty())
+		})
+
+		It("should probe native overlay for a storage without the flag whose layers have only native traces", func() {
+			addNativeLayer()
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+		})
+
+		It("should open a confirmed fuse-overlayfs storage with the helper and keep its flag", func() {
+			skipOnOverlayfs()
+			writeFlag(driverHome, "true")
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+
+			_, err = openStorage(newTestContext(), storeOpts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(readFlag(driverHome)).To(Equal("true"))
+		})
+
+		It("should refuse a confirmed fuse-overlayfs storage without the binary, and keep its flag", func() {
+			skipOnOverlayfs()
+			writeFlag(driverHome, "true")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+			_, err := openOverlay()
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(readFlag(driverHome)).To(Equal("true"))
+		})
+
+		It("should not open a storage natively when another process sets its flag after the decision", func() {
+			skipOnOverlayfs()
+			if os.Geteuid() != 0 {
+				Skip("the native open of the storage library needs the privileges of a user namespace")
+			}
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+
+			// Set after the decision and before the store opens: the driver reads it on open.
+			writeFlag(driverHome, "true")
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+
+			store, err := openStorage(newTestContext(), storeOpts)
+			Expect(err).To(MatchError(And(ContainSubstring("open overlay store"), ContainSubstring("fuse-overlayfs"))))
+			Expect(store).To(BeNil())
+			Expect(readFlag(driverHome)).To(Equal("true"))
+		})
+
+		It("should open a storage whose flag another process set after the decision when the helper is in PATH", func() {
+			skipOnOverlayfs()
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+
+			writeFlag(driverHome, "true")
+			storeOpts.GraphDriverOptions = append(storeOpts.GraphDriverOptions, "overlay.skip_mount_home=true")
+
+			_, err = openStorage(newTestContext(), storeOpts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(readFlag(driverHome)).To(Equal("true"))
+		})
+
+		It("should use the flag set under the storage lock after the native fallback", func() {
+			skipOnOverlayfs()
+			writeFlag(driverHome, "")
+
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+
+			// A later open must honor the flag restored under the storage lock.
+			unlock, err := lockGraphRoot(graphRoot)
+			Expect(err).NotTo(HaveOccurred())
+			writeFlag(driverHome, "true")
+			unlock()
+
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+			nativeOpts := &thirdparty.StoreOptions{
+				RunRoot:            os.Getenv("XDG_RUNTIME_DIR"),
+				GraphRoot:          graphRoot,
+				GraphDriverName:    "overlay",
+				GraphDriverOptions: []string{"overlay.skip_mount_home=true"},
+			}
+			_, err = openStorage(newTestContext(), nativeOpts)
+			Expect(err).To(MatchError(ContainSubstring("fuse-overlayfs")))
+			Expect(readFlag(driverHome)).To(Equal("true"))
+
+			GinkgoT().Setenv("PATH", filepath.Dir(fuseBinPath))
+			storeOpts, err = openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
 		})
 	})
 })
