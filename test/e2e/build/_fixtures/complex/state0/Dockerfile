@@ -1,4 +1,5 @@
 ARG STAPEL_SHELL_IMAGE_NAME="no_such_image"
+ARG BASE_STAPEL_SHELL_IMAGE_NAME="no_such_image"
 
 
 FROM ${STAPEL_SHELL_IMAGE_NAME} AS builder
@@ -8,7 +9,8 @@ ADD "https://codeload.github.com/werf/werf/tar.gz/refs/tags/v1.2.210" /helloworl
 COPY src/file* /app/copied/
 
 
-FROM registry.werf.io/base/ubuntu:22.04 AS result
+# A base image of this project keeps the Buildah layer cache from being shared with parallel specs.
+FROM ${BASE_STAPEL_SHELL_IMAGE_NAME} AS result
 
 ARG CHANGED_ARG="should_be_changed"
 ARG BASE_STAPEL_SHELL_IMAGE_NAME="no_such_image"
