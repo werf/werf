@@ -28,8 +28,8 @@ A _stage conveyor_ is an ordered sequence of conditions and rules for running st
 </div>
 
 <div id="stapel-image-tab" class="tabs__content">
-<a class="google-drawings" href="{{ "images/reference/stages_and_images2.png" | true_relative_url }}" data-featherlight="image">
-<img src="{{ "images/reference/stages_and_images2_preview.png" | true_relative_url }}">
+<a class="google-drawings" href="{{ "images/reference/stages_and_images2.svg" | true_relative_url }}" data-featherlight="image">
+<img src="{{ "images/reference/stages_and_images2.svg" | true_relative_url }}">
 </a>
 </div>
 
@@ -38,8 +38,8 @@ For each _stage_ at every build, werf calculates a unique stage identifier calle
 
 If a _stage_ has no stage dependencies, it is skipped, and the _stage conveyor_ gets reduced by one stage as a result. This means that the _stage conveyor_ can be reduced to several _stages_ or even to a single _from_ stage.
 
-<a class="google-drawings" href="{{ "images/reference/stages_and_images4.png" | true_relative_url }}" data-featherlight="image">
-<img src="{{ "images/reference/stages_and_images4_preview.png" | true_relative_url }}">
+<a class="google-drawings" href="{{ "images/reference/stages_and_images4.svg" | true_relative_url }}" data-featherlight="image">
+<img src="{{ "images/reference/stages_and_images4.svg" | true_relative_url }}">
 </a>
 
 _Stage dependency_ is a piece of data that affects the stage _digest_. Stage dependencies include:
