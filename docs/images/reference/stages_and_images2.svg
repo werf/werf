@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2010 882">
+<defs><marker id="arrow" viewBox="0 0 14 10" refX="14" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L14 5L0 10z"/></marker></defs>
+<rect y="0" width="2010" height="147" fill="#ffd105"/>
+<rect y="147" width="2010" height="147" fill="#f7941d"/>
+<rect y="294" width="2010" height="147" fill="#2bb34b"/>
+<rect y="441" width="2010" height="147" fill="#0053a6"/>
+<rect y="588" width="2010" height="147" fill="#00adec"/>
+<rect y="735" width="2010" height="147" fill="#575e75"/>
+<path d="M90 123V202H210" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M243 270V643H363" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M396 610V496H516" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M549 463V349H669" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M702 417V643H822" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M855 610V349H975" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1008 417V643H1128" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1161 610V349H1281" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1314 417V643H1434" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1467 610V496H1587" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1653 496H1740" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1773 564V790H1893" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<circle cx="90" cy="55" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="58" y="90" width="64" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="90" y="113" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">from</text>
+<circle cx="243" cy="202" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="165" y="237" width="156" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="243" y="260" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">beforeInstall</text>
+<circle cx="396" cy="643" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="257" y="678" width="278" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="396" y="701" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">dependenciesBeforeInstall</text>
+<circle cx="549" cy="496" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="486" y="531" width="126" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="549" y="554" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">gitArchive</text>
+<circle cx="702" cy="349" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="654.5" y="384" width="95" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="702" y="407" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">install</text>
+<circle cx="855" cy="643" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="721" y="678" width="268" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="855" y="701" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">dependenciesAfterInstall</text>
+<circle cx="1008" cy="349" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="940" y="384" width="136" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="1008" y="407" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">beforeSetup</text>
+<circle cx="1161" cy="643" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="1032" y="678" width="258" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="1161" y="701" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">dependenciesBeforeSetup</text>
+<circle cx="1314" cy="349" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="1276.5" y="384" width="75" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="1314" y="407" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">setup</text>
+<circle cx="1467" cy="643" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="1343" y="678" width="248" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="1467" y="701" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">dependenciesAfterSetup</text>
+<circle cx="1620" cy="496" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="1567.5" y="531" width="105" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="1620" y="554" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">gitCache</text>
+<circle cx="1773" cy="496" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="1690" y="531" width="166" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="1773" y="554" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">gitLatestPatch</text>
+<circle cx="1926" cy="790" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="1868.5" y="825" width="115" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="1926" y="848" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">imageSpec</text>
+<rect x="760" y="16" width="1230" height="114" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="782" y="56" width="34" height="34" fill="#ffd105" stroke="#000" stroke-width="2"/>
+<text x="830" y="69" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">base image</text>
+<text x="830" y="89" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">and mounts</text>
+<rect x="986" y="56" width="34" height="34" fill="#f7941d" stroke="#000" stroke-width="2"/>
+<text x="1034" y="69" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">assembly</text>
+<text x="1034" y="89" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">instructions</text>
+<rect x="1190" y="56" width="34" height="34" fill="#2bb34b" stroke="#000" stroke-width="2"/>
+<text x="1238" y="59" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">assembly</text>
+<text x="1238" y="79" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">instructions</text>
+<text x="1238" y="99" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">and git-paths</text>
+<rect x="1394" y="56" width="34" height="34" fill="#0053a6" stroke="#000" stroke-width="2"/>
+<text x="1442" y="79" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">git-paths</text>
+<rect x="1598" y="56" width="34" height="34" fill="#00adec" stroke="#000" stroke-width="2"/>
+<text x="1646" y="69" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">imports and</text>
+<text x="1646" y="89" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">dependencies</text>
+<rect x="1802" y="56" width="34" height="34" fill="#575e75" stroke="#000" stroke-width="2"/>
+<text x="1850" y="69" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">image</text>
+<text x="1850" y="89" font-size="16" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">configuration</text>
+</svg>

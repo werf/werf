@@ -9,7 +9,7 @@ en:
         - args used in target dockerfile instructions
         - addHost
       werf_config: |
-        image: <image name... || ~>
+        image: <image name...>
         dockerfile: <relative path>
         context: <relative path>
         target: <docker stage name>
@@ -37,7 +37,7 @@ en:
         fromCacheVersion: <arbitrary string>
         mount:
         - from: build_dir
-          to: <absolute or relative path>
+          to: <absolute path>
         - from: tmp_dir
           to: <absolute path>
         - fromPath: <absolute or relative path>
@@ -68,7 +68,7 @@ en:
           link: "/usage/build/stapel/imports.html"
       werf_config: |
         import:
-        - image: <image name>
+        - from: <image name or external_image>
           before: install
           add: <absolute path>
           to: <absolute path>
@@ -137,7 +137,7 @@ en:
         - dependencies after install
       werf_config: |
         import:
-        - image: <image name>
+        - from: <image name or external_image>
           after: install
           add: <absolute path>
           to: <absolute path>
@@ -179,7 +179,7 @@ en:
         - dependencies before setup
       werf_config: |
         import:
-        - image: <image name>
+        - from: <image name or external_image>
           before: setup
           add: <absolute path>
           to: <absolute path>
@@ -214,14 +214,6 @@ en:
           setup:
           - <bash command>
           setupCacheVersion: <arbitrary string>
-    - &image_git_cache
-      name: gitCache
-      type: "image"
-      dependencies:
-        - size of git diff between last used commit and actual
-      references:
-        - name: "More details: gitArchive, gitCache, gitLatestPatch"
-          link: "/usage/build/stapel/git.html#more-details-gitarchive-gitcache-gitlatestpatch"
     - &image_dependencies_after_setup
       name: dependenciesAfterSetup
       type: "image"
@@ -229,7 +221,7 @@ en:
         - dependencies after setup
       werf_config: |
         import:
-        - image: <image name>
+        - from: <image name or external_image>
           after: setup
           add: <absolute path>
           to: <absolute path>
@@ -242,6 +234,14 @@ en:
       references:
         - name: "Importing from images"
           link: "/usage/build/stapel/imports.html"
+    - &image_git_cache
+      name: gitCache
+      type: "image"
+      dependencies:
+        - size of git diff between last used commit and actual
+      references:
+        - name: "More details: gitArchive, gitCache, gitLatestPatch"
+          link: "/usage/build/stapel/git.html#more-details-gitarchive-gitcache-gitlatestpatch"
     - &image_git_latest_patch
       name: gitLatestPatch
       type: "image"
@@ -250,6 +250,33 @@ en:
       references:
         - name: "More details: gitArchive, gitCache, gitLatestPatch"
           link: "/usage/build/stapel/git.html#more-details-gitarchive-gitcache-gitlatestpatch"
+    - &image_image_spec
+      name: imageSpec
+      type: "image"
+      dependencies:
+        - imageSpec directives
+      references:
+        - name: "Changing image configuration spec"
+          link: "/usage/build/images.html#changing-image-configuration-spec"
+      werf_config: |
+        imageSpec:
+          author: <string>
+          clearHistory: <bool>
+          config:
+            env:
+              <env name>: <value>
+            labels:
+              <label name>: <value>
+            volumes:
+            - <volume>
+            expose:
+            - <port>
+            user: <user>
+            workingDir: <absolute path>
+            entrypoint:
+            - <string>
+            cmd:
+            - <string>
 ru:
   entries:
     - <<: *dockerfile
@@ -297,15 +324,19 @@ ru:
           link: "/usage/build/stapel/instructions.html"
         - name: "Зависимость от изменений в git-репозитории"
           link: "/usage/build/stapel/instructions.html#зависимость-от-изменений-в-git-репозитории"
-    - <<: *image_git_cache
-      references:
-        - name: "Подробнее про gitArchive, gitCache, gitLatestPatch"
-          link: "/usage/build/stapel/git.html#подробнее-про-gitarchive-gitcache-gitlatestpatch"
     - <<: *image_dependencies_after_setup
       references:
         - name: "Импортирование из образов"
           link: "/usage/build/stapel/imports.html"
+    - <<: *image_git_cache
+      references:
+        - name: "Подробнее про gitArchive, gitCache, gitLatestPatch"
+          link: "/usage/build/stapel/git.html#подробнее-про-gitarchive-gitcache-gitlatestpatch"
     - <<: *image_git_latest_patch
       references:
         - name: "Подробнее про gitArchive, gitCache, gitLatestPatch"
           link: "/usage/build/stapel/git.html#подробнее-про-gitarchive-gitcache-gitlatestpatch"
+    - <<: *image_image_spec
+      references:
+        - name: "Изменение конфигурации образов"
+          link: "/usage/build/images.html#изменение-конфигурации-образов"
