@@ -1,0 +1,2 @@
+go test fuzz v1
+string("image: 00A\nimport:\n-")

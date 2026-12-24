@@ -6,6 +6,7 @@ package buildah
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/containerd/containerd/platforms"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
+	imgspecv1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/samber/lo"
 	"github.com/sirupsen/logrus"
@@ -35,6 +37,8 @@ import (
 	"go.podman.io/buildah/pkg/parse"
 	"go.podman.io/buildah/pkg/sshagent"
 	"go.podman.io/common/libimage"
+	"go.podman.io/common/pkg/retry"
+	imgimage "go.podman.io/image/v5/image"
 	"go.podman.io/image/v5/manifest"
 	imgstor "go.podman.io/image/v5/storage"
 	storageTransport "go.podman.io/image/v5/storage"
@@ -114,6 +118,8 @@ type NativeBuildah struct {
 	Insecure                bool
 	InsecureRegistries      []string
 
+	pushCompression pushCompression
+
 	Store storage.Store
 
 	defaultCommonBuildOptions    define.CommonBuildOptions
@@ -130,18 +136,23 @@ func (b *NativeBuildah) Info(ctx context.Context) (info.Info, error) {
 }
 
 func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts NativeModeOpts) (*NativeBuildah, error) {
+	pushCompression, err := newPushCompression(commonOpts.LayerCompression)
+	if err != nil {
+		return nil, fmt.Errorf("unable to configure layer compression: %w", err)
+	}
+
 	b := &NativeBuildah{
 		Isolation:          *commonOpts.Isolation,
 		TmpDir:             commonOpts.TmpDir,
 		Insecure:           commonOpts.Insecure,
 		InsecureRegistries: commonOpts.InsecureRegistries,
+		pushCompression:    pushCompression,
 	}
 
 	if err := os.MkdirAll(b.TmpDir, os.ModePerm); err != nil {
 		return nil, fmt.Errorf("unable to create dir %q: %w", b.TmpDir, err)
 	}
 
-	var err error
 	b.InstanceTmpDir, err = ioutil.TempDir(b.TmpDir, "instance")
 	if err != nil {
 		return nil, fmt.Errorf("unable to create instance tmp dir: %w", err)
@@ -400,15 +411,33 @@ func (b *NativeBuildah) Push(ctx context.Context, ref string, opts PushOpts) err
 		return err
 	}
 
+	pushCompression := b.pushCompression
+	if opts.LayerCompression.IsSet() {
+		if pushCompression, err = newPushCompression(opts.LayerCompression); err != nil {
+			return err
+		}
+	}
+
+	if pushCompression.ManifestType == imgspecv1.MediaTypeImageManifest {
+		if err := b.checkImageIsRepresentableAsOCI(ctx, ref, sysCtx, pushCompression.Format); err != nil {
+			return err
+		}
+	}
+
 	pushOpts := buildah.PushOptions{
-		Compression:         define.Gzip,
-		SignaturePolicyPath: b.SignaturePolicyPath,
-		ReportWriter:        opts.LogWriter,
-		Store:               b.Store,
-		SystemContext:       sysCtx,
-		ManifestType:        manifest.DockerV2Schema2MediaType,
-		MaxRetries:          MaxPullPushRetries,
-		RetryDelay:          PullPushRetryDelay,
+		SignaturePolicyPath:    b.SignaturePolicyPath,
+		ReportWriter:           opts.LogWriter,
+		Store:                  b.Store,
+		SystemContext:          sysCtx,
+		ManifestType:           pushCompression.ManifestType,
+		CompressionFormat:      pushCompression.Algorithm,
+		CompressionLevel:       pushCompression.Level,
+		ForceCompressionFormat: pushCompression.Force,
+		MaxRetries:             MaxPullPushRetries,
+		RetryDelay:             PullPushRetryDelay,
+	}
+	if pushCompression.Format == image.LayerCompressionNone {
+		pushOpts.DestinationLookupReferenceFunc = lookupUncompressedDestination
 	}
 
 	imageRef, err := alltransports.ParseImageName(fmt.Sprintf("docker://%s", ref))
@@ -418,6 +447,64 @@ func (b *NativeBuildah) Push(ctx context.Context, ref string, opts PushOpts) err
 
 	if _, _, err = buildah.Push(ctx, ref, imageRef, pushOpts); err != nil {
 		return fmt.Errorf("error pushing image %q: %w", ref, err)
+	}
+
+	return nil
+}
+
+// checkImageIsRepresentableAsOCI fails for images whose stored Docker config uses fields that the
+// OCI image format has no place for: pushing such an image as OCI would silently drop them.
+func (b *NativeBuildah) checkImageIsRepresentableAsOCI(ctx context.Context, ref string, sysCtx *imgtypes.SystemContext, compressionFormat string) error {
+	storeRef, err := storageTransport.Transport.ParseStoreReference(b.Store, ref)
+	if err != nil {
+		return fmt.Errorf("error parsing store reference from %q: %w", ref, err)
+	}
+
+	src, err := storeRef.NewImageSource(ctx, sysCtx)
+	if err != nil {
+		return fmt.Errorf("error opening image source for %q: %w", ref, err)
+	}
+	defer src.Close()
+
+	img, err := imgimage.FromUnparsedImage(ctx, sysCtx, imgimage.UnparsedInstance(src, nil))
+	if err != nil {
+		return fmt.Errorf("error reading image %q: %w", ref, err)
+	}
+
+	_, manifestType, err := img.Manifest(ctx)
+	if err != nil {
+		return fmt.Errorf("error reading manifest of image %q: %w", ref, err)
+	}
+
+	if manifestType != manifest.DockerV2Schema2MediaType {
+		return nil
+	}
+
+	rawConfig, err := img.ConfigBlob(ctx)
+	if err != nil {
+		return fmt.Errorf("error reading config of image %q: %w", ref, err)
+	}
+
+	storedImage := docker.V2Image{}
+	if err := json.Unmarshal(rawConfig, &storedImage); err != nil {
+		return fmt.Errorf("error unmarshalling config of image %q: %w", ref, err)
+	}
+
+	var dockerOnlyFields []string
+	if config := storedImage.Config; config != nil {
+		if config.Healthcheck != nil {
+			dockerOnlyFields = append(dockerOnlyFields, "HEALTHCHECK")
+		}
+		if len(config.OnBuild) > 0 {
+			dockerOnlyFields = append(dockerOnlyFields, "ONBUILD")
+		}
+		if len(config.Shell) > 0 {
+			dockerOnlyFields = append(dockerOnlyFields, "SHELL")
+		}
+	}
+
+	if len(dockerOnlyFields) > 0 {
+		return fmt.Errorf("unable to push image %q with compression format %q: this format requires the OCI image format, which has no %s, so these image config fields would be silently dropped; use the %q compression format for this image", ref, compressionFormat, strings.Join(dockerOnlyFields, ", "), image.LayerCompressionGzip)
 	}
 
 	return nil
@@ -457,22 +544,22 @@ func (b *NativeBuildah) BuildFromDockerfile(ctx context.Context, dockerfile stri
 
 	commonBuildOpts := b.defaultCommonBuildOptions
 	buildOpts := define.BuildOptions{
-		Isolation:               define.Isolation(b.Isolation),
-		Args:                    opts.BuildArgs,
-		SignaturePolicyPath:     b.SignaturePolicyPath,
-		ReportWriter:            opts.LogWriter,
-		OutputFormat:            buildah.Dockerv2ImageManifest,
-		SystemContext:           sysCtx,
-		NamespaceOptions:        nsOpts,
-		ConfigureNetwork:        netPolicy,
-		CommonBuildOpts:         &commonBuildOpts,
-		Target:                  opts.Target,
-		Platforms:               targetPlatforms,
-		MaxPullPushRetries:      MaxPullPushRetries,
-		PullPushRetryDelay:      PullPushRetryDelay,
-		Layers:                  true,
-		LayerLabels:             opts.Labels,
-		RemoveIntermediateCtrs:  true,
+		Isolation:              define.Isolation(b.Isolation),
+		Args:                   opts.BuildArgs,
+		SignaturePolicyPath:    b.SignaturePolicyPath,
+		ReportWriter:           opts.LogWriter,
+		OutputFormat:           buildah.Dockerv2ImageManifest,
+		SystemContext:          sysCtx,
+		NamespaceOptions:       nsOpts,
+		ConfigureNetwork:       netPolicy,
+		CommonBuildOpts:        &commonBuildOpts,
+		Target:                 opts.Target,
+		Platforms:              targetPlatforms,
+		MaxPullPushRetries:     MaxPullPushRetries,
+		PullPushRetryDelay:     PullPushRetryDelay,
+		Layers:                 true,
+		LayerLabels:            opts.Labels,
+		RemoveIntermediateCtrs: true,
 		// With Layers, buildah keeps the working container of a failed build for manual
 		// debugging; werf never exposes it, so it would only pin images in the storage.
 		ForceRmIntermediateCtrs: true,
@@ -621,6 +708,19 @@ func (b *NativeBuildah) FromCommand(ctx context.Context, container, image string
 	return builder.Container, builder.Save()
 }
 
+// A pull reuses layers that are already in the storage. If another process removes the last image that holds such
+// a layer before the pulled image is created, the pull fails and only a new pull downloads the layer again.
+// Buildah does the same on commit, see retryCopyImage there.
+func retryOnLayerUnknown(ctx context.Context, delay time.Duration, operation func() error) error {
+	return retry.IfNecessary(ctx, operation, &retry.Options{
+		MaxRetry: MaxPullPushRetries,
+		Delay:    delay,
+		IsErrorRetryable: func(err error) bool {
+			return errors.Is(err, storage.ErrLayerUnknown)
+		},
+	})
+}
+
 func (b *NativeBuildah) Pull(ctx context.Context, ref string, opts PullOpts) (string, error) {
 	defer opstats.Observe(ctx, "buildah: image pull")()
 	sysCtx, err := b.getSystemContext(opts.TargetPlatform)
@@ -638,8 +738,12 @@ func (b *NativeBuildah) Pull(ctx context.Context, ref string, opts PullOpts) (st
 		PullPolicy:          define.PullIfNewer,
 	}
 
-	imageID, err := buildah.Pull(ctx, ref, pullOpts)
-	if err != nil {
+	var imageID string
+	if err := retryOnLayerUnknown(ctx, PullPushRetryDelay, func() error {
+		var err error
+		imageID, err = buildah.Pull(ctx, ref, pullOpts)
+		return err
+	}); err != nil {
 		return "", fmt.Errorf("error pulling image %q: %w", ref, err)
 	}
 
@@ -1500,19 +1604,9 @@ func overlayStorageUsesMountProgram(
 		return true, nil
 	case overlayStorageModeNative:
 		return false, nil
-	case overlayStorageModeNoLayers:
-		if exists {
-			return false, damagedFlagError(flagPath, "is empty or damaged and the storage has no layers")
-		}
-
-		return false, nil
 	default:
-		return false, damagedFlagError(flagPath, "is missing or damaged and the layers of the storage do not tell whether they were written with fuse-overlayfs")
+		return false, nil
 	}
-}
-
-func damagedFlagError(flagPath, reason string) error {
-	return fmt.Errorf("mount program flag %q %s: restore the flag by hand, \"true\" for a storage used with fuse-overlayfs, \"false\" otherwise", flagPath, reason)
 }
 
 // Decides by the flag alone; a missing or damaged flag is left to the layers.
@@ -1903,7 +1997,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, fmt.Sprintf("source=%s", mount.Source))
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))
@@ -1932,7 +2026,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, "required=true")
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))
@@ -1955,7 +2049,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, "required=true")
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))

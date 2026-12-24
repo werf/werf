@@ -58,15 +58,17 @@ func getSshKeyConfig(path string) (sshKeyConfig, error) {
 
 	switch {
 	case strings.HasPrefix(path, "file://"):
-		userinfoWithPath := strings.TrimPrefix(path, "file://")
-
-		parts := strings.SplitN(userinfoWithPath, "@", 2)
-		passphrase = []byte(parts[0])
+		userinfo, keyPath, found := strings.Cut(strings.TrimPrefix(path, "file://"), "@")
+		if found {
+			passphrase = []byte(userinfo)
+		} else {
+			keyPath = userinfo
+		}
 
 		var err error
-		filePath, err = util.ExpandPath(parts[1])
+		filePath, err = util.ExpandPath(keyPath)
 		if err != nil {
-			return sshKeyConfig{}, fmt.Errorf("error expanding path %q: %w", parts[1], err)
+			return sshKeyConfig{}, fmt.Errorf("error expanding path %q: %w", keyPath, err)
 		}
 	default:
 		var err error
@@ -76,10 +78,10 @@ func getSshKeyConfig(path string) (sshKeyConfig, error) {
 		}
 	}
 
-	if keyExists, err := util.FileExists(filePath); !keyExists {
-		return sshKeyConfig{}, fmt.Errorf("specified ssh key does not exist")
-	} else if err != nil {
-		return sshKeyConfig{}, fmt.Errorf("specified ssh key does not exist: %w", err)
+	if keyExists, err := util.FileExists(filePath); err != nil {
+		return sshKeyConfig{}, fmt.Errorf("check existence of ssh key %q: %w", filePath, err)
+	} else if !keyExists {
+		return sshKeyConfig{}, fmt.Errorf("specified ssh key %q does not exist", filePath)
 	}
 
 	return sshKeyConfig{FilePath: filePath, Passphrase: passphrase}, nil
@@ -115,7 +117,7 @@ func Init(ctx context.Context, userKeys []string) error {
 	for _, key := range userKeys {
 		cfg, err := getSshKeyConfig(key)
 		if err != nil {
-			return fmt.Errorf("unable to get ssh key %s config: %w", key, err)
+			return fmt.Errorf("unable to get ssh key config: %w", err)
 		}
 
 		configs = append(configs, cfg)

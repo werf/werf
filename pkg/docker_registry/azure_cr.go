@@ -26,10 +26,6 @@ func NewAzureCrRepositoryNotFoundError(err error) AzureCrRepositoryNotFoundError
 	}
 }
 
-func IsAzureCrRepositoryNotFoundError(err error) bool {
-	return strings.Contains(err.Error(), azureCrRepositoryNotFoundErrPrefix)
-}
-
 var azureCrPatterns = []string{`^.*\.azurecr\.io`}
 
 type azureCr struct {

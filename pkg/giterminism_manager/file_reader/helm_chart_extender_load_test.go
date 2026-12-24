@@ -337,7 +337,7 @@ var _ = Describe("LoadChartDir", func() {
 
 			gitRepo.EXPECT().IsCommitTreeEntryExist(gomock.Any(), gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
 			gitRepo.EXPECT().IsCommitFileExist(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, nil).AnyTimes()
-			// Mirrors (*git_repo.Base).WalkCommitFiles: it resolves the walked directory and
+			// Mirrors (*git_repo.Base).walkCommitFiles: it resolves the walked directory and
 			// reverse-resolves every entry back onto the not-resolved prefix, so a chart reached
 			// through a symlink still yields chart-relative names. A symlink entry is resolved
 			// unless the skip function drops it first, the way the real walk does.

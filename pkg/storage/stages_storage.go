@@ -64,11 +64,16 @@ type FilterStagesAndProcessRelatedDataOptions struct {
 	RmContainersThatUseImage bool
 }
 
+type ExportStageOptions struct {
+	MutateConfigFunc func(config v1.Config) (v1.Config, error)
+	LayerCompression image.LayerCompression
+}
+
 type StagesStorage interface {
 	GetStagesIDs(ctx context.Context, projectName string, opts ...Option) ([]image.StageID, error)
 	GetStagesIDsByDigest(ctx context.Context, projectName, digest string, parentStageCreationTs int64, opts ...Option) ([]image.StageID, error)
 	GetStageDesc(ctx context.Context, projectName string, stageID image.StageID) (*image.StageDesc, error)
-	ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, mutateConfigFunc func(config v1.Config) (v1.Config, error)) error
+	ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, opts ExportStageOptions) error
 	DeleteStage(ctx context.Context, stageDesc *image.StageDesc, options DeleteImageOptions) error
 
 	AddStageCustomTag(ctx context.Context, stageDesc *image.StageDesc, tag string) error
@@ -94,7 +99,7 @@ type StagesStorage interface {
 	StoreImage(ctx context.Context, img container_backend.LegacyImageInterface) error
 	ShouldFetchImage(ctx context.Context, img container_backend.LegacyImageInterface) (bool, error)
 	CopyFromStorage(ctx context.Context, src StagesStorage, projectName string, stageID image.StageID, opts CopyFromStorageOptions) (*image.StageDesc, error)
-	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface) error
+	MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface, opts MutateAndPushImageOptions) error
 	PostManifest(ctx context.Context, ref string, opts container_backend.PostManifestOpts) error
 
 	CreateRepo(ctx context.Context) error
@@ -120,7 +125,7 @@ type StagesStorage interface {
 	PostClientIDRecord(ctx context.Context, projectName string, rec *ClientIDRecord) error
 	GetSyncServerRecords(ctx context.Context, projectName string, opts ...Option) ([]*SyncServerRecord, error)
 	PostSyncServerRecord(ctx context.Context, projectName string, rec *SyncServerRecord) error
-	PostMultiplatformImage(ctx context.Context, projectName, tag string, allPlatformsImages []*image.Info, platforms []string) error
+	PostMultiplatformImage(ctx context.Context, projectName, tag string, allPlatformsImages []*image.Info, platforms []string, opts PostMultiplatformImageOptions) error
 	FilterStageDescSetAndProcessRelatedData(ctx context.Context, stageDescSet image.StageDescSet, options FilterStagesAndProcessRelatedDataOptions) (image.StageDescSet, error)
 	GetLastCleanupRecord(ctx context.Context, projectName string, opts ...Option) (*CleanupRecord, error)
 	PostLastCleanupRecord(ctx context.Context, projectName string) error
@@ -140,6 +145,14 @@ func (rec *ClientIDRecord) String() string {
 
 type ImageMetadata struct {
 	ContentDigest string
+}
+
+type MutateAndPushImageOptions struct {
+	ManifestAnnotations map[string]string
+}
+
+type PostMultiplatformImageOptions struct {
+	ManifestAnnotations map[string]string
 }
 
 type CopyFromStorageOptions struct {

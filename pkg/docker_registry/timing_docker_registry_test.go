@@ -57,7 +57,7 @@ func (r *fakeRegistry) PushImageArchive(_ context.Context, _ ArchiveOpener, _ st
 	return nil
 }
 
-func (r *fakeRegistry) PullImageArchive(_ context.Context, _ io.Writer, _ string) error {
+func (r *fakeRegistry) PullImageArchive(_ context.Context, _ io.Writer, _ string, _ ArchivedLayers) error {
 	return nil
 }
 
@@ -147,7 +147,7 @@ var _ = Describe("timingDockerRegistry", func() {
 			return r.PushImageArchive(ctx, nil, "repo:tag")
 		}),
 		Entry("PullImageArchive", "image archive pull", func(ctx context.Context, r Interface) error {
-			return r.PullImageArchive(ctx, io.Discard, "repo:tag")
+			return r.PullImageArchive(ctx, io.Discard, "repo:tag", ArchivedLayers{})
 		}),
 		Entry("PushManifestList", "manifest list push", func(ctx context.Context, r Interface) error {
 			return r.PushManifestList(ctx, "repo:tag", ManifestListOptions{})

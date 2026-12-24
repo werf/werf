@@ -166,14 +166,14 @@ func (m *cleanupManager) run(ctx context.Context) error {
 			return fmt.Errorf("error getting deployed docker images names from Kubernetes: %w", err)
 		}
 
-		if err := logboek.Context(ctx).LogProcess("Skipping repo tags that are being used in Kubernetes").DoError(func() error {
-			return m.skipStageIDsThatAreUsedInKubernetes(ctx, deployedDockerImages)
+		if err := logboek.Context(ctx).LogProcess("Skipping final repo tags that are being used in Kubernetes").DoError(func() error {
+			return m.skipFinalStageIDsThatAreUsedInKubernetes(ctx, deployedDockerImages)
 		}); err != nil {
 			return err
 		}
 
-		if err := logboek.Context(ctx).LogProcess("Skipping final repo tags that are being used in Kubernetes").DoError(func() error {
-			return m.skipFinalStageIDsThatAreUsedInKubernetes(ctx, deployedDockerImages)
+		if err := logboek.Context(ctx).LogProcess("Skipping repo tags that are being used in Kubernetes").DoError(func() error {
+			return m.skipStageIDsThatAreUsedInKubernetes(ctx, deployedDockerImages)
 		}); err != nil {
 			return err
 		}
@@ -293,11 +293,11 @@ func (m *cleanupManager) purgeImageMetadata(ctx context.Context) error {
 }
 
 func (m *cleanupManager) skipStageIDsThatAreUsedInKubernetes(ctx context.Context, deployedDockerImages []*DeployedDockerImage) error {
+	repository := m.StorageManager.GetStagesStorage().Address()
 	handledDeployedStages := map[string]bool{}
-	handleTagFunc := func(tag, stageID string, f func()) {
-		dockerImageName := fmt.Sprintf("%s:%s", m.StorageManager.GetStagesStorage().Address(), tag)
+	handleTagFunc := func(repository, tag, digest, stageID string, f func()) {
 		for _, deployedDockerImage := range deployedDockerImages {
-			if deployedDockerImage.Name == dockerImageName {
+			if deployedDockerImage.refersTo(repository, tag, digest) {
 				if !handledDeployedStages[stageID] {
 					f()
 
@@ -323,23 +323,31 @@ func (m *cleanupManager) skipStageIDsThatAreUsedInKubernetes(ctx context.Context
 		tag := stageDesc.StageID.String()
 		stageID := stageDesc.StageID.String()
 
-		handleTagFunc(tag, stageID, func() {
+		handleTagFunc(repository, tag, stageDesc.Info.GetDigest(), stageID, func() {
 			m.stageManager.MarkStageDescAsProtected(stageDesc, stage_manager.ProtectionReasonKubernetesBasedPolicy, false)
 		})
 	}
 
+	// Custom tags are added to the final repo when there is one, the metadata does not tell which repo it was.
+	customTagRepositories := []string{repository}
+	if finalStagesStorage := m.StorageManager.GetFinalStagesStorage(); finalStagesStorage != nil {
+		customTagRepositories = append(customTagRepositories, finalStagesStorage.Address())
+	}
+
 	for stageID, customTagList := range m.stageManager.GetCustomTagsMetadata() {
 		for _, customTag := range customTagList {
-			handleTagFunc(customTag, stageID, func() {
-				stageDesc := m.stageManager.GetStageDescByStageID(stageID)
-				if stageDesc != nil {
-					// keep existent stage and associated custom tags
-					m.stageManager.MarkStageDescAsProtected(stageDesc, stage_manager.ProtectionReasonKubernetesBasedPolicy, false)
-				} else {
-					// keep custom tags that do not have associated existent stage
-					m.stageManager.ForgetCustomTagsByStageID(stageID)
-				}
-			})
+			for _, customTagRepository := range customTagRepositories {
+				handleTagFunc(customTagRepository, customTag, "", stageID, func() {
+					stageDesc := m.stageManager.GetStageDescByStageID(stageID)
+					if stageDesc != nil {
+						// keep existent stage and associated custom tags
+						m.stageManager.MarkStageDescAsProtected(stageDesc, stage_manager.ProtectionReasonKubernetesBasedPolicy, false)
+					} else {
+						// keep custom tags that do not have associated existent stage
+						m.stageManager.ForgetCustomTagsByStageID(stageID)
+					}
+				})
+			}
 		}
 	}
 
@@ -347,14 +355,22 @@ func (m *cleanupManager) skipStageIDsThatAreUsedInKubernetes(ctx context.Context
 }
 
 func (m *cleanupManager) skipFinalStageIDsThatAreUsedInKubernetes(ctx context.Context, deployedDockerImages []*DeployedDockerImage) error {
+	if m.StorageManager.GetFinalStagesStorage() == nil {
+		return nil
+	}
+	repository := m.StorageManager.GetFinalStagesStorage().Address()
+
+	customTagsByStageID := m.stageManager.GetCustomTagsMetadata()
 	handledDeployedFinalStages := map[string]bool{}
 Loop:
 	for stageDesc := range m.stageManager.GetFinalStageDescSet().Iter() {
 		stageID := stageDesc.StageID.String()
-		dockerImageName := fmt.Sprintf("%s:%s", m.StorageManager.GetFinalStagesStorage().Address(), stageID)
+		tags := append([]string{stageID}, customTagsByStageID[stageID]...)
 
 		for _, deployedDockerImage := range deployedDockerImages {
-			if deployedDockerImage.Name == dockerImageName {
+			if lo.SomeBy(tags, func(tag string) bool {
+				return deployedDockerImage.refersTo(repository, tag, stageDesc.Info.GetDigest())
+			}) {
 				if !handledDeployedFinalStages[stageID] {
 					m.stageManager.MarkFinalStageDescAsProtected(stageDesc, stage_manager.ProtectionReasonKubernetesBasedPolicy, false)
 
@@ -374,6 +390,17 @@ Loop:
 type DeployedDockerImage struct {
 	Name             string
 	ContextResources []*ContextResources
+}
+
+// refersTo matches both REPO:TAG and REPO[:TAG]@DIGEST: Kubernetes ignores the tag of a reference with a digest,
+// so such a reference keeps the image it names by digest as well.
+func (i *DeployedDockerImage) refersTo(repository, tag, digest string) bool {
+	name, deployedDigest, _ := strings.Cut(i.Name, "@")
+	if name == repository+":"+tag {
+		return true
+	}
+
+	return digest != "" && deployedDigest == digest && (name == repository || strings.HasPrefix(name, repository+":"))
 }
 
 type ContextResources struct {

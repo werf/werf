@@ -3,12 +3,15 @@ package container_registry_extensions
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"io"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/werf/werf/v3/pkg/image"
 )
 
 // The manifest-only image is pushed to registries as the scratch from stage base, and every
@@ -16,7 +19,8 @@ import (
 // consumers like dive with EOF, so the layer must always be a valid, non-empty tar archive.
 var _ = Describe("manifest-only image", func() {
 	It("has a single valid empty tar layer with a matching diffID", func() {
-		img := NewManifestOnlyImage(map[string]string{"werf": "test"}, ManifestFormatDocker)
+		img, err := NewManifestOnlyImage(context.Background(), map[string]string{"werf": "test"}, ManifestFormatDocker, image.LayerCompression{})
+		Expect(err).NotTo(HaveOccurred())
 
 		layers, err := img.Layers()
 		Expect(err).NotTo(HaveOccurred())
@@ -48,7 +52,8 @@ var _ = Describe("manifest-only image", func() {
 
 	DescribeTable("keeps manifest, config and layer media types within one format",
 		func(format ManifestFormat, manifestMediaType, configMediaType, layerMediaType types.MediaType) {
-			img := NewManifestOnlyImage(map[string]string{"werf": "test"}, format)
+			img, err := NewManifestOnlyImage(context.Background(), map[string]string{"werf": "test"}, format, image.LayerCompression{})
+			Expect(err).NotTo(HaveOccurred())
 
 			manifest, err := img.Manifest()
 			Expect(err).NotTo(HaveOccurred())
@@ -65,3 +70,26 @@ var _ = Describe("manifest-only image", func() {
 		Entry("oci", ManifestFormatOCI, types.OCIManifestSchema1, types.OCIConfigJSON, types.OCILayer),
 	)
 })
+
+var _ = DescribeTable("scratch layer encoding", func(ctx SpecContext, format string, mediaType types.MediaType, prefix []byte) {
+	img, err := NewManifestOnlyImage(ctx, nil, ManifestFormatOCI, image.LayerCompression{Format: format})
+	Expect(err).NotTo(HaveOccurred())
+	manifest, err := img.Manifest()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(manifest.Layers).To(HaveLen(1))
+	Expect(manifest.Layers[0].MediaType).To(Equal(mediaType))
+	layers, err := img.Layers()
+	Expect(err).NotTo(HaveOccurred())
+	rc, err := layers[0].Compressed()
+	Expect(err).NotTo(HaveOccurred())
+	data, err := io.ReadAll(rc)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(rc.Close()).To(Succeed())
+	Expect(bytes.HasPrefix(data, prefix)).To(BeTrue())
+	if format == image.LayerCompressionNone {
+		Expect(data).To(Equal(ociEmptyUncompressedLayer.content))
+	}
+}, Entry("gzip", "gzip", types.OCILayer, []byte{0x1f, 0x8b}),
+	Entry("zstd", "zstd", types.OCILayerZStd, []byte{0x28, 0xb5, 0x2f, 0xfd}),
+	Entry("none", "none", types.OCIUncompressedLayer, []byte{0}),
+)

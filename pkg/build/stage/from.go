@@ -12,6 +12,7 @@ import (
 	"github.com/werf/werf/v3/pkg/container_backend"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/stapel"
+	"github.com/werf/werf/v3/pkg/storage"
 )
 
 func GenerateFromStage(imageBaseConfig *config.StapelImageBase, baseImageRepoId, imageCacheVersion string, baseStageOptions *BaseStageOptions) *FromStage {
@@ -170,12 +171,12 @@ type ScratchImageStageStorage interface {
 	PostManifest(ctx context.Context, ref string, opts container_backend.PostManifestOpts) error
 }
 
-func (s *FromStage) MutateImage(ctx context.Context, storage ImageMutatorPusher, prevBuiltImage, stageImage *StageImage) error {
+func (s *FromStage) MutateImage(ctx context.Context, mutator ImageMutatorPusher, prevBuiltImage, stageImage *StageImage) error {
 	if !s.fromScratch {
-		return s.BaseStage.MutateImage(ctx, storage, prevBuiltImage, stageImage)
+		return s.BaseStage.MutateImage(ctx, mutator, prevBuiltImage, stageImage)
 	}
 
-	scratchStorage, ok := storage.(ScratchImageStageStorage)
+	scratchStorage, ok := mutator.(ScratchImageStageStorage)
 	if !ok {
 		return fmt.Errorf("scratch from stage storage does not support manifest creation")
 	}
@@ -188,9 +189,13 @@ func (s *FromStage) MutateImage(ctx context.Context, storage ImageMutatorPusher,
 
 	// Scratch starts from an empty image. First create the manifest with service labels, then mutate
 	// the resulting image config so downstream stages see the same metadata as on regular stage images.
-	if err := scratchStorage.PostManifest(ctx, stageImage.Image.Name(), container_backend.PostManifestOpts{CommonOpts: container_backend.CommonOpts{TargetPlatform: s.targetPlatform}, Labels: labelSpecs}); err != nil {
+	if err := scratchStorage.PostManifest(ctx, stageImage.Image.Name(), container_backend.PostManifestOpts{
+		CommonOpts:       container_backend.CommonOpts{TargetPlatform: s.targetPlatform},
+		Labels:           labelSpecs,
+		LayerCompression: stageImage.Image.GetLayerCompression(),
+	}); err != nil {
 		return fmt.Errorf("create scratch stage image: %w", err)
 	}
 
-	return scratchStorage.MutateAndPushImage(ctx, stageImage.Image.Name(), stageImage.Image.Name(), imagePkg.SpecConfig{Labels: serviceLabels}, stageImage.Image)
+	return scratchStorage.MutateAndPushImage(ctx, stageImage.Image.Name(), stageImage.Image.Name(), imagePkg.SpecConfig{Labels: serviceLabels}, stageImage.Image, storage.MutateAndPushImageOptions{})
 }

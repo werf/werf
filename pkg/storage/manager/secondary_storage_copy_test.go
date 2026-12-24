@@ -67,7 +67,7 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 	}
 
 	ginkgo.It("keeps the manifest digest when both storages are registries", func(ctx ginkgo.SpecContext) {
-		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64")
+		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64", image.LayerCompression{})
 		gomega.Expect(err).To(gomega.Succeed())
 
 		destinationName := manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
@@ -83,7 +83,7 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 
 	ginkgo.It("replaces a stale description of the stage in the local manifest cache", func(ctx ginkgo.SpecContext) {
 		cacheStaleDesc(ctx)
-		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64")
+		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, secondary, manager.StagesStorage, manager.StagesStorage.(*storage.RepoStagesStorage).ContainerBackend, "linux/amd64", image.LayerCompression{})
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(cachedDigest(ctx)).To(gomega.Equal(manifestDigest))
 	})
@@ -93,7 +93,7 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		destinationName := manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)
 		backend.EXPECT().RenameImage(gomock.Any(), gomock.Any(), destinationName, false).Return(errors.New("rename refused"))
 
-		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
+		_, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64", image.LayerCompression{})
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("rename refused")))
 	})
 
@@ -122,7 +122,9 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 			return nil
 		})
 		var pushedDigest string
-		backend.EXPECT().Push(gomock.Any(), destinationName, gomock.Any()).DoAndReturn(func(ctx context.Context, ref string, _ container_backend.PushOpts) error {
+		compression := image.LayerCompression{Format: image.LayerCompressionZstd}
+		backend.EXPECT().Push(gomock.Any(), destinationName, gomock.Any()).DoAndReturn(func(ctx context.Context, ref string, opts container_backend.PushOpts) error {
+			gomega.Expect(opts.LayerCompression).To(gomega.Equal(compression))
 			tag, err := name.NewTag(ref)
 			gomega.Expect(err).To(gomega.Succeed())
 			img, err := random.Image(1, 1)
@@ -134,7 +136,7 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 		})
 
 		cacheStaleDesc(ctx)
-		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
+		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64", compression)
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(desc.Info.Name).To(gomega.Equal(destinationName))
 		gomega.Expect(pushedDigest).NotTo(gomega.Equal(manifestDigest))
@@ -151,7 +153,7 @@ var _ = ginkgo.Describe("Copying a stage from a secondary storage", func() {
 
 		// The container backend expects no calls: nothing is pushed.
 		cacheStaleDesc(ctx)
-		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64")
+		desc, err := manager.CopySuitableStageDescByDigest(ctx, secondaryDesc, storage.NewLocalStagesStorage(backend), manager.StagesStorage, backend, "linux/amd64", image.LayerCompression{})
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(desc.Info.Name).To(gomega.Equal(manager.StagesStorage.ConstructStageImageName(manager.ProjectName, stageID.Digest, stageID.CreationTs)))
 		gomega.Expect(desc.Info.GetDigest()).To(gomega.Equal(manifestDigest))

@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
@@ -22,6 +23,7 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/kubectl/pkg/scheme"
 
 	"github.com/werf/common-go/pkg/util"
@@ -180,6 +182,8 @@ func NewCmd(ctx context.Context) *cobra.Command {
 	common.SetupInsecureRegistry(&commonCmdData, cmd)
 	common.SetupSkipTlsVerifyRegistry(&commonCmdData, cmd)
 	common.SetupContainerRegistryMirror(&commonCmdData, cmd)
+	common.SetupCompressionFormat(&commonCmdData, cmd)
+	common.SetupCompressionLevel(&commonCmdData, cmd)
 
 	common.SetupLogOptions(&commonCmdData, cmd)
 	common.SetupLogProjectDir(&commonCmdData, cmd)
@@ -316,12 +320,16 @@ func runMain(ctx context.Context) error {
 	if *commonCmdData.Follow {
 		return common.FollowGitHead(ctx, &commonCmdData, func(ctx context.Context, headCommitGiterminismManager *giterminism_manager.Manager) error {
 			cleanupResources(ctx, pod, secret, namespace, clientFactory)
-
-			if err := run(ctx, pod, secret, namespace, werfConfig, containerBackend, giterminismManager, clientFactory); err != nil {
-				return err
+			if err := waitResourcesDeletion(ctx, pod, namespace, clientFactory); err != nil {
+				return fmt.Errorf("wait for deletion of previously created resources: %w", err)
 			}
 
-			return nil
+			_, headCommitWerfConfig, err := common.GetRequiredWerfConfig(ctx, &commonCmdData, headCommitGiterminismManager, common.GetWerfConfigOptions(&commonCmdData, false))
+			if err != nil {
+				return fmt.Errorf("unable to load werf config: %w", err)
+			}
+
+			return run(ctx, pod, secret, namespace, headCommitWerfConfig, containerBackend, headCommitGiterminismManager, clientFactory)
 		})
 	} else {
 		if err := run(ctx, pod, secret, namespace, werfConfig, containerBackend, giterminismManager, clientFactory); err != nil {
@@ -421,7 +429,7 @@ func run(ctx context.Context, pod, secret, namespace string, werfConfig *config.
 		return err
 	}
 
-	cmdData.Overrides = templateOverrides(cmdData.Overrides, map[string]string{
+	overrides := templateOverrides(cmdData.Overrides, map[string]string{
 		"%pod_name%":        pod,
 		"%container_name%":  pod,
 		"%container_image%": image,
@@ -457,7 +465,7 @@ func run(ctx context.Context, pod, secret, namespace string, werfConfig *config.
 	}
 
 	return logboek.Streams().DoErrorWithoutProxyStreamDataFormatting(func() error {
-		if err := createPod(ctx, namespace, pod, image, secret, commonArgs, userExtraAnnotations, userExtraLabels); err != nil {
+		if err := createPod(ctx, namespace, pod, image, secret, overrides, commonArgs, userExtraAnnotations, userExtraLabels); err != nil {
 			return fmt.Errorf("error creating Pod: %w", err)
 		}
 
@@ -511,10 +519,10 @@ func createCommonKubectlArgs(namespace string) ([]string, error) {
 	return commonArgs, nil
 }
 
-func createPod(ctx context.Context, namespace, pod, image, secret string, extraArgs []string, extraAnnos, extraLabels map[string]string) error {
+func createPod(ctx context.Context, namespace, pod, image, secret, overrides string, extraArgs []string, extraAnnos, extraLabels map[string]string) error {
 	logboek.Context(ctx).LogF("Running pod %q ...\n", pod)
 
-	args, err := createKubectlRunArgs(pod, image, secret, extraArgs, extraAnnos, extraLabels)
+	args, err := createKubectlRunArgs(pod, image, secret, overrides, extraArgs, extraAnnos, extraLabels)
 	if err != nil {
 		return fmt.Errorf("error creating kubectl run args: %w", err)
 	}
@@ -534,7 +542,7 @@ func createPod(ctx context.Context, namespace, pod, image, secret string, extraA
 	return nil
 }
 
-func createKubectlRunArgs(pod, image, secret string, extraArgs []string, extraAnnos, extraLabels map[string]string) ([]string, error) {
+func createKubectlRunArgs(pod, image, secret, userOverrides string, extraArgs []string, extraAnnos, extraLabels map[string]string) ([]string, error) {
 	args := []string{
 		"run",
 		pod,
@@ -547,7 +555,7 @@ func createKubectlRunArgs(pod, image, secret string, extraArgs []string, extraAn
 
 	args = append(args, extraArgs...)
 
-	if overrides, err := generateOverrides(pod, secret, extraAnnos, extraLabels); err != nil {
+	if overrides, err := generateOverrides(pod, secret, userOverrides, extraAnnos, extraLabels); err != nil {
 		return nil, fmt.Errorf("error generating --overrides: %w", err)
 	} else if overrides != nil {
 		args = append(args, "--overrides", string(overrides), "--override-type", "strategic")
@@ -561,11 +569,11 @@ func createKubectlRunArgs(pod, image, secret string, extraArgs []string, extraAn
 }
 
 // Can return nil overrides.
-func generateOverrides(container, secret string, extraAnnos, extraLabels map[string]string) ([]byte, error) {
+func generateOverrides(container, secret, userOverrides string, extraAnnos, extraLabels map[string]string) ([]byte, error) {
 	codec := runtime.NewCodec(scheme.DefaultJSONEncoder(), scheme.Codecs.UniversalDeserializer())
 
 	podOverrides := &corev1.Pod{}
-	if err := runtime.DecodeInto(codec, []byte(cmdData.Overrides), podOverrides); err != nil {
+	if err := runtime.DecodeInto(codec, []byte(userOverrides), podOverrides); err != nil {
 		return nil, fmt.Errorf("error decoding --overrides: %w", err)
 	}
 
@@ -876,6 +884,46 @@ func cleanupResources(ctx context.Context, pod, secret, namespace string, client
 	}
 }
 
+func waitResourcesDeletion(ctx context.Context, pod, namespace string, clientFactory kube.ClientFactorier) error {
+	if !cmdData.Rm || *commonCmdData.DryRun {
+		return nil
+	}
+
+	if err := waitDeletion(ctx, func(ctx context.Context) (v1.Object, error) {
+		return clientFactory.Static().CoreV1().Pods(namespace).Get(ctx, pod, v1.GetOptions{})
+	}); err != nil {
+		return fmt.Errorf("pod %s/%s: %w", namespace, pod, err)
+	}
+
+	if !cmdData.RmWithNamespace {
+		return nil
+	}
+
+	if err := waitDeletion(ctx, func(ctx context.Context) (v1.Object, error) {
+		return clientFactory.Static().CoreV1().Namespaces().Get(ctx, namespace, v1.GetOptions{})
+	}); err != nil {
+		return fmt.Errorf("namespace %q: %w", namespace, err)
+	}
+
+	return nil
+}
+
+func waitDeletion(ctx context.Context, get func(ctx context.Context) (v1.Object, error)) error {
+	return wait.PollUntilContextCancel(ctx, 500*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		obj, err := get(ctx)
+		if errorsK8s.IsNotFound(err) {
+			return true, nil
+		} else if errorsK8s.IsForbidden(err) {
+			logboek.Context(ctx).Warn().LogF("WARNING: unable to check that the previously created resource is deleted: %s\n", err)
+			return true, nil
+		} else if err != nil {
+			return false, err
+		}
+
+		return obj.GetDeletionTimestamp() == nil, nil
+	})
+}
+
 func createNamespace(ctx context.Context, namespace string, clientFactory kube.ClientFactorier) error {
 	if *commonCmdData.DryRun {
 		return nil
@@ -944,7 +992,7 @@ func createDockerRegistrySecret(ctx context.Context, name, namespace string, ref
 
 	logboek.Context(ctx).LogF("Creating secret %q ...\n", name)
 	if _, err := clientFactory.Static().CoreV1().Secrets(namespace).Create(ctx, secret, v1.CreateOptions{}); err != nil {
-		return fmt.Errorf("error creating secret %s/%s: %w", namespace, secret, err)
+		return fmt.Errorf("error creating secret %s/%s: %w", namespace, name, err)
 	}
 
 	return nil

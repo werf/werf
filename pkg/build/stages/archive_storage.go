@@ -1,12 +1,17 @@
 package stages
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"slices"
+
+	"github.com/samber/lo"
 
 	"github.com/werf/logboek"
 	"github.com/werf/werf/v3/pkg/build"
+	"github.com/werf/werf/v3/pkg/docker_registry"
 	"github.com/werf/werf/v3/pkg/image"
 )
 
@@ -62,6 +67,12 @@ func (s *ArchiveStorage) copyAllFromRemote(ctx context.Context, fromRemote *Remo
 		return fmt.Errorf("unable to get stages: %w", err)
 	}
 
+	// The layers of a multi-platform image are restored from its platform stages.
+	slices.SortStableFunc(stageIds, func(a, b image.StageID) int {
+		return cmp.Compare(lo.Ternary(a.IsMultiplatform, 1, 0), lo.Ternary(b.IsMultiplatform, 1, 0))
+	})
+
+	archivedLayers := docker_registry.ArchivedLayers{}
 	return s.Writer.WithTask(ctx, func(writer ArchiveStorageWriter) error {
 		for _, stageId := range stageIds {
 			logboek.Context(ctx).Default().LogFDetails("Copying stage: %s\n", stageId)
@@ -75,7 +86,7 @@ func (s *ArchiveStorage) copyAllFromRemote(ctx context.Context, fromRemote *Remo
 			tag := stageDesc.Info.Tag
 
 			if err := writer.WriteStageArchive(tag, func(w io.Writer) error {
-				return fromRemote.RegistryClient.PullImageArchive(ctx, w, stageRef)
+				return fromRemote.RegistryClient.PullImageArchive(ctx, w, stageRef, archivedLayers)
 			}); err != nil {
 				return fmt.Errorf("error copying stage %q: %w", stageRef, err)
 			}
@@ -109,12 +120,13 @@ func (s *ArchiveStorage) copyCurrentBuildFromRemote(ctx context.Context, fromRem
 				}
 			}
 
+			archivedLayers := docker_registry.ArchivedLayers{}
 			for _, infoGetter := range infoGetters {
 				logboek.Context(ctx).Default().LogFDetails("Copying stage: %s\n", infoGetter.Tag)
 
 				stageRef := infoGetter.GetName()
 				if err := writer.WriteStageArchive(infoGetter.Tag, func(w io.Writer) error {
-					return fromRemote.RegistryClient.PullImageArchive(ctx, w, stageRef)
+					return fromRemote.RegistryClient.PullImageArchive(ctx, w, stageRef, archivedLayers)
 				}); err != nil {
 					return fmt.Errorf("error copying stage %q: %w", stageRef, err)
 				}

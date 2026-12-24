@@ -55,36 +55,6 @@ func (mr *MockGitRepositoryMockRecorder) GetName() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetName", reflect.TypeOf((*MockGitRepository)(nil).GetName))
 }
 
-// IsCommitDirectoryExist mocks base method.
-func (m *MockGitRepository) IsCommitDirectoryExist(ctx context.Context, commit, path string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsCommitDirectoryExist", ctx, commit, path)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// IsCommitDirectoryExist indicates an expected call of IsCommitDirectoryExist.
-func (mr *MockGitRepositoryMockRecorder) IsCommitDirectoryExist(ctx, commit, path any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsCommitDirectoryExist", reflect.TypeOf((*MockGitRepository)(nil).IsCommitDirectoryExist), ctx, commit, path)
-}
-
-// IsCommitFileExist mocks base method.
-func (m *MockGitRepository) IsCommitFileExist(ctx context.Context, commit, path string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsCommitFileExist", ctx, commit, path)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// IsCommitFileExist indicates an expected call of IsCommitFileExist.
-func (mr *MockGitRepositoryMockRecorder) IsCommitFileExist(ctx, commit, path any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsCommitFileExist", reflect.TypeOf((*MockGitRepository)(nil).IsCommitFileExist), ctx, commit, path)
-}
-
 // PlainOpen mocks base method.
 func (m *MockGitRepository) PlainOpen() (*git.Repository, error) {
 	m.ctrl.T.Helper()

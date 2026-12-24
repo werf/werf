@@ -88,6 +88,8 @@ type ConveyorOptions struct {
 	ImagesToProcess    config.ImagesToProcess
 	UseBuildReport     bool
 	BuildReportPath    string
+	// LayerCompression applies to the images without compression settings in werf.yaml.
+	LayerCompression imagePkg.LayerCompression
 }
 
 func NewConveyor(werfConfig *config.WerfConfig, giterminismManager giterminism_manager.Interface, projectDir, baseTmpDir string, containerBackend container_backend.ContainerBackend, storageManager manager.StorageManagerInterface, storageLockManager lock_manager.Interface, opts ConveyorOptions) *Conveyor {
@@ -135,6 +137,8 @@ func NewConveyor(werfConfig *config.WerfConfig, giterminismManager giterminism_m
 			ProjectName:        c.ProjectName(),
 			ContainerWerfDir:   c.containerWerfDir,
 			TmpDir:             c.tmpDir,
+
+			DefaultLayerCompression: opts.LayerCompression,
 		},
 		ImagesToProcess:     opts.ImagesToProcess,
 		RemoteGitTasksLimit: remoteGitTasksLimit,
@@ -531,17 +535,8 @@ func (c *Conveyor) GetImageInfoGettersWithOpts(opts imagePkg.InfoGetterOptions) 
 		if _, isLocal := c.StorageManager.GetStagesStorage().(*storage.LocalStagesStorage); !isLocal {
 			if len(targetPlatforms) > 1 {
 				img := c.imagesTree.GetMultiplatformImage(name)
-
-				for _, pImg := range img.Images {
-					for _, stg := range pImg.GetStages() {
-						stageImage := stg.GetStageImage()
-						if stageImage != nil {
-							stDesc := stageImage.Image.GetStageDesc()
-							getter := c.StorageManager.GetImageInfoGetter(stageImage.Image.Name(), stDesc, opts)
-							infoGetters = append(infoGetters, getter)
-						}
-					}
-				}
+				getter := c.StorageManager.GetImageInfoGetter(img.Name, img.GetStageDesc(), opts)
+				infoGetters = append(infoGetters, getter)
 			}
 		}
 	}
@@ -670,6 +665,10 @@ func (c *Conveyor) Build(ctx context.Context, opts BuildOptions) ([]*ImagesRepor
 		return nil, err
 	}
 
+	if err := c.checkManifestAnnotationsSupported(); err != nil {
+		return nil, err
+	}
+
 	buildCtx, buf := c.prepareBuildCtx(ctx)
 
 	phases := []Phase{
@@ -713,6 +712,45 @@ func (c *Conveyor) determineStages(ctx context.Context) error {
 func (c *Conveyor) doDetermineStages(ctx context.Context) error {
 	if err := c.imagesTree.Calculate(ctx); err != nil {
 		return fmt.Errorf("unable to calculate images tree: %w", err)
+	}
+
+	return c.checkStapelCompressionSupported()
+}
+
+func (c *Conveyor) checkStapelCompressionSupported() error {
+	if !c.UseLegacyStapelBuilder(c.ContainerBackend) {
+		return nil
+	}
+
+	for _, img := range c.imagesTree.GetImages() {
+		if img.IsDockerfileImage {
+			continue
+		}
+		compression := img.LayerCompression()
+		if compression.Level == nil || (compression.Format != "" && compression.Format != imagePkg.LayerCompressionGzip) {
+			continue
+		}
+
+		// Docker commits Stapel layers as gzip before BuildKit can apply a level.
+		// Manifest-only stages bypass docker commit.
+		for _, stg := range img.GetStages() {
+			if stg.IsBuildable() {
+				return fmt.Errorf("image %q: Docker does not support setting the gzip compression level for Stapel builds: omit the level or use Buildah", img.Name)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Conveyor) checkManifestAnnotationsSupported() error {
+	if _, isLocal := c.StorageManager.GetStagesStorage().(*storage.LocalStagesStorage); !isLocal {
+		return nil
+	}
+
+	for _, img := range c.imagesTree.GetImages() {
+		if len(img.GetManifestAnnotations()) > 0 {
+			return fmt.Errorf("image %q sets imageSpec.manifest.annotations, which the local stages storage cannot store: use --repo to set a container registry", img.Name)
+		}
 	}
 
 	return nil
@@ -1096,10 +1134,16 @@ func (c *Conveyor) GetOrCreateStageImage(name string, prevStageImage *stage.Stag
 	}
 
 	i := container_backend.NewLegacyStageImage(extractLegacyStageImage(prevStageImage), name, c.ContainerBackend, img.TargetPlatform)
+	i.SetLayerCompression(img.LayerCompression())
 
 	resolvePrevStageBaseImage := func(prevStageImage *stage.StageImage) string {
 		if prevStageImage == nil || prevStageImage.Image == nil {
 			return ""
+		}
+		// Publishing a stage in the OCI image format converts its config, so the ID in the description
+		// of a published stage does not address the local image built before; its tag does.
+		if prevStageImage.Image.GetLayerCompression().PublishesOCIImage() {
+			return prevStageImage.Image.Name()
 		}
 		if stageDesc := prevStageImage.Image.GetStageDesc(); stageDesc != nil && stageDesc.Info != nil {
 			if _, err := digest.Parse(stageDesc.Info.ID); err == nil {

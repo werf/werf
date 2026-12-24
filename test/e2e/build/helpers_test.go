@@ -6,12 +6,23 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	. "github.com/onsi/gomega"
+
+	"github.com/werf/werf/v3/pkg/docker"
 )
+
+func dockerUsesContainerdStore(ctx context.Context) bool {
+	dockerCtx, err := docker.NewContextWithStreams(ctx, io.Discard, io.Discard)
+	Expect(err).NotTo(HaveOccurred())
+	info, err := docker.Info(dockerCtx)
+	Expect(err).NotTo(HaveOccurred())
+	return slices.Contains(info.DriverStatus, [2]string{"driver-type", "io.containerd.snapshotter.v1"})
+}
 
 type gitOwnershipTestOptions struct {
 	setupEnvOptions

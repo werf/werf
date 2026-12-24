@@ -63,7 +63,7 @@ jobs:
           EOF
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.14.2
+        uses: werf/trdl/actions/setup-app@039be0819159292ecea124543a5fa44af84ba429 # v0.14.2
         with:
           preset: werf
           group: "3"

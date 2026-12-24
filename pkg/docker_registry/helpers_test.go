@@ -1,6 +1,8 @@
 package docker_registry
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,12 +17,20 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/static"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/opstats"
 )
 
@@ -635,4 +645,184 @@ func (t *registryRetryRequestTransport) RoundTrip(req *http.Request) (*http.Resp
 		req = req.WithContext(context.WithValue(req.Context(), registryRetryContextKey{}, true))
 	}
 	return t.underlying.RoundTrip(req)
+}
+
+type manifestListChild struct {
+	platform        string
+	manifestType    types.MediaType
+	configType      types.MediaType
+	layerType       types.MediaType
+	expectedTypeOut types.MediaType
+}
+
+var (
+	dockerChild = manifestListChild{
+		platform:        "linux/amd64",
+		manifestType:    types.DockerManifestSchema2,
+		configType:      types.DockerConfigJSON,
+		layerType:       types.DockerLayer,
+		expectedTypeOut: types.DockerManifestSchema2,
+	}
+	ociZstdChild = manifestListChild{
+		platform:        "linux/arm64",
+		manifestType:    types.OCIManifestSchema1,
+		configType:      types.OCIConfigJSON,
+		layerType:       types.OCILayerZStd,
+		expectedTypeOut: types.OCIManifestSchema1,
+	}
+	dockerUncompressedChild = manifestListChild{
+		platform:     "linux/amd64",
+		manifestType: types.DockerManifestSchema2,
+		configType:   types.DockerConfigJSON,
+		layerType:    types.DockerUncompressedLayer,
+	}
+	ociGzipArm64Child = manifestListChild{
+		platform:     "linux/arm64",
+		manifestType: types.OCIManifestSchema1,
+		configType:   types.OCIConfigJSON,
+		layerType:    types.OCILayer,
+	}
+	ociUncompressedChild = manifestListChild{
+		platform:        "linux/arm64",
+		manifestType:    types.OCIManifestSchema1,
+		configType:      types.OCIConfigJSON,
+		layerType:       types.OCIUncompressedLayer,
+		expectedTypeOut: types.OCIManifestSchema1,
+	}
+	ociGzipChild = manifestListChild{
+		platform:        "linux/amd64",
+		manifestType:    types.OCIManifestSchema1,
+		configType:      types.OCIConfigJSON,
+		layerType:       types.OCILayer,
+		expectedTypeOut: types.OCIManifestSchema1,
+	}
+)
+
+func buildChildImage(child manifestListChild) v1.Image {
+	platform, err := v1.ParsePlatform(child.platform)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	content := []byte("layer-" + child.platform)
+	if child.layerType == types.DockerLayer || child.layerType == types.OCILayer {
+		content = gzipBytes(content)
+	}
+	img, err := mutate.Append(empty.Image, mutate.Addendum{
+		Layer: static.NewLayer(content, child.layerType),
+	})
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	cf, err := img.ConfigFile()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	cf.OS, cf.Architecture, cf.Variant = platform.OS, platform.Architecture, platform.Variant
+	img, err = mutate.ConfigFile(img, cf)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	img = mutate.MediaType(img, child.manifestType)
+	img = mutate.ConfigMediaType(img, child.configType)
+
+	return img
+}
+
+func pushChildImages(ctx context.Context, registryAPI *api, repo string, children []manifestListChild) ([]*image.Info, []string) {
+	manifests := make([]*image.Info, 0, len(children))
+	platforms := make([]string, 0, len(children))
+
+	for i, child := range children {
+		ref := fmt.Sprintf("%s:child-%d", repo, i)
+		parsedRef, err := name.ParseReference(ref, registryAPI.parseReferenceOptionsForHost(ref)...)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(registryAPI.writeToRemote(ctx, parsedRef, buildChildImage(child))).To(gomega.Succeed())
+
+		manifests = append(manifests, &image.Info{Name: ref})
+		platforms = append(platforms, child.platform)
+	}
+
+	return manifests, platforms
+}
+
+type fakeVendorResponse struct {
+	status int
+	body   string
+}
+
+// fakeVendorAPI answers the requests listed in responses and fails the spec on
+// any other request, or on a request without the expected credentials.
+type fakeVendorAPI struct {
+	authorization string
+	responses     map[string]fakeVendorResponse
+	requests      []string
+	loginBody     map[string]string
+}
+
+func newFakeVendorAPI(authorization string) *fakeVendorAPI {
+	return &fakeVendorAPI{authorization: authorization, responses: map[string]fakeVendorResponse{}}
+}
+
+func (a *fakeVendorAPI) client() *http.Client {
+	return &http.Client{Transport: bearerRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		request := req.Method + " " + req.URL.String()
+		a.requests = append(a.requests, request)
+
+		response, ok := a.responses[request]
+		if !ok {
+			return nil, fmt.Errorf("unexpected request %s", request)
+		}
+
+		if req.Method == http.MethodPost {
+			if err := json.NewDecoder(req.Body).Decode(&a.loginBody); err != nil {
+				return nil, fmt.Errorf("decode login body: %w", err)
+			}
+		} else if actual := req.Header.Get("Authorization"); actual != a.authorization {
+			return nil, fmt.Errorf("unexpected authorization %q of %s", actual, request)
+		}
+
+		return &http.Response{
+			StatusCode: response.status,
+			Status:     http.StatusText(response.status),
+			Body:       io.NopCloser(strings.NewReader(response.body)),
+			Request:    req,
+		}, nil
+	})}
+}
+
+func countStoredLayers(index v1.ImageIndex) int {
+	manifest, err := index.IndexManifest()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	count := 0
+	for _, desc := range manifest.Manifests {
+		img, err := index.Image(desc.Digest)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		layers, err := img.Layers()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, layer := range layers {
+			exists, err := partial.Exists(layer)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			if exists {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func configDigest(img v1.Image) v1.Hash {
+	digest, err := img.ConfigName()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return digest
+}
+
+func gzipBytes(data []byte) []byte {
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	_, err := w.Write(data)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(w.Close()).To(gomega.Succeed())
+	return buf.Bytes()
+}
+
+type bytesArchiveOpener []byte
+
+func (opener bytesArchiveOpener) Open() (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(opener)), nil
 }

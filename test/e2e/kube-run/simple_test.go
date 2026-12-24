@@ -1,6 +1,10 @@
 package e2e_kube_run_test
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -9,6 +13,7 @@ import (
 	"github.com/werf/common-go/pkg/util"
 	"github.com/werf/werf/v3/test/pkg/report"
 	"github.com/werf/werf/v3/test/pkg/suite_init"
+	"github.com/werf/werf/v3/test/pkg/utils"
 	"github.com/werf/werf/v3/test/pkg/werf"
 )
 
@@ -207,6 +212,92 @@ var _ = Describe("Simple kube-run", Label("e2e", "kube-run", "simple"), func() {
 			},
 			SpecTimeout(time.Minute*3),
 		),
+	)
+
+	DescribeTable("should copy files to and from the pod",
+		func(ctx SpecContext, exitCode int) {
+			setupEnv()
+			repoDirname := "repo0"
+			podName := "kube-run-copy-" + utils.GetRandomString(6)
+
+			SuiteData.InitTestRepo(ctx, repoDirname, "simple/state0")
+			werfProject := werf.NewProject(SuiteData.WerfBinPath, SuiteData.GetTestRepoPath(repoDirname))
+
+			localDir := GinkgoT().TempDir()
+			input := filepath.Join(localDir, "input.txt")
+			output := filepath.Join(localDir, "output.txt")
+			Expect(os.WriteFile(input, []byte("from host\n"), 0o644)).To(Succeed())
+
+			combinedOut := werfProject.KubeRun(ctx, &werf.KubeRunOptions{
+				Command: []string{"sh", "-ec", fmt.Sprintf(`cat /tmp/input.txt > /tmp/result.txt; echo "from $POD_NAME" >> /tmp/result.txt; exit %d`, exitCode)},
+				CommonOptions: werf.CommonOptions{
+					ShouldFail: exitCode != 0,
+					ExtraArgs: []string{
+						"--pod", podName,
+						"--copy-to", input + ":/tmp/input.txt",
+						"--copy-from", "/tmp/result.txt:" + output,
+						"--overrides", `{"spec":{"containers":[{"name":"%container_name%","image":"%container_image%","env":[{"name":"POD_NAME","value":"%pod_name%"}]}]}}`,
+					},
+				},
+			})
+			Expect(combinedOut).To(ContainSubstring("Cleaning up pod"))
+
+			result, err := os.ReadFile(output)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(result)).To(Equal("from host\nfrom " + podName + "\n"))
+		},
+		Entry("when the command succeeds", 0),
+		Entry("when the command fails", 1),
+	)
+
+	DescribeTable("should run every new commit with --follow",
+		func(ctx SpecContext, extraArgs ...string) {
+			setupEnv()
+			repoDirname := "repo0"
+
+			SuiteData.InitTestRepo(ctx, repoDirname, "simple/state0")
+			repoPath := SuiteData.GetTestRepoPath(repoDirname)
+			werfProject := werf.NewProject(SuiteData.WerfBinPath, repoPath)
+			firstRunResult := filepath.Join(GinkgoT().TempDir(), "result")
+
+			outCh := make(chan string, 1)
+			go func() {
+				defer GinkgoRecover()
+				defer close(outCh)
+				outCh <- werfProject.KubeRun(ctx, &werf.KubeRunOptions{
+					Command: []string{"sh", "-ec", `echo "image=$IMAGE" | tee /tmp/result; cat /opt/*.txt || true`},
+					Image:   "main",
+					CommonOptions: werf.CommonOptions{
+						ShouldFail:            true,
+						CancelOnOutput:        "content of the second commit",
+						CancelOnOutputTimeout: time.Minute * 2,
+						ExtraArgs: append([]string{
+							"--follow",
+							"--copy-from", "/tmp/result:" + firstRunResult,
+							"--overrides", `{"spec":{"containers":[{"name":"%container_name%","image":"%container_image%","env":[{"name":"IMAGE","value":"%container_image%"}]}]}}`,
+						}, extraArgs...),
+					},
+				})
+			}()
+			Eventually(firstRunResult).WithContext(ctx).WithTimeout(time.Minute * 2).Should(BeARegularFile())
+
+			werfConfigPath := filepath.Join(repoPath, "werf.yaml")
+			werfConfig, err := os.ReadFile(werfConfigPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(werfConfigPath, append(werfConfig, "  - add: /second.txt\n    to: /opt/second.txt\n"...), 0o644)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(repoPath, "second.txt"), []byte("content of the second commit\n"), 0o644)).To(Succeed())
+			utils.RunSucceedCommand(ctx, repoPath, "git", "add", ".")
+			utils.RunSucceedCommand(ctx, repoPath, "git", "commit", "-m", "second")
+
+			var out string
+			Eventually(ctx, outCh).WithTimeout(time.Minute * 3).Should(Receive(&out))
+			Expect(out).To(ContainSubstring("content of the second commit"))
+			images := regexp.MustCompile(`image=\S+`).FindAllString(out, -1)
+			Expect(images).To(HaveLen(2))
+			Expect(images[0]).NotTo(Equal(images[1]))
+		},
+		Entry("keeping the namespace", SpecTimeout(time.Minute*6)),
+		Entry("removing the namespace after every run", SpecTimeout(time.Minute*6), "--rm-with-namespace"),
 	)
 })
 

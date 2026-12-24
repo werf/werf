@@ -1,0 +1,42 @@
+project: werf-test-e2e-build-local-compression
+configVersion: 1
+
+---
+image: history-none
+dockerfile: Dockerfile
+compression:
+  format: none
+imageSpec:
+  clearHistory: true
+
+---
+image: history-zstd
+dockerfile: Dockerfile
+compression:
+  format: zstd
+imageSpec:
+  clearHistory: true
+
+---
+image: scratch-none
+from: scratch
+compression:
+  format: none
+
+---
+image: scratch-zstd
+from: scratch
+compression:
+  format: zstd
+
+---
+image: scratch-gzip
+from: scratch
+compression:
+  format: gzip
+
+---
+image: history-default
+dockerfile: Dockerfile.default
+imageSpec:
+  clearHistory: true

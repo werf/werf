@@ -69,6 +69,12 @@ func (c *rawMetaCleanup) UnmarshalYAML(unmarshal func(interface{}) error) error 
 		return err
 	}
 
+	for _, policy := range c.KeepPolicies {
+		if policy == nil {
+			return newDetailedConfigError("cleanup keep policy cannot be empty!", c, c.rawMeta.doc)
+		}
+	}
+
 	return nil
 }
 

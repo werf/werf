@@ -12,10 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/moby/buildkit/frontend/dockerfile/instructions"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/samber/lo"
 	"go.podman.io/buildah/define"
+	"go.podman.io/buildah/docker"
 	"go.podman.io/common/libimage"
 	imagetypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
@@ -26,6 +29,7 @@ import (
 	"github.com/werf/common-go/pkg/util"
 	"github.com/werf/logboek"
 	"github.com/werf/werf/v3/pkg/buildah/thirdparty"
+	"github.com/werf/werf/v3/pkg/image"
 )
 
 var _ = Describe("buildah", func() {
@@ -148,6 +152,17 @@ var _ = Describe("buildah", func() {
 		Entry("default network gets its own namespace", "default", define.NetworkDefault, false),
 		Entry("host network shares the host namespace", "host", define.NetworkEnabled, true),
 		Entry("none disables networking in its own namespace", "none", define.NetworkDisabled, false),
+	)
+
+	DescribeTable("generateRunMounts passes the mount mode in octal, as buildah parses it",
+		func(mountType instructions.MountType, mode uint64, expected string) {
+			mounts := generateRunMounts([]*instructions.Mount{{Type: mountType, Target: "/target", Mode: &mode}})
+			Expect(mounts).To(HaveLen(1))
+			Expect(strings.Split(mounts[0], ",")).To(ContainElement(expected))
+		},
+		Entry("cache", instructions.MountTypeCache, uint64(0o755), "mode=0755"),
+		Entry("secret", instructions.MountTypeSecret, uint64(0o400), "mode=0400"),
+		Entry("ssh", instructions.MountTypeSSH, uint64(0o600), "mode=0600"),
 	)
 
 	It("should reject a network mode buildah cannot honor", func() {
@@ -1350,16 +1365,22 @@ location = "dropin-mirror.example.com"
 			Entry("an xattr of native OverlayFS set by root, native OverlayFS supported", "yes", 0, func() { setLayerXattr("layer-1-native", "trusted.overlay.opaque") }, true),
 		)
 
-		DescribeTable("should fail with the driver flag path when the layers of a storage with a damaged driver flag have no traces of its mode",
+		DescribeTable("should use the native overlay check when the layers do not identify the storage mode",
 			func(flag string, addLayers func(), nativeOverlaySupported bool) {
 				writeFlag(graphRoot, "false")
 				writeFlag(driverHome, flag)
 				addLayers()
 				nativeSupported = nativeOverlaySupported
 
-				_, err := openOverlay()
-				Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
-				Expect(probedHomes).To(BeEmpty())
+				storeOpts, err := openOverlay()
+				Expect(err).NotTo(HaveOccurred())
+				if nativeOverlaySupported {
+					Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+				} else {
+					Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+				}
+				Expect(probedHomes).To(Equal([]string{graphRoot}))
+				Expect(lockedRoots).To(Equal([]string{graphRoot}))
 				Expect(readFlag(driverHome)).To(Equal(flag))
 				Expect(readFlag(graphRoot)).To(Equal("false"))
 			},
@@ -1377,19 +1398,26 @@ location = "dropin-mirror.example.com"
 			}, true),
 		)
 
-		DescribeTable("should refuse an empty or damaged flag of a storage without layers instead of taking it for native OverlayFS",
-			func(flag string) {
+		DescribeTable("should use the native overlay check for a storage without layers and with a damaged flag",
+			func(flag string, nativeOverlaySupported bool) {
 				writeFlag(graphRoot, "false")
 				writeFlag(driverHome, flag)
-				nativeSupported = true
+				nativeSupported = nativeOverlaySupported
 
-				_, err := openOverlay()
-				Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
-				Expect(probedHomes).To(BeEmpty())
+				storeOpts, err := openOverlay()
+				Expect(err).NotTo(HaveOccurred())
+				if nativeOverlaySupported {
+					Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+				} else {
+					Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
+				}
+				Expect(probedHomes).To(Equal([]string{graphRoot}))
+				Expect(lockedRoots).To(Equal([]string{graphRoot}))
 				Expect(readFlag(driverHome)).To(Equal(flag))
 			},
-			Entry("an empty flag", ""),
-			Entry("a flag with unexpected content", "yes"),
+			Entry("an empty flag and native overlay supported", "", true),
+			Entry("an empty flag and native overlay not supported", "", false),
+			Entry("a flag with unexpected content", "yes", true),
 		)
 
 		It("should fail naming fuse-overlayfs when the layers of a storage with a damaged driver flag have fuse-overlayfs traces and the binary is missing", func() {
@@ -1432,9 +1460,10 @@ location = "dropin-mirror.example.com"
 			}
 
 			storeOpts, err := openOverlay()
-			Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
-			Expect(storeOpts).To(BeNil())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
 			Expect(unlocked).To(BeTrue())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
 		})
 
 		It("should fail with the driver flag path when the storage with a damaged driver flag cannot be locked", func() {
@@ -1498,15 +1527,15 @@ location = "dropin-mirror.example.com"
 			Expect(readFlag(driverHome)).To(Equal("true"))
 		})
 
-		It("should not choose a mode for a storage whose truncated flag cannot be restored from the layers", func() {
+		It("should use the native overlay check for a truncated flag with unrecognized layers", func() {
 			writeFlag(driverHome, "")
 			addLayerWithoutTraces()
 
-			_, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
-			Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
+			storeOpts, err := NewNativeStoreOptions(1000, StorageDriverOverlay)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
 			Expect(readFlag(driverHome)).To(BeEmpty())
-			Expect(filepath.Join(graphRoot, ".has-mount-program")).NotTo(BeAnExistingFile())
-			expectStorageUnlocked()
+			Expect(readFlag(graphRoot)).To(Equal("false"))
 		})
 
 		newTestContext := func() context.Context {
@@ -1553,12 +1582,14 @@ location = "dropin-mirror.example.com"
 			Expect(flagExists(driverHome)).To(BeFalse())
 		})
 
-		It("should fail with the flag path for a storage without the flag whose layers have no traces", func() {
+		It("should probe native overlay for a storage without the flag whose layers have no traces", func() {
 			addLayerWithoutTraces()
 
-			_, err := openOverlay()
-			Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
-			Expect(probedHomes).To(BeEmpty())
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
+			Expect(lockedRoots).To(Equal([]string{graphRoot}))
 			Expect(flagExists(driverHome)).To(BeFalse())
 		})
 
@@ -1638,16 +1669,16 @@ location = "dropin-mirror.example.com"
 			Expect(readFlag(driverHome)).To(Equal("true"))
 		})
 
-		It("should not open natively a flag truncated and then set to true under the storage lock", func() {
+		It("should use the flag set under the storage lock after the native fallback", func() {
 			skipOnOverlayfs()
 			writeFlag(driverHome, "")
 
-			// Stage one, truncation: the empty flag is not decided, so nothing is opened.
-			_, err := openOverlay()
-			Expect(err).To(MatchError(ContainSubstring(filepath.Join(driverHome, ".has-mount-program"))))
-			Expect(probedHomes).To(BeEmpty())
+			storeOpts, err := openOverlay()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storeOpts.GraphDriverOptions).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
 
-			// Stage two, under the storage lock: the flag is set to true, and the store is opened as it was decided.
+			// A later open must honor the flag restored under the storage lock.
 			unlock, err := lockGraphRoot(graphRoot)
 			Expect(err).NotTo(HaveOccurred())
 			writeFlag(driverHome, "true")
@@ -1665,10 +1696,75 @@ location = "dropin-mirror.example.com"
 			Expect(readFlag(driverHome)).To(Equal("true"))
 
 			GinkgoT().Setenv("PATH", filepath.Dir(fuseBinPath))
-			storeOpts, err := openOverlay()
+			storeOpts, err = openOverlay()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(storeOpts.GraphDriverOptions).To(ContainElement("overlay.mount_program=" + fuseBinPath))
-			Expect(probedHomes).To(BeEmpty())
+			Expect(probedHomes).To(Equal([]string{graphRoot}))
 		})
 	})
+})
+
+var _ = Describe("NewBuildah", func() {
+	It("rejects an unknown compression format before initializing the backend", func(ctx SpecContext) {
+		_, err := NewBuildah(ctx, ModeNative, BuildahOpts{
+			CommonBuildahOpts: CommonBuildahOpts{TmpDir: GinkgoT().TempDir(), LayerCompression: image.LayerCompression{Format: "lz4"}},
+		})
+		Expect(err).To(MatchError(ContainSubstring(`unable to configure layer compression: unexpected compression format "lz4"`)))
+	})
+
+	It("rejects an out of range compression level before initializing the backend", func(ctx SpecContext) {
+		_, err := NewBuildah(ctx, ModeNative, BuildahOpts{
+			CommonBuildahOpts: CommonBuildahOpts{TmpDir: GinkgoT().TempDir(), LayerCompression: image.LayerCompression{Format: image.LayerCompressionZstd, Level: lo.ToPtr(100)}},
+		})
+		Expect(err).To(MatchError(ContainSubstring("unexpected compression level 100: expected 1-22 for the zstd compression format")))
+	})
+})
+
+var _ = Describe("NativeBuildah.Push", func() {
+	DescribeTable("refuses to push an image whose Docker-only config fields OCI cannot hold",
+		func(config docker.V2Image, expectedFields string) {
+			store, ref := newStoreWithImage(config)
+			nativeBuildah := &NativeBuildah{Store: store, pushCompression: mustPushCompression(image.LayerCompressionZstd, nil)}
+
+			err := nativeBuildah.Push(context.Background(), ref, PushOpts{})
+			Expect(err).To(MatchError(ContainSubstring(expectedFields)))
+			Expect(err).To(MatchError(ContainSubstring(`compression format "zstd"`)))
+			Expect(err).NotTo(MatchError(ContainSubstring("error pushing image")))
+		},
+		Entry("healthcheck", dockerConfig(docker.Config{Healthcheck: &docker.HealthConfig{Test: []string{"CMD-SHELL", "true"}}}), "HEALTHCHECK"),
+		Entry("onbuild", dockerConfig(docker.Config{OnBuild: []string{"RUN true"}}), "ONBUILD"),
+		Entry("shell", dockerConfig(docker.Config{Shell: []string{"/bin/bash", "-c"}}), "SHELL"),
+		Entry("all of them at once", dockerConfig(docker.Config{
+			Healthcheck: &docker.HealthConfig{Test: []string{"CMD-SHELL", "true"}},
+			OnBuild:     []string{"RUN true"},
+			Shell:       []string{"/bin/bash", "-c"},
+		}), "HEALTHCHECK, ONBUILD, SHELL"),
+	)
+
+	DescribeTable("lets an image reach the registry push",
+		func(compressionFormat string, config docker.V2Image) {
+			store, ref := newStoreWithImage(config)
+			nativeBuildah := &NativeBuildah{Store: store, pushCompression: mustPushCompression(compressionFormat, nil)}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			err := nativeBuildah.Push(ctx, ref, PushOpts{})
+			Expect(err).To(MatchError(ContainSubstring("error pushing image")))
+		},
+		Entry("zstd compression without Docker-only config fields", image.LayerCompressionZstd, dockerConfig(docker.Config{Entrypoint: []string{"/bin/true"}})),
+		Entry("default compression with Docker-only config fields", "", dockerConfig(docker.Config{
+			Healthcheck: &docker.HealthConfig{Test: []string{"CMD-SHELL", "true"}},
+			OnBuild:     []string{"RUN true"},
+			Shell:       []string{"/bin/bash", "-c"},
+		})),
+	)
+})
+
+var _ = It("only reuses the exact blob for uncompressed layers", func(ctx SpecContext) {
+	target := &recordingDestination{}
+	dest := uncompressedDestination{ImageDestination: target}
+	reused, _, err := dest.TryReusingBlob(ctx, imagetypes.BlobInfo{}, nil, true)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(reused).To(BeTrue())
+	Expect(target.canSubstitute).To(BeFalse())
 })

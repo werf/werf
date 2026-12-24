@@ -370,6 +370,22 @@ var _ = Describe("Remote shallow mirror", func() {
 			Expect(tagCommit).To(Equal(newHeadCommit))
 		})
 
+		It("fetches the moved tag when the cached remote tags are stale", func(ctx SpecContext) {
+			gitInSource(ctx, "tag", "v1")
+			repo := openRemote("", "v1", "")
+			staleCommit, err := repo.lsRemoteTag(ctx, false)
+			Expect(err).NotTo(HaveOccurred())
+
+			gitInSource(ctx, "commit", "--allow-empty", "-m", "c3")
+			gitInSource(ctx, "tag", "-f", "v1")
+			movedCommit := utils.GetHeadCommit(ctx, sourceDir)
+			Expect(movedCommit).NotTo(Equal(staleCommit))
+
+			Expect(repo.CloneAndFetch(ctx)).To(Succeed())
+			Expect(repo.mirrorKind()).To(Equal(mirrorKindShallow))
+			Expect(repo.TagCommit(ctx, "v1")).To(Equal(movedCommit))
+		})
+
 		It("returns bad tag error when tag is missing in remote", func(ctx SpecContext) {
 			repo := openRemote("", "nonexistent", "")
 			err := repo.CloneAndFetch(ctx)

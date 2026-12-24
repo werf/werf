@@ -1,0 +1,10 @@
+project: none
+configVersion: 1
+build:
+  platform:
+    - linux/amd64
+    - linux/arm64
+
+---
+image: backend
+dockerfile: Dockerfile

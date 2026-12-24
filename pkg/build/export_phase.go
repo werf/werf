@@ -98,13 +98,22 @@ func (e *Exporter) RunFromReport(ctx context.Context, reportPath string) error {
 		return nil
 	}
 
+	// Reports do not store compression. Resolve it from the current config before
+	// parallel export because GetImage populates a cache.
+	compressionByImage := make(map[string]image.LayerCompression, len(imagesToExport))
+	for _, record := range imagesToExport {
+		compression := e.Conveyor.LayerCompression
+		if img := e.Conveyor.werfConfig.GetImage(record.WerfImageName); img != nil && img.Compression().IsSet() {
+			compression = img.Compression()
+		}
+		compressionByImage[record.WerfImageName] = compression
+	}
+
 	if err := parallel.DoTasks(ctx, len(imagesToExport), parallel.DoTasksOptions{
 		MaxNumberOfWorkers: e.getMaxNumberOfWorkers(),
 	}, func(ctx context.Context, taskId int) error {
 		imgRecord := imagesToExport[taskId]
-		isMultiplatform := imgRecord.TargetPlatform == ""
-
-		if err := e.exportImageFromReportRecord(ctx, imgRecord, isMultiplatform); err != nil {
+		if err := e.exportImageFromReportRecord(ctx, imgRecord, compressionByImage[imgRecord.WerfImageName]); err != nil {
 			return fmt.Errorf("unable to export image %q from report: %w", imgRecord.WerfImageName, err)
 		}
 
@@ -135,7 +144,7 @@ func (e *Exporter) filterImagesFromReport(report *ImagesReport) []ReportImageRec
 	return result
 }
 
-func (e *Exporter) exportImageFromReportRecord(ctx context.Context, record ReportImageRecord, isMultiplatform bool) error {
+func (e *Exporter) exportImageFromReportRecord(ctx context.Context, record ReportImageRecord, compression image.LayerCompression) error {
 	if len(e.ExportTagFuncList) == 0 {
 		return nil
 	}
@@ -150,7 +159,7 @@ func (e *Exporter) exportImageFromReportRecord(ctx context.Context, record Repor
 				return fmt.Errorf("unable to get stage desc from report record: %w", err)
 			}
 
-			if isMultiplatform {
+			if record.TargetPlatform == "" {
 				stageDesc.Info.IsIndex = true
 			}
 
@@ -174,7 +183,7 @@ func (e *Exporter) exportImageFromReportRecord(ctx context.Context, record Repor
 				tag := tagFunc(record.WerfImageName, stageID)
 				if err := logboek.Context(ctx).Default().LogProcess("tag %s", tag).
 					DoError(func() error {
-						if err := stagesStorage.ExportStage(ctx, stageDesc, tag, e.MutateConfigFunc); err != nil {
+						if err := stagesStorage.ExportStage(ctx, stageDesc, tag, storage.ExportStageOptions{MutateConfigFunc: e.MutateConfigFunc, LayerCompression: compression}); err != nil {
 							return fmt.Errorf("unable to export stage %s: %w", stageDesc.StageID.String(), err)
 						}
 
@@ -208,7 +217,7 @@ func (e *Exporter) exportMultiplatformImage(ctx context.Context, img *build_imag
 				tag := tagFunc(img.Name, img.GetStageID().String())
 				if err := logboek.Context(ctx).Default().LogProcess("tag %s", tag).
 					DoError(func() error {
-						if err := stagesStorage.ExportStage(ctx, stageDesc, tag, e.MutateConfigFunc); err != nil {
+						if err := stagesStorage.ExportStage(ctx, stageDesc, tag, storage.ExportStageOptions{MutateConfigFunc: e.MutateConfigFunc}); err != nil {
 							return fmt.Errorf("unable to export stage %s: %w", stageDesc.StageID.String(), err)
 						}
 
@@ -241,7 +250,7 @@ func (e *Exporter) exportImage(ctx context.Context, img *build_image.Image) erro
 					DoError(func() error {
 						stages := img.GetStages()
 						stageDesc := stages[len(stages)-1].GetStageImage().Image.GetStageDesc()
-						if err := e.Conveyor.StorageManager.GetStagesStorage().ExportStage(ctx, stageDesc, tag, e.MutateConfigFunc); err != nil {
+						if err := e.Conveyor.StorageManager.GetStagesStorage().ExportStage(ctx, stageDesc, tag, storage.ExportStageOptions{MutateConfigFunc: e.MutateConfigFunc, LayerCompression: img.LayerCompression()}); err != nil {
 							return err
 						}
 

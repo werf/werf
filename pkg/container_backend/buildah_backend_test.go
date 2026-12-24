@@ -485,6 +485,79 @@ var _ = Describe("platformMatches", func() {
 	)
 })
 
+var _ = Describe("Buildah stage-local base image", func() {
+	const ref = "registry.example.org/base:latest"
+	const localID = "sha256:5f1993108ca9f0e3b1a5bd4e1b6f2c7d8e9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c"
+
+	DescribeTable("preserves native variant selection", func(ctx SpecContext, arch, variant, target, expected string) {
+		stub := &buildahstub.BuildahStub{}
+		stub.InspectFunc = func(context.Context, string) (*thirdparty.BuilderInfo, error) {
+			inspect := &thirdparty.BuilderInfo{}
+			inspect.OCIv1.Platform = v1.Platform{OS: "linux", Architecture: arch, Variant: variant, OSFeatures: []string{"feature"}}
+			inspect.Config = fmt.Sprintf(`{"os":"linux","architecture":%q,"variant":%q,"os.features":["feature"]}`, arch, variant)
+			if arch == "" {
+				inspect.OCIv1.Platform = v1.Platform{OS: "linux", Architecture: "amd64"}
+			}
+			return inspect, nil
+		}
+		backend := NewBuildahBackend(stub, BuildahBackendOptions{})
+		_, err := backend.BuildStapelStage(ctx, ref, BuildStapelStageOptions{TargetPlatform: target, LocalBaseImageID: localID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stub.FromCommandImages).To(Equal([]string{expected}))
+	},
+		Entry("default arm64 variant", "arm64", "v8", "linux/arm64", localID),
+		Entry("host architecture supplied by Buildah", "", "v3", "linux/amd64", ref),
+		Entry("malformed arm64 variant", "arm64", "v8/", "linux/arm64", ref),
+		Entry("newer arm64 variant", "arm64", "v9", "linux/arm64", ref),
+		Entry("newer amd64 variant", "amd64", "v3", "linux/amd64", ref),
+		Entry("unspecified arm variant", "arm", "", "linux/arm/v6", ref),
+	)
+
+	DescribeTable("checks the moved tag when the local ID cannot be used", func(ctx SpecContext, missing bool) {
+		stub := &buildahstub.BuildahStub{}
+		stub.InspectFunc = func(_ context.Context, name string) (*thirdparty.BuilderInfo, error) {
+			inspect := &thirdparty.BuilderInfo{}
+			if name == localID {
+				if missing {
+					return nil, nil
+				}
+				inspect.OCIv1.Platform = v1.Platform{OS: "linux", Architecture: "arm64", Variant: "v9"}
+				inspect.Config = `{"os":"linux","architecture":"arm64","variant":"v9"}`
+			} else {
+				Expect(name).To(Equal(ref))
+				inspect.OCIv1.Platform = v1.Platform{OS: "linux", Architecture: "amd64"}
+			}
+			return inspect, nil
+		}
+		backend := NewBuildahBackend(stub, BuildahBackendOptions{})
+		_, err := backend.BuildStapelStage(ctx, ref, BuildStapelStageOptions{TargetPlatform: "linux/arm64", LocalBaseImageID: localID})
+		Expect(err).To(MatchError(ContainSubstring("has platform linux/amd64")))
+		Expect(stub.FromCommandImages).To(BeEmpty())
+	},
+		Entry("missing image", true),
+		Entry("incompatible variant", false),
+	)
+
+	It("prefers a newer pull for the same platform", func(ctx SpecContext) {
+		const platform = "linux/arm64"
+		const freshID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		stub := &buildahstub.BuildahStub{}
+		stub.InspectFunc = func(context.Context, string) (*thirdparty.BuilderInfo, error) {
+			inspect := &thirdparty.BuilderInfo{Config: `{"os":"linux","architecture":"arm64"}`}
+			inspect.OCIv1.Platform = v1.Platform{OS: "linux", Architecture: "arm64"}
+			return inspect, nil
+		}
+		stub.PullFunc = func(context.Context, string, buildah.PullOpts) (string, error) {
+			return freshID, nil
+		}
+		backend := NewBuildahBackend(stub, BuildahBackendOptions{})
+		Expect(backend.Pull(ctx, ref, PullOpts{TargetPlatform: platform})).To(Succeed())
+		_, err := backend.BuildStapelStage(ctx, ref, BuildStapelStageOptions{TargetPlatform: platform, LocalBaseImageID: localID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stub.FromCommandImages).To(Equal([]string{freshID}))
+	})
+})
+
 var _ = Describe("BuildahBackend GetImageInfo", func() {
 	const (
 		imageRef  = "registry.example.org/project/stage:tag"

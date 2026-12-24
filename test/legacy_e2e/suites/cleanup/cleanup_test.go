@@ -367,6 +367,40 @@ var _ = Describe("cleanup command", func() {
 			})
 		})
 
+		It("should delete only the image metadata that refers to a missing stage, commit or image", func(ctx SpecContext) {
+			utils.RunSucceedCommand(ctx, SuiteData.TestDirPath, SuiteData.WerfBinPath, "build")
+			utils.RunSucceedCommand(ctx, SuiteData.TestDirPath, "git", "push", "--set-upstream", "origin", branchName)
+
+			stagesCount := StagesCount(ctx)
+			commit := utils.GetHeadCommit(ctx, SuiteData.TestDirPath)
+			stageID := resultStageID(ctx, imageName)
+			builtMetadata := map[string][]string{stageID: {commit}}
+			Expect(ImageMetadata(ctx, imageName)).Should(Equal(builtMetadata))
+
+			missingStageID := strings.Repeat("0", 56) + "-1748001122334"
+			missingCommit := strings.Repeat("0", 39) + "1"
+			missingImageName := "missing"
+			for _, metadata := range []struct{ imageName, commit, stageID string }{
+				{imageName, commit, missingStageID},
+				{imageName, missingCommit, stageID},
+				{missingImageName, commit, stageID},
+			} {
+				Expect(SuiteData.StagesStorage.PutImageMetadata(utils.WithDependencies(ctx), utils.ProjectName(), metadata.imageName, metadata.commit, metadata.stageID)).Should(Succeed())
+			}
+			Expect(ImageMetadata(ctx, imageName)).Should(And(
+				HaveLen(2),
+				HaveKeyWithValue(stageID, ConsistOf(commit, missingCommit)),
+				HaveKeyWithValue(missingStageID, ConsistOf(commit)),
+			))
+			Expect(ImageMetadata(ctx, missingImageName)).Should(Equal(builtMetadata))
+
+			utils.RunSucceedCommand(ctx, SuiteData.TestDirPath, SuiteData.WerfBinPath, "cleanup")
+
+			Expect(ImageMetadata(ctx, imageName)).Should(Equal(builtMetadata))
+			Expect(ImageMetadata(ctx, missingImageName)).Should(BeEmpty())
+			Expect(StagesCount(ctx)).Should(Equal(stagesCount))
+		})
+
 		Context("custom tags", func() {
 			It("should remove custom tag associated with the deleted stage", func(ctx SpecContext) {
 				customTag1 := "tag1"

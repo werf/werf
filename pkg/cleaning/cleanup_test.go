@@ -23,7 +23,8 @@ import (
 type fakePrimaryStagesStorage struct {
 	storage.PrimaryStagesStorage
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	address string
 
 	rejectedStageIDs []image.StageID
 	rejectedErr      error
@@ -78,6 +79,7 @@ type fakeStorageManager struct {
 
 	stages *fakePrimaryStagesStorage
 	meta   *fakePrimaryStagesStorage
+	final  storage.StagesStorage
 
 	stageDescSet       image.StageDescSet
 	finalStageDescSet  image.StageDescSet
