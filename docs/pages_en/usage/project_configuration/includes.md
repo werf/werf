@@ -112,7 +112,7 @@ The configuration of a typical project in this case might look like this:
 {% tree_file_viewer 'examples/includes/app' default_file='werf-includes.yaml' %}
 
 * Source with common configuration:
-{% tree_file_viewer 'examples/includes/werf-common' default_file='.werf/cleanup.tpl' %}
+{% tree_file_viewer 'examples/includes/werf-common' default_file='.werf/cleanup.tmpl' %}
 
 * Source with configuration specific to your project type:
 {% tree_file_viewer 'examples/includes/common_js' default_file='backend.Dockerfile' %}
@@ -171,6 +171,7 @@ werf includes get-file .helm/charts/backend/templates/deployment.yaml
 
 Example output:
 
+{% raw %}
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
@@ -200,6 +201,7 @@ spec:
               cpu: {{ $.Values.limits.cpu }}
               memory: {{ $.Values.limits.memory }}
 ```
+{% endraw %}
 
 ### Using local repositories
 

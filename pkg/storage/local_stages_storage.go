@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/samber/lo"
 	"sigs.k8s.io/yaml"
 
@@ -414,7 +413,7 @@ func (storage *LocalStagesStorage) GetStageDesc(ctx context.Context, projectName
 	return nil, ErrStageNotFound
 }
 
-func (storage *LocalStagesStorage) ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, mutateConfigFunc func(config v1.Config) (v1.Config, error)) error {
+func (storage *LocalStagesStorage) ExportStage(ctx context.Context, stageDesc *image.StageDesc, destinationReference string, opts ExportStageOptions) error {
 	if err := storage.ContainerBackend.Tag(ctx, stageDesc.Info.Name, destinationReference, container_backend.TagOpts{}); err != nil {
 		return fmt.Errorf("unable to tag %q as %q: %w", stageDesc.Info.Name, destinationReference, err)
 	}
@@ -422,10 +421,10 @@ func (storage *LocalStagesStorage) ExportStage(ctx context.Context, stageDesc *i
 		_ = storage.ContainerBackend.Rmi(ctx, destinationReference, container_backend.RmiOpts{Force: true})
 	}()
 
-	if err := storage.ContainerBackend.Push(ctx, destinationReference, container_backend.PushOpts{}); err != nil {
+	if err := storage.ContainerBackend.Push(ctx, destinationReference, container_backend.PushOpts{LayerCompression: opts.LayerCompression}); err != nil {
 		return fmt.Errorf("unable to push %q: %w", destinationReference, err)
 	}
-	return docker_registry.API().MutateAndPushImage(ctx, destinationReference, destinationReference, api.WithConfigMutation(mutateExportStageConfig(mutateConfigFunc)))
+	return docker_registry.API().MutateAndPushImage(ctx, destinationReference, destinationReference, api.WithConfigMutation(mutateExportStageConfig(opts.MutateConfigFunc)))
 }
 
 func (storage *LocalStagesStorage) DeleteStage(ctx context.Context, stageDesc *image.StageDesc, options DeleteImageOptions) error {
@@ -463,6 +462,10 @@ func (storage *LocalStagesStorage) CheckStageCustomTag(_ context.Context, _ *ima
 
 func (storage *LocalStagesStorage) DeleteStageCustomTag(_ context.Context, _ string) error {
 	return fmt.Errorf("not implemented")
+}
+
+// ForgetStage does nothing: a stage is found missing only in a repository, see StagesStorage.ForgetStage.
+func (storage *LocalStagesStorage) ForgetStage(_ context.Context, _, _ string, _ int64, _ uint64) {
 }
 
 func (storage *LocalStagesStorage) RejectStage(_ context.Context, _, _ string, _ int64) error {
@@ -548,7 +551,7 @@ func (storage *LocalStagesStorage) PostClientIDRecord(_ context.Context, _ strin
 	panic("not implemented")
 }
 
-func (storage *LocalStagesStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*image.Info, _ []string) error {
+func (storage *LocalStagesStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*image.Info, _ []string, _ PostMultiplatformImageOptions) error {
 	return nil
 }
 
@@ -604,7 +607,11 @@ func (storage *LocalStagesStorage) PostManifest(ctx context.Context, ref string,
 	return nil
 }
 
-func (storage *LocalStagesStorage) MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface) error {
+func (storage *LocalStagesStorage) MutateAndPushImage(ctx context.Context, src, dest string, newConfig image.SpecConfig, stageImage container_backend.LegacyImageInterface, opts MutateAndPushImageOptions) error {
+	if len(opts.ManifestAnnotations) > 0 {
+		return fmt.Errorf("imageSpec.manifest.annotations cannot be applied to the local stages storage: use --repo to set a container registry")
+	}
+
 	if debugImageSpec() {
 		if err := logboek.Context(ctx).Debug().LogBlock("-- LocalStagesStorage.MutateAndPushImage imageSpecConfig").DoError(func() error {
 			newConfigData, err := yaml.Marshal(newConfig)

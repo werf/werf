@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -143,9 +144,7 @@ func (api *genericApi) mirrorReferenceList(_ context.Context, reference string) 
 			return nil, fmt.Errorf("unable to parse mirror registry url %q: %w", mirrorRegistry, err)
 		}
 
-		mirrorHost := mirrorRegistryUrl.Host
-
-		mirrorReference := mirrorHost
+		mirrorReference := mirrorRegistryUrl.Host + strings.TrimSuffix(mirrorRegistryUrl.Path, "/")
 		mirrorReference += "/" + referenceParts.repository
 		mirrorReference += ":" + referenceParts.tag
 

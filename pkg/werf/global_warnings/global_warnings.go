@@ -46,11 +46,17 @@ func PrintGlobalWarnings(ctx context.Context) {
 }
 
 func GlobalDeprecationWarningLn(ctx context.Context, line string) {
+	if SuppressGlobalWarnings {
+		return
+	}
 	globalDeprecationWarningMessages = append(globalDeprecationWarningMessages, line)
 	printGlobalWarningLn(ctx, "DEPRECATION WARNING! "+line)
 }
 
 func GlobalWarningLn(ctx context.Context, line string) {
+	if SuppressGlobalWarnings {
+		return
+	}
 	globalWarningMessages = append(globalWarningMessages, line)
 	printGlobalWarningLn(ctx, "WARNING! "+line)
 }

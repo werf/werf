@@ -32,7 +32,7 @@ var _ = Describe("published bundle", func() {
 		DeferCleanup(func() { commonCmdData = prevCommonCmdData })
 		commonCmdData.PatchesFiles = []string{patchesFile}
 
-		bundleDir := publishEquivalenceBundle(ctx, chartDir, nelmcommon.ValuesOptions{}, nil, nil)
+		bundleDir := publishEquivalenceBundle(ctx, chartDir, nelmcommon.ValuesOptions{}, nil, nil, false)
 		Expect(os.Remove(patchesFile)).To(Succeed())
 
 		applied := renderWithPatches(ctx, bundleDir, nelmcommon.LegacyChartTypeBundle, nil, nil)

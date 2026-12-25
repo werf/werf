@@ -10,6 +10,7 @@ import (
 	"github.com/werf/werf/v3/pkg/config"
 	"github.com/werf/werf/v3/pkg/container_backend"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
+	"github.com/werf/werf/v3/pkg/storage"
 )
 
 var _ = Describe("FromStage", func() {
@@ -181,6 +182,7 @@ var _ = Describe("FromStage", func() {
 				fmt.Sprintf("%s=%s", imagePkg.WerfProjectRepoCommitLabel, "commit"),
 			))
 			Expect(storage.postManifestOpts.TargetPlatform).To(Equal("linux/amd64"))
+			Expect(storage.postManifestOpts.LayerCompression.Format).To(Equal(imagePkg.LayerCompressionNone))
 			Expect(storage.mutateSrc).To(Equal("scratch-stage"))
 			Expect(storage.mutateDest).To(Equal("scratch-stage"))
 			Expect(storage.mutateConfig.Labels).To(Equal(map[string]string{
@@ -213,7 +215,7 @@ type testDataFrom struct {
 
 type scratchManifestUnsupportedStorageStub struct{}
 
-func (scratchManifestUnsupportedStorageStub) MutateAndPushImage(context.Context, string, string, imagePkg.SpecConfig, container_backend.LegacyImageInterface) error {
+func (scratchManifestUnsupportedStorageStub) MutateAndPushImage(context.Context, string, string, imagePkg.SpecConfig, container_backend.LegacyImageInterface, storage.MutateAndPushImageOptions) error {
 	return nil
 }
 
@@ -232,7 +234,7 @@ func (s *scratchManifestStorageStub) PostManifest(_ context.Context, ref string,
 	return nil
 }
 
-func (s *scratchManifestStorageStub) MutateAndPushImage(_ context.Context, src, dest string, newConfig imagePkg.SpecConfig, stageImage container_backend.LegacyImageInterface) error {
+func (s *scratchManifestStorageStub) MutateAndPushImage(_ context.Context, src, dest string, newConfig imagePkg.SpecConfig, stageImage container_backend.LegacyImageInterface, _ storage.MutateAndPushImageOptions) error {
 	s.mutateSrc = src
 	s.mutateDest = dest
 	s.mutateConfig = newConfig
@@ -250,9 +252,12 @@ func newLegacyImageForFromScratchTests(name string) *legacyImageForFromScratchTe
 	return &legacyImageForFromScratchTests{name: name}
 }
 
-func (i *legacyImageForFromScratchTests) Name() string               { return i.name }
-func (i *legacyImageForFromScratchTests) SetName(name string)        { i.name = name }
-func (i *legacyImageForFromScratchTests) GetTargetPlatform() string  { return "" }
+func (i *legacyImageForFromScratchTests) Name() string              { return i.name }
+func (i *legacyImageForFromScratchTests) SetName(name string)       { i.name = name }
+func (i *legacyImageForFromScratchTests) GetTargetPlatform() string { return "" }
+func (i *legacyImageForFromScratchTests) GetLayerCompression() imagePkg.LayerCompression {
+	return imagePkg.LayerCompression{Format: imagePkg.LayerCompressionNone}
+}
 func (i *legacyImageForFromScratchTests) Pull(context.Context) error { panic("unexpected call") }
 func (i *legacyImageForFromScratchTests) Push(context.Context) error { panic("unexpected call") }
 func (i *legacyImageForFromScratchTests) SetBuildServiceLabels(labels map[string]string) {

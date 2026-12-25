@@ -3,11 +3,9 @@ package stage
 import (
 	"context"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
 	. "github.com/onsi/gomega"
 
 	"github.com/werf/werf/v3/pkg/container_backend"
-	"github.com/werf/werf/v3/pkg/docker_registry"
 	"github.com/werf/werf/v3/pkg/git_repo"
 	"github.com/werf/werf/v3/pkg/giterminism_manager"
 	"github.com/werf/werf/v3/pkg/image"
@@ -221,18 +219,4 @@ func (containerBackend *ContainerBackendStub) GetImageInfo(ctx context.Context, 
 func (containerBackend *ContainerBackendStub) Pull(ctx context.Context, ref string, opts container_backend.PullOpts) error {
 	containerBackend._PulledImages[ref] = true
 	return nil
-}
-
-type DockerRegistryApiStub struct {
-	docker_registry.GenericApiInterface
-}
-
-func NewDockerRegistryApiStub() *DockerRegistryApiStub {
-	return &DockerRegistryApiStub{}
-}
-
-func (dockerRegistry *DockerRegistryApiStub) GetRepoImageConfigFile(ctx context.Context, reference string) (*v1.ConfigFile, error) {
-	return &v1.ConfigFile{
-		Config: v1.Config{},
-	}, nil
 }

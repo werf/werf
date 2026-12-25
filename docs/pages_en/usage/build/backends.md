@@ -76,6 +76,17 @@ werf can use either the `overlay` or `vfs` storage driver:
 
 In general, the default driver (`overlay`) should suffice. The storage driver can be specified using the environment variable `WERF_BUILDAH_STORAGE_DRIVER`.
 
+With the `overlay` driver, werf falls back to fuse-overlayfs when kernel-integrated OverlayFS is not available for the storage directory. The most common reason is a storage directory located on overlayfs, for example on the root filesystem of a container. fuse-overlayfs makes builds noticeably slower and requires the `/dev/fuse` device. When it is in use, werf prints a warning with the reason.
+
+To use kernel-integrated OverlayFS when running werf in a container:
+
+* Mount a volume to the storage directory: `/var/lib/containers/storage` for root, `${XDG_DATA_HOME:-$HOME/.local/share}/containers/storage` for other users. The werf images declare a volume only for `~/.local/share/containers` of their default non-root users, so mount it explicitly when running werf as root.
+* For Dockerfile builds, also mount a volume or tmpfs to the Buildah temporary directory (`$TMPDIR`, `/var/tmp` by default). With kernel-integrated OverlayFS the build context is mounted there as an overlay, which fails if the directory is located on overlayfs.
+
+The storage remembers that it was used with fuse-overlayfs and keeps using it even where kernel-integrated OverlayFS is available, for example on a persistent volume. To switch to kernel-integrated OverlayFS, start with a new empty storage, for example mount a new empty volume. Images and containers of the old storage, including those shared with Podman or Buildah, are not carried over, so keep the old storage until they are no longer needed.
+
+If the check of kernel-integrated OverlayFS has already failed in the current container, the new storage also has to come with a new container: the failed check is cached in the run root (`/run/containers/storage` for root) and is not repeated for another storage directory until the container is recreated or, on a host, until a reboot. The warning says when this is the case.
+
 ### Ulimits
 
 By default, Buildah mode in werf inherits the system ulimits when launching build containers. Users can override these parameters using the `WERF_BUILDAH_ULIMIT` environment variable.
@@ -97,3 +108,59 @@ Format: `WERF_BUILDAH_ULIMIT=type:softlimit[:hardlimit][,type:softlimit[:hardlim
 * `rttime`: maximum real-time execution between blocking syscalls.
 * `sigpending`: maximum number of pending signals (ulimit -i).
 * `stack`: maximum stack size (ulimit -s).
+
+## Layer compression
+
+Image layers that werf publishes to the container registry are compressed with gzip at the compressor's default level. The compression can be changed for all images or for a particular image:
+
+* `--compression-format` (`$WERF_COMPRESSION_FORMAT`) and `--compression-level` (`$WERF_COMPRESSION_LEVEL`) of the commands that build images apply to every image;
+* the `build.compression` directive of the werf.yaml meta section applies to every image and takes precedence over the command-line options;
+* the `compression` directive of an image takes precedence over both and replaces them as a whole: a level set for all images does not carry over to an image with its own format.
+
+```yaml
+project: models
+configVersion: 1
+build:
+  compression:
+    format: zstd
+    level: 6
+---
+image: weights-streamed
+dockerfile: Dockerfile.weights
+compression:
+  format: none
+```
+
+The available formats:
+
+* `gzip` (default): levels `0`-`9`, the Docker image format by default. A `from: scratch` stage created directly in the registry uses an OCI manifest with a gzip layer;
+* `zstd`: levels `1`-`22`, the OCI image format with the `application/vnd.oci.image.layer.v1.tar+zstd` layers;
+* `none`: uncompressed layers, the OCI image format with the `application/vnd.oci.image.layer.v1.tar` layers; no level.
+
+Docker commits Stapel stages as gzip before BuildKit can apply a compression level. For Stapel images with such stages, omit the gzip level or use Buildah. This restriction also applies when you specify a level without a format.
+
+If the level is omitted, the default level of the format is used. For `gzip`, level `0` produces a gzip stream without compression, not an uncompressed layer: the layer media type stays gzip.
+
+The level applies only to layers that have not yet been published in the selected format. A layer that the container backend has already compressed with the same format, for this or another image and at any level, is reused as is: base image layers and cached layers keep the level they were first published with.
+
+The current Buildah backend maps `zstd` levels to four encoder presets covering levels `1–2`, `3–5`, `6–9` and `10–22`. With Docker, the mapping depends on the BuildKit version.
+
+### Cache
+
+Images without compression settings keep their existing stage digests and cache. Setting a format, including `gzip`, gives the stages a separate cache for that format. Specifying only a level selects `gzip`. Changing the level within a format does not rebuild stages.
+
+All layers of such an image, including the layers of its base image, are published with the selected format: layers that the container registry already has in another format are compressed anew instead of being reused.
+
+### Container backends
+
+With Buildah, layers are compressed when the image is published. When exporting a local image with `werf export --use-build-report`, Buildah uses the current compression settings from werf.yaml and the command line. The report does not store them. Copying an image already published in a registry preserves its layers.
+
+With Docker, `werf export --use-build-report` preserves the compression selected at build time. Changing the export settings does not recompress the local image. With this backend, `zstd`, `none` and explicit compression levels require the [containerd image store](https://docs.docker.com/engine/storage/containerd/). With the classic image store, which always publishes gzip layers, werf fails before building an image that requests one of these settings. Explicit `gzip` without a level works with both stores. Stapel stages are built by committing a container, which bypasses BuildKit, so with the containerd store and explicit compression settings werf re-exports every committed stage through BuildKit with the selected compression; layers that are already in this format are reused, so only the new layer of the stage is compressed.
+
+With the containerd image store, an image built without compression settings keeps the daemon default: BuildKit may reuse a zstd or uncompressed variant of a layer that the daemon already has for another image. Set `format: gzip` for images that must be published with gzip layers on such a daemon.
+
+### Compatibility
+
+`zstd` and `none` layers require the OCI image format. Before switching, verify that the container registry, registry proxies, and every container runtime and tool that pulls these images accept OCI manifests and these layer media types. There is no fallback: if the registry rejects them, publishing fails.
+
+The OCI image specification does not define `HEALTHCHECK`, `ONBUILD` or `SHELL`. When Buildah converts a Docker image to OCI for a `zstd` or `none` push, werf rejects these fields and names them in the error. Changes made directly in a registry through `imageSpec` bypass this conversion. A health check added there may be ignored by OCI consumers. Use `gzip` if you rely on these fields.

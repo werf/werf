@@ -10,21 +10,24 @@ defaults:
 env:
   DEBIAN_FRONTEND: "noninteractive"
 
+permissions:
+  contents: read
+
 jobs:
   _:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download coverage artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: coverage
 
       - name: Format and upload coverage report
-        uses: qltysh/qlty-action/coverage@v2
+        uses: qltysh/qlty-action/coverage@56bee2d751c94b7bd8de22f64c9b5f398048e13f # v2.8.1
         with:
           token: ${{secrets.QLTY_COVERAGE_TOKEN}}
           files: coverage/coverage-*/*.out

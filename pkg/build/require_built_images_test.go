@@ -19,7 +19,6 @@ import (
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/storage"
 	"github.com/werf/werf/v3/pkg/storage/manager"
-	"github.com/werf/werf/v3/pkg/werf"
 )
 
 var _ = ginkgo.Describe("Require built images", func() {
@@ -42,7 +41,6 @@ var _ = ginkgo.Describe("Require built images", func() {
 	})
 
 	ginkgo.It("reuses a secondary stage published after the cached empty snapshot", func(ctx ginkgo.SpecContext) {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
 		oldCache := imagePkg.CommonManifestCache
 		imagePkg.CommonManifestCache = imagePkg.NewManifestCache(ginkgo.GinkgoT().TempDir())
 		ginkgo.DeferCleanup(func() { imagePkg.CommonManifestCache = oldCache })

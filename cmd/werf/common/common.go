@@ -32,6 +32,7 @@ import (
 	"github.com/werf/werf/v3/pkg/docker_registry"
 	"github.com/werf/werf/v3/pkg/git_repo"
 	"github.com/werf/werf/v3/pkg/giterminism_manager"
+	"github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/logging"
 	"github.com/werf/werf/v3/pkg/opstats"
 	"github.com/werf/werf/v3/pkg/storage"
@@ -50,7 +51,7 @@ const (
 	DefaultSaveBuildReport       = false
 	DefaultBuildReportPathJSON   = ".werf-build-report.json"
 	DefaultUseBuildReport        = false
-	DefaultBuildReportOperations = false
+	DefaultBuildReportOperations = true
 
 	DefaultSaveCleanupReport     = false
 	DefaultCleanupReportPathJSON = ".werf-cleanup-report.json"
@@ -193,7 +194,7 @@ func SetupUseBuildReport(cmdData *CmdData, cmd *cobra.Command) {
 
 func SetupBuildReportOperations(cmdData *CmdData, cmd *cobra.Command) {
 	cmdData.BuildReportOperations = new(bool)
-	cmd.Flags().BoolVarP(cmdData.BuildReportOperations, "build-report-operations", "", util.GetBoolEnvironmentDefaultFalse("WERF_BUILD_REPORT_OPERATIONS"), fmt.Sprintf("Collect low-level operations statistics for the whole command run: add Operations, StageCache and RegistryCache sections to the build report and print operations summary before the command exits (by default $WERF_BUILD_REPORT_OPERATIONS or %t). Also enabled by --log-debug", DefaultBuildReportOperations))
+	cmd.Flags().BoolVarP(cmdData.BuildReportOperations, "build-report-operations", "", util.GetBoolEnvironmentDefaultTrue("WERF_BUILD_REPORT_OPERATIONS"), fmt.Sprintf("Collect low-level operations statistics for the whole command run: add Operations, StageCache and RegistryCache sections to the build report and print operations summary before the command exits (by default $WERF_BUILD_REPORT_OPERATIONS or %t). Also enabled by --log-debug", DefaultBuildReportOperations))
 }
 
 func GetSaveBuildReport(cmdData *CmdData) bool {
@@ -605,6 +606,16 @@ func SetupInsecureRegistry(cmdData *CmdData, cmd *cobra.Command) {
 func SetupContainerRegistryMirror(cmdData *CmdData, cmd *cobra.Command) {
 	cmdData.ContainerRegistryMirror = new([]string)
 	cmd.Flags().StringArrayVarP(cmdData.ContainerRegistryMirror, "container-registry-mirror", "", []string{}, "(Buildah-only) Use specified mirrors for docker.io ($WERF_CONTAINER_REGISTRY_MIRROR or $WERF_CONTAINER_REGISTRY_MIRROR_*)")
+}
+
+func SetupCompressionFormat(cmdData *CmdData, cmd *cobra.Command) {
+	cmdData.CompressionFormat = new(string)
+	cmd.Flags().StringVarP(cmdData.CompressionFormat, "compression-format", "", os.Getenv("WERF_COMPRESSION_FORMAT"), fmt.Sprintf("Compress image layers pushed to the container registry with the specified format: %s, %s or %s for uncompressed layers ($WERF_COMPRESSION_FORMAT or %[1]s by default). Images with %[2]s or %[3]s layers are published with the OCI manifest format. The compression settings in werf.yaml take precedence. Docker requires the containerd image store for %[2]s and %[3]s", image.LayerCompressionGzip, image.LayerCompressionZstd, image.LayerCompressionNone))
+}
+
+func SetupCompressionLevel(cmdData *CmdData, cmd *cobra.Command) {
+	cmdData.CompressionLevel = new(string)
+	cmd.Flags().StringVarP(cmdData.CompressionLevel, "compression-level", "", os.Getenv("WERF_COMPRESSION_LEVEL"), fmt.Sprintf("Compress image layers pushed to the container registry with the specified level: %d-%d for %s, %d-%d for %s ($WERF_COMPRESSION_LEVEL or the default level of the compression format by default). The level applies only to layers not yet published in this format. The compression settings in werf.yaml take precedence. Docker requires the containerd image store. Docker cannot set a gzip level for Stapel stages built with docker commit", image.LayerCompressionLevelMinGzip, image.LayerCompressionLevelMaxGzip, image.LayerCompressionGzip, image.LayerCompressionLevelMinZstd, image.LayerCompressionLevelMaxZstd, image.LayerCompressionZstd))
 }
 
 func SetupSkipTlsVerifyRegistry(cmdData *CmdData, cmd *cobra.Command) {
@@ -1320,7 +1331,7 @@ func SetupResourceValidationFlags(cmdData *CmdData, cmd *cobra.Command) error {
 
 	cmd.Flags().BoolVarP(&cmdData.NoResourceValidation, "no-resource-validation", "", util.GetBoolEnvironmentDefaultFalse("WERF_NO_RESOURCE_VALIDATION"), "Disable resource validation (default $WERF_NO_RESOURCE_VALIDATION)")
 	cmd.Flags().StringArrayVarP(&cmdData.ValidationSkip, "resource-validation-skip", "", []string{}, "Skip resource validation for resources with specified attributes (can specify multiple). Format: key1=value1,key2=value2. Supported keys: group, version, kind, name, namespace. Example: kind=Deployment,name=my-app. Also, can be defined with $WERF_RESOURCE_VALIDATION_SKIP or $WERF_RESOURCE_VALIDATION_SKIP_* (e.g. $WERF_RESOURCE_VALIDATION_SKIP_1=kind=Deployment,name=my-app)")
-	cmd.Flags().StringArrayVarP(&cmdData.ValidationExtraSchemas, "resource-validation-extra-schema", "", []string{}, "Extra json schema sources to validate resources (preferred over ebedded sources). Must be a valid go template defining a http(s) URL, or an absolute path on local file system. Also, can be defined with $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA or $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA_* (eg. $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA_1='/path/to/schema.json')")
+	cmd.Flags().StringArrayVarP(&cmdData.ValidationExtraSchemas, "resource-validation-extra-schema", "", []string{}, "Extra json schema sources to validate resources (preferred over embedded sources). Must be a valid go template defining a http(s) URL, or an absolute path on local file system. Also, can be defined with $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA or $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA_* (eg. $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA_1='/path/to/schema.json')")
 	cmd.Flags().DurationVarP(&cmdData.ValidationSchemaCacheLifetime, "resource-validation-cache-lifetime", "", defaultValidationCacheLifetime, "How long local schema cache will be valid. Also can be defined by $WERF_RESOURCE_VALIDATION_CACHE_LIFETIME")
 
 	if err := SetupNoValuesSchemaValidationFlag(cmdData, cmd); err != nil {

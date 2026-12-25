@@ -34,14 +34,6 @@ type ExportOptions struct {
 	CommonOptions
 }
 
-type CiEnvOptions struct {
-	CommonOptions
-}
-
-type HostCleanupOptions struct {
-	CommonOptions
-}
-
 type KubeRunOptions struct {
 	CommonOptions
 	Command []string

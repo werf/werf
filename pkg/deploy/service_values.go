@@ -108,14 +108,15 @@ func GetServiceValues(ctx context.Context, projectName, repo string, imageInfoGe
 		"global": globalRes,
 	}
 
+	// Log before the docker config is added: it holds registry credentials.
+	data, err := yaml.Marshal(res)
+	logboek.Context(ctx).Debug().LogF("GetServiceValues result (err=%s):\n%s\n", err, data)
+
 	if opts.SetDockerConfigJsonValue {
 		if err := writeDockerConfigJsonValue(ctx, res, opts.DockerConfigPath); err != nil {
 			return nil, fmt.Errorf("error writing docker config value: %w", err)
 		}
 	}
-
-	data, err := yaml.Marshal(res)
-	logboek.Context(ctx).Debug().LogF("GetServiceValues result (err=%s):\n%s\n", err, data)
 
 	return res, nil
 }
@@ -145,14 +146,15 @@ func GetBundleServiceValues(ctx context.Context, opts ServiceValuesOptions) (map
 		"global": globalInfo,
 	}
 
+	// Log before the docker config is added: it holds registry credentials.
+	data, err := yaml.Marshal(res)
+	logboek.Context(ctx).Debug().LogF("GetBundleServiceValues result (err=%s):\n%s\n", err, data)
+
 	if opts.SetDockerConfigJsonValue {
 		if err := writeDockerConfigJsonValue(ctx, res, opts.DockerConfigPath); err != nil {
 			return nil, fmt.Errorf("error writing docker config value: %w", err)
 		}
 	}
-
-	data, err := yaml.Marshal(res)
-	logboek.Context(ctx).Debug().LogF("GetBundleServiceValues result (err=%s):\n%s\n", err, data)
 
 	return res, nil
 }

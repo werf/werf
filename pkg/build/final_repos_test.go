@@ -16,14 +16,12 @@ import (
 	buildImage "github.com/werf/werf/v3/pkg/build/image"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/storage"
-	"github.com/werf/werf/v3/pkg/werf"
 )
 
 var _ = ginkgo.Describe("Build with multiple final repos", func() {
 	ginkgo.DescribeTable("publishes images and custom tags into every destination",
 		func(ctx ginkgo.SpecContext, multiplatform, require bool) {
-			gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
-			phase, storageManager := newFinalRepoBuildPhase(ctx)
+			phase, storageManager := newFinalRepoBuildPhase(ctx, nil)
 			phase.RequireBuiltImages = require
 			first := publishFinalRepoTestImage(ctx, storageManager, "amd64", *imagePkg.NewStageID(fmt.Sprintf("%056x", 1), 1611836746968))
 			var published *imagePkg.StageDesc

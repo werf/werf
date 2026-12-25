@@ -246,6 +246,7 @@ func (phase *BuildPhase) calculateAnchorDigest(ctx context.Context, img *image.I
 	digest, err := calculateDigest(ctx, string(anchor.Name()), "", nil, phase.Conveyor, calculateDigestOptions{
 		TargetPlatform:    img.TargetPlatform,
 		BuildCacheVersion: imagePkg.BuildCacheVersion,
+		LayerCompression:  img.LayerCompression().DigestInput(),
 		Anchor:            true,
 		HolisticInputs:    holisticInputs,
 	})
@@ -727,7 +728,7 @@ func (phase *BuildPhase) publishMultiplatformImageMetadata(ctx context.Context, 
 	container_backend.LogMultiplatformImageInfo(ctx, platforms)
 
 	if !phase.ShouldBeBuiltMode {
-		if err := primaryStagesStorage.PostMultiplatformImage(ctx, phase.Conveyor.ProjectName(), img.GetStageID().String(), img.GetImagesInfoList(), platforms); err != nil {
+		if err := primaryStagesStorage.PostMultiplatformImage(ctx, phase.Conveyor.ProjectName(), img.GetStageID().String(), img.GetImagesInfoList(), platforms, storage.PostMultiplatformImageOptions{ManifestAnnotations: img.GetManifestAnnotations()}); err != nil {
 			return fmt.Errorf("unable to post multiplatform image %s %s: %w", name, img.GetStageID(), err)
 		}
 	}
@@ -889,7 +890,11 @@ func (phase *BuildPhase) resolveContentAnchor(ctx context.Context, img *image.Im
 		if stageDesc == nil {
 			return fmt.Errorf("image content tag for image %q resolved without stage descriptor", img.GetName())
 		}
-		img.SetContentTagDesc(stageDesc)
+		contentTagDesc, err := phase.authoritativeContentTagDesc(ctx, img, stageDesc)
+		if err != nil {
+			return fmt.Errorf("resolve image content tag: %w", err)
+		}
+		img.SetContentTagDesc(contentTagDesc)
 		img.AnchorReused = true
 		// conveyor.doImage short-circuits when GetContentTagDesc() != nil, so
 		// intermediate OnImageStage/AfterImageStages calls are skipped entirely.
@@ -1231,10 +1236,70 @@ func (phase *BuildPhase) afterImageStage(ctx context.Context, img *image.Image, 
 	}
 
 	if stg.IsContentAnchor() {
-		img.SetContentTagDesc(stg.GetStageImage().Image.GetStageDesc())
+		contentTagDesc, err := phase.authoritativeContentTagDesc(ctx, img, stg.GetStageImage().Image.GetStageDesc())
+		if err != nil {
+			return fmt.Errorf("set image content tag: %w", err)
+		}
+		img.SetContentTagDesc(contentTagDesc)
 	}
 
 	return nil
+}
+
+// authoritativeContentTagDesc re-reads from the primary repository the description of an image whose
+// manifest digest other images import (dependencies[].imports[].type: ImageDigest). The description at
+// hand may come from the local manifest cache or a cache repository, which can hold another serialization
+// of the manifest under the same tag, e.g. pushed through a container backend before the tag was cleaned
+// up and the stage copied again; the digest of such a manifest does not exist in the primary repository.
+func (phase *BuildPhase) authoritativeContentTagDesc(ctx context.Context, img *image.Image, desc *imagePkg.StageDesc) (*imagePkg.StageDesc, error) {
+	if !phase.isImageDigestDependency(img) {
+		return desc, nil
+	}
+	stagesStorage := phase.Conveyor.StorageManager.GetStagesStorage()
+	if stagesStorage.Address() == storage.LocalStorageAddress {
+		return desc, nil
+	}
+
+	readStarted := storage.NewStageObservation()
+	primaryDesc, err := stagesStorage.GetStageDesc(ctx, phase.Conveyor.ProjectName(), *desc.StageID)
+	if storage.IsErrStageUnavailable(err) {
+		// The stage was selected by a tag listing and a cached description, which a cache repository
+		// that still has the stage keeps providing. Forget both, so that the stage is not selected again
+		// until it is published to the repository; nothing is written to the repository, which a check
+		// of built images must not do.
+		stageImageName := stagesStorage.ConstructStageImageName(phase.Conveyor.ProjectName(), desc.StageID.Digest, desc.StageID.CreationTs)
+		if deleteErr := imagePkg.CommonManifestCache.DeleteImageInfo(ctx, stagesStorage.String(), stageImageName); deleteErr != nil {
+			return nil, fmt.Errorf("delete stage %s description from local manifest cache: %w", desc.StageID.String(), deleteErr)
+		}
+		stagesStorage.ForgetStage(ctx, phase.Conveyor.ProjectName(), desc.StageID.Digest, desc.StageID.CreationTs, readStarted)
+		return nil, fmt.Errorf("stage %s is not available in %s: %w: %w", desc.StageID.String(), stagesStorage.String(), err, manager.ErrUnexpectedStagesStorageState)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get stage %s description from %s: %w", desc.StageID.String(), stagesStorage.String(), err)
+	}
+
+	return primaryDesc, nil
+}
+
+func (phase *BuildPhase) isImageDigestDependency(dependencyImage *image.Image) bool {
+	return slices.ContainsFunc(phase.Conveyor.imagesTree.GetImages(), func(img *image.Image) bool {
+		if img.TargetPlatform != dependencyImage.TargetPlatform {
+			return false
+		}
+
+		var dependencies []*config.Dependency
+		if img.IsDockerfileImage && img.DockerfileImageConfig != nil {
+			dependencies = img.DockerfileImageConfig.Dependencies
+		} else if img.StapelImageConfig != nil {
+			dependencies = img.StapelImageConfig.ImageBaseConfig().Dependencies
+		}
+
+		return slices.ContainsFunc(dependencies, func(dependency *config.Dependency) bool {
+			return dependency.From == dependencyImage.Name && slices.ContainsFunc(dependency.Imports, func(dependencyImport *config.DependencyImport) bool {
+				return dependencyImport.Type == config.ImageDigestImport
+			})
+		})
+	})
 }
 
 func (phase *BuildPhase) findAndFetchStageFromSecondaryStagesStorage(ctx context.Context, img *image.Image, stg stage.Interface) (bool, error) {
@@ -1273,7 +1338,7 @@ func (phase *BuildPhase) findAndFetchStageFromSecondaryStagesStorage(ctx context
 				return err
 			}
 			if stageDescCopy == nil {
-				stageDescCopy, err = storageManager.CopySuitableStageDescByDigest(ctx, secondaryStageDesc, secondaryStagesStorage, storageManager.GetStagesStorage(), phase.Conveyor.ContainerBackend, img.TargetPlatform)
+				stageDescCopy, err = storageManager.CopySuitableStageDescByDigest(ctx, secondaryStageDesc, secondaryStagesStorage, storageManager.GetStagesStorage(), phase.Conveyor.ContainerBackend, img.TargetPlatform, img.LayerCompression())
 			}
 			if err != nil {
 				return fmt.Errorf("unable to copy suitable stage %s from %s to %s: %w", secondaryStageDesc.StageID.String(), secondaryStagesStorage.String(), storageManager.GetStagesStorage().String(), err)
@@ -1360,6 +1425,7 @@ func (phase *BuildPhase) fetchBaseImageForStage(ctx context.Context, img *image.
 		if err != nil {
 			return fetchBaseImageForStageInfo{}, fmt.Errorf("unable to fetch base image %q for stage %s: %w", img.GetBaseStageImage().Image.Name(), stg.LogDetailedName(), err)
 		}
+		stg.GetStageImage().LocalBaseImageID = info.LocalBaseImageID
 		return fetchBaseImageForStageInfo{
 			BaseImagePulled: info.BaseImagePulled,
 			BaseImageSource: info.BaseImageSource,
@@ -1371,6 +1437,7 @@ func (phase *BuildPhase) calculateStage(ctx context.Context, img *image.Image, s
 	var opts calculateDigestOptions
 	opts.TargetPlatform = img.TargetPlatform
 	opts.BuildCacheVersion = imagePkg.BuildCacheVersion
+	opts.LayerCompression = img.LayerCompression().DigestInput()
 
 	var stageDependencies string
 	var prevNonEmptyStage stage.Interface
@@ -1463,6 +1530,7 @@ func (phase *BuildPhase) calculateStage(ctx context.Context, img *image.Image, s
 		stageContentSig, err = calculateDigest(ctx, fmt.Sprintf("%s-content", stg.Name()), "", stg, phase.Conveyor, calculateDigestOptions{
 			TargetPlatform:    img.TargetPlatform,
 			BuildCacheVersion: imagePkg.BuildCacheVersion,
+			LayerCompression:  img.LayerCompression().DigestInput(),
 		})
 		if err != nil {
 			return false, phase.Conveyor.GetStageDigestMutex(stg.GetDigest()).Unlock, fmt.Errorf("unable to calculate stage %s content digest: %w", stg.Name(), err)
@@ -1688,6 +1756,8 @@ func (phase *BuildPhase) atomicBuildStageImage(ctx context.Context, img *image.I
 		if err := logboek.Context(ctx).Streams().DoErrorWithTag(fmt.Sprintf("%s/%s", img.LogName(), stg.Name()), img.LogTagStyle(), func() error {
 			opts := phase.ImageBuildOptions
 			opts.TargetPlatform = img.TargetPlatform
+			opts.LayerCompression = img.LayerCompression()
+			opts.LocalBaseImageID = stageImage.LocalBaseImageID
 			if err := stageImage.Builder.Build(ctx, opts); err != nil {
 				err = container_backend.SanitizeError(err)
 				return fmt.Errorf("error building stage %s: %w", stg.Name(), err)
@@ -1832,6 +1902,7 @@ func introspectStage(ctx context.Context, s stage.Interface) error {
 type calculateDigestOptions struct {
 	TargetPlatform    string
 	BuildCacheVersion string
+	LayerCompression  string
 	BaseImage         string
 	// Anchor switches calculateDigest to the anchor path:
 	// Sha3_224(BuildCacheVersion, TargetPlatform, HolisticInputs...).
@@ -1842,6 +1913,9 @@ type calculateDigestOptions struct {
 func calculateDigest(ctx context.Context, stageName, stageDependencies string, prevNonEmptyStage stage.Interface, conveyor *Conveyor, opts calculateDigestOptions) (string, error) {
 	if opts.Anchor {
 		args := []string{opts.BuildCacheVersion, opts.TargetPlatform}
+		if opts.LayerCompression != "" {
+			args = append(args, "layer-compression:v1="+opts.LayerCompression)
+		}
 		for _, s := range opts.HolisticInputs {
 			if s == "" {
 				continue
@@ -1863,6 +1937,11 @@ func calculateDigest(ctx context.Context, stageName, stageDependencies string, p
 	if opts.TargetPlatform != "" {
 		checksumArgs = append(checksumArgs, opts.TargetPlatform)
 		checksumArgsNames = append(checksumArgsNames, "TargetPlatform")
+	}
+
+	if opts.LayerCompression != "" {
+		checksumArgs = append(checksumArgs, "layer-compression:v1="+opts.LayerCompression)
+		checksumArgsNames = append(checksumArgsNames, "LayerCompression")
 	}
 
 	checksumArgs = append(checksumArgs, opts.BuildCacheVersion, stageName, stageDependencies)

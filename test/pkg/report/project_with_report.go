@@ -53,23 +53,6 @@ func (p *Project) ConvergeWithReport(ctx context.Context, deployReportPath strin
 	return out, deployReport
 }
 
-func (p *Project) BundlePublishWithReport(ctx context.Context, buildReportPath string, opts *werftest.WithReportOptions) (string, build.ImagesReport) {
-	if opts == nil {
-		opts = &werftest.WithReportOptions{}
-	}
-
-	args := append([]string{"bundle", "publish", "--save-build-report", "--build-report-path", buildReportPath}, opts.ExtraArgs...)
-	out := p.RunCommand(ctx, args, opts.CommonOptions)
-
-	buildReportRaw, err := os.ReadFile(buildReportPath)
-	Expect(err).NotTo(HaveOccurred())
-
-	var buildReport build.ImagesReport
-	Expect(json.Unmarshal(buildReportRaw, &buildReport)).To(Succeed())
-
-	return out, buildReport
-}
-
 func (p *Project) BundleApplyWithReport(ctx context.Context, releaseName, namespace, deployReportPath string, opts *werftest.WithReportOptions) (string, action.ReleaseReportV3) {
 	if opts == nil {
 		opts = &werftest.WithReportOptions{}

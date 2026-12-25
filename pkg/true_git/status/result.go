@@ -64,15 +64,6 @@ func (s ComplexScope) Submodules() []submodule {
 
 type Index struct {
 	baseScope
-	checksum string
-}
-
-func (s Index) Checksum() string {
-	return s.checksum
-}
-
-func (s *Index) addToChecksum(a ...string) {
-	s.checksum = util.LegacyMurmurHash(append([]string{s.checksum}, a...)...)
 }
 
 type Worktree struct {

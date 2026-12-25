@@ -1,16 +1,23 @@
 package build
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 
 	buildImage "github.com/werf/werf/v3/pkg/build/image"
 	"github.com/werf/werf/v3/pkg/build/stage"
+	"github.com/werf/werf/v3/pkg/config"
+	"github.com/werf/werf/v3/pkg/container_backend"
 	imagePkg "github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/storage"
-	"github.com/werf/werf/v3/pkg/werf"
+	"github.com/werf/werf/v3/test/mock"
 )
 
 var _ = ginkgo.Describe("Exporter", func() {
@@ -24,7 +31,6 @@ var _ = ginkgo.Describe("Exporter", func() {
 	)
 
 	ginkgo.BeforeEach(func() {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
 		img = newImage("app", buildImage.NoBaseImage, buildImage.ImageOptions{IsFinal: true})
 		primaryDesc = &imagePkg.StageDesc{
 			StageID: imagePkg.NewStageID("anchor-digest", 42),
@@ -52,6 +58,7 @@ var _ = ginkgo.Describe("Exporter", func() {
 
 	ginkgo.DescribeTable("exports the primary anchor without a last non-empty stage",
 		func(ctx ginkgo.SpecContext, publishedToFinalRepo bool) {
+			img.DefaultLayerCompression = imagePkg.LayerCompression{Format: imagePkg.LayerCompressionNone}
 			if publishedToFinalRepo {
 				img.SetContentTagDesc(finalDesc)
 			}
@@ -65,6 +72,8 @@ var _ = ginkgo.Describe("Exporter", func() {
 			gomega.Expect(exporter.Run(ctx)).To(gomega.Succeed())
 			gomega.Expect(storageManager.stagesStorage.(*exportStagesStorageStub).exported).
 				To(gomega.HaveKeyWithValue("registry/app:anchor-digest-42", primaryDesc))
+			gomega.Expect(storageManager.stagesStorage.(*exportStagesStorageStub).exportOptions.LayerCompression).
+				To(gomega.Equal(img.DefaultLayerCompression))
 		},
 		ginkgo.Entry("without a final repo", false),
 		ginkgo.Entry("with a final repo", true),
@@ -79,10 +88,6 @@ var _ = ginkgo.Describe("Exporter", func() {
 })
 
 var _ = ginkgo.Describe("Exporter.Run for a multiplatform image", func() {
-	ginkgo.BeforeEach(func() {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
-	})
-
 	ginkgo.DescribeTable("picks the storage that actually holds the multiplatform image",
 		func(ctx ginkgo.SpecContext, withFinalRepo, publishedToFinalRepo bool) {
 			primaryStagesStorage := newExportStagesStorageStub("registry.example.com/project")
@@ -152,10 +157,6 @@ var _ = ginkgo.Describe("Exporter.RunFromReport", func() {
 		stageTag    = "9d3a6a4a1c8f4b2e8c1d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b-1700000000000"
 	)
 
-	ginkgo.BeforeEach(func() {
-		gomega.Expect(werf.Init(ginkgo.GinkgoT().TempDir(), "")).To(gomega.Succeed())
-	})
-
 	ginkgo.DescribeTable("validates local reports without a repository digest",
 		func(ctx ginkgo.SpecContext, imageID string, valid bool) {
 			record := newTestReportImageRecord("frontend", true)
@@ -172,6 +173,57 @@ var _ = ginkgo.Describe("Exporter.RunFromReport", func() {
 		},
 		ginkgo.Entry("requires an image ID", "", false),
 		ginkgo.Entry("does not require a repository digest", "sha256:5f1993108ca9000000000000000000000000000000000000000000000000000000", true),
+	)
+
+	zstd := imagePkg.LayerCompression{Format: imagePkg.LayerCompressionZstd}
+	none := imagePkg.LayerCompression{Format: imagePkg.LayerCompressionNone}
+	gzip := imagePkg.LayerCompression{Format: imagePkg.LayerCompressionGzip}
+	ginkgo.DescribeTable("pushes a local image with the current compression settings",
+		func(ctx ginkgo.SpecContext, format ReportFormat, configured, expected imagePkg.LayerCompression) {
+			record := newTestReportImageRecord("app", true)
+			record.DockerTag = stageTag
+			record.DockerImageName = record.DockerRepo + ":" + stageTag
+			record.DockerImageDigest = ""
+			record.TargetPlatform = "linux/amd64"
+			var path string
+			if format == ReportEnvFile {
+				report := NewImagesReport()
+				report.SetImageRecord(record.WerfImageName, record)
+				path = filepath.Join(ginkgo.GinkgoT().TempDir(), "report.env")
+				gomega.Expect(os.WriteFile(path, report.ToEnvFileData(), 0o600)).To(gomega.Succeed())
+			} else {
+				path = writeBuildReport(record)
+			}
+
+			ctrl := gomock.NewController(ginkgo.GinkgoT())
+			img := config.NewMockImageInterface(ctrl)
+			img.EXPECT().GetName().Return("app").AnyTimes()
+			img.EXPECT().Compression().Return(configured).AnyTimes()
+			backend := mock.NewMockContainerBackend(ctrl)
+			const dest = "registry.example.com/app:export"
+			pushErr := errors.New("stop after push")
+			var pushed imagePkg.LayerCompression
+			backend.EXPECT().Tag(gomock.Any(), record.DockerImageName, dest, gomock.Any())
+			backend.EXPECT().Push(gomock.Any(), dest, gomock.Any()).DoAndReturn(func(_ context.Context, _ string, opts container_backend.PushOpts) error {
+				pushed = opts.LayerCompression
+				return pushErr
+			})
+			backend.EXPECT().Rmi(gomock.Any(), dest, gomock.Any())
+
+			manager := &exportStorageManager{stagesStorage: storage.NewLocalStagesStorage(backend)}
+			conveyor := newTestBuildPhase(manager, []string{"app"}).Conveyor
+			conveyor.werfConfig = config.NewWerfConfig(&config.Meta{}, []config.ImageInterface{img})
+			conveyor.LayerCompression = gzip
+			exporter := NewExporter(conveyor, ExportOptions{
+				ExportImageNameList: []string{"app"},
+				ExportTagFuncList:   []imagePkg.ExportTagFunc{func(_, _ string) string { return dest }},
+			})
+			gomega.Expect(exporter.RunFromReport(ctx, path)).To(gomega.MatchError(pushErr))
+			gomega.Expect(pushed).To(gomega.Equal(expected))
+		},
+		ginkgo.Entry("JSON with image settings", ReportJSON, zstd, zstd),
+		ginkgo.Entry("env with image settings", ReportEnvFile, none, none),
+		ginkgo.Entry("CLI default without image settings", ReportJSON, imagePkg.LayerCompression{}, gzip),
 	)
 
 	ginkgo.DescribeTable("picks the storage that actually holds the reported image",
@@ -195,7 +247,9 @@ var _ = ginkgo.Describe("Exporter.RunFromReport", func() {
 				Final:             true,
 			})
 
-			exporter := NewExporter(newTestBuildPhase(storageManager, []string{"app"}).Conveyor, ExportOptions{
+			conveyor := newTestBuildPhase(storageManager, []string{"app"}).Conveyor
+			conveyor.werfConfig = &config.WerfConfig{}
+			exporter := NewExporter(conveyor, ExportOptions{
 				ExportImageNameList: []string{"app"},
 				ExportTagFuncList: []imagePkg.ExportTagFunc{
 					func(name, stageID string) string { return fmt.Sprintf("registry/%s:%s", name, stageID) },

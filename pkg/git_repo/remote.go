@@ -143,30 +143,6 @@ func (repo *Remote) ValidateEndpoint() error {
 	return nil
 }
 
-func (repo *Remote) CreateDetachedMergeCommit(ctx context.Context, fromCommit, toCommit string) (string, error) {
-	var res string
-	err := repo.withMirror(ctx, toCommit, func() error {
-		var err error
-		if _, err := repo.ensureMirrorData(ctx, fromCommit); err != nil {
-			return err
-		}
-
-		res, err = repo.createDetachedMergeCommit(ctx, repo.GetClonePath(), repo.GetClonePath(), repo.getWorkTreeCacheDir(repo.getRepoID()), fromCommit, toCommit)
-		return err
-	})
-	return res, err
-}
-
-func (repo *Remote) GetMergeCommitParents(ctx context.Context, commit string) ([]string, error) {
-	var res []string
-	err := repo.withMirror(ctx, commit, func() error {
-		var err error
-		res, err = repo.getMergeCommitParents(repo.GetClonePath(), commit)
-		return err
-	})
-	return res, err
-}
-
 func (repo *Remote) StatusPathList(ctx context.Context, pathMatcher path_matcher.PathMatcher) ([]string, error) {
 	panic("not implemented")
 }
@@ -231,35 +207,11 @@ func (repo *Remote) RemoteOriginUrl(ctx context.Context) (string, error) {
 	return res, err
 }
 
-func (repo *Remote) IsEmpty(ctx context.Context) (bool, error) {
-	var res bool
-	err := repo.withMirror(ctx, "", func() error {
-		var err error
-		res, err = repo.isEmpty(ctx, repo.GetClonePath())
-		return err
-	})
-	return res, err
-}
-
 func (repo *Remote) IsShallowClone(ctx context.Context) (bool, error) {
 	var res bool
 	err := repo.withMirror(ctx, "", func() error {
 		var err error
 		res, err = true_git.IsShallowClone(ctx, repo.GetClonePath())
-		return err
-	})
-	return res, err
-}
-
-func (repo *Remote) IsAncestor(ctx context.Context, ancestorCommit, descendantCommit string) (bool, error) {
-	var res bool
-	err := repo.withMirror(ctx, descendantCommit, func() error {
-		var err error
-		if _, err := repo.ensureMirrorData(ctx, ancestorCommit); err != nil {
-			return err
-		}
-
-		res, err = true_git.IsAncestor(ctx, ancestorCommit, descendantCommit, repo.GetClonePath())
 		return err
 	})
 	return res, err
@@ -388,24 +340,29 @@ func (repo *Remote) Clone(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	return true, repo.withMirrorKindLock(ctx, kind, func() error {
-		return repo.cloneFullCore(ctx, kind)
+	var cloned bool
+	err = repo.withMirrorKindLock(ctx, kind, func() error {
+		var err error
+		cloned, err = repo.cloneFullCore(ctx, kind)
+		return err
 	})
+
+	return cloned, err
 }
 
-func (repo *Remote) cloneFullCore(ctx context.Context, kind mirrorKind) error {
+func (repo *Remote) cloneFullCore(ctx context.Context, kind mirrorKind) (bool, error) {
 	clonePath := repo.clonePathForKind(kind)
 
 	exists, err := repo.isCloneExistsForKind(kind)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if exists {
 		if err := repo.updateLastAccessAt(ctx, clonePath); err != nil {
-			return fmt.Errorf("error updating last access at timestamp: %w", err)
+			return false, fmt.Errorf("error updating last access at timestamp: %w", err)
 		}
 
-		return nil
+		return false, nil
 	}
 
 	doneClone := opstats.Observe(ctx, opstats.OperationGitClone)
@@ -414,7 +371,7 @@ func (repo *Remote) cloneFullCore(ctx context.Context, kind mirrorKind) error {
 	logboek.Context(ctx).Default().LogFDetails("Clone %s\n", repo.Url)
 
 	if err := os.MkdirAll(filepath.Dir(clonePath), 0o755); err != nil {
-		return fmt.Errorf("unable to create dir %s: %w", filepath.Dir(clonePath), err)
+		return false, fmt.Errorf("unable to create dir %s: %w", filepath.Dir(clonePath), err)
 	}
 
 	removeStaleCloneTmpDirs(ctx, clonePath)
@@ -429,25 +386,25 @@ func (repo *Remote) cloneFullCore(ctx context.Context, kind mirrorKind) error {
 	}
 
 	if _, err := git.PlainCloneContext(ctx, tmpPath, true, cloneOpts); err != nil {
-		return fmt.Errorf("unable to clone repo: %w", err)
+		return false, fmt.Errorf("unable to clone repo: %w", err)
 	}
 
 	if err := timestamps.WriteTimestampFile(filepath.Join(tmpPath, "last_access_at"), time.Now()); err != nil {
-		return fmt.Errorf("error writing last access at timestamp: %w", err)
+		return false, fmt.Errorf("error writing last access at timestamp: %w", err)
 	}
 
 	peerWon, err := renameCloneIntoPlace(tmpPath, clonePath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if peerWon {
 		// Stop the clone observation before the fetch so git fetch is not
 		// recorded inside the git clone interval.
 		doneClone()
-		return repo.fetchOriginFullCore(ctx, kind)
+		return true, repo.fetchOriginFullCore(ctx, kind)
 	}
 
-	return nil
+	return true, nil
 }
 
 // cloneTmpStalenessWindow encodes the same judgement as gitdata's
@@ -926,26 +883,6 @@ func (repo *Remote) withMirrorKindLock(ctx context.Context, kind mirrorKind, f f
 	return werf.HostLocker().WithLock(ctx, repoIDLockName, opts, withMirror)
 }
 
-func (repo *Remote) TagsList(ctx context.Context) ([]string, error) {
-	var res []string
-	err := repo.withMirror(ctx, "", func() error {
-		var err error
-		res, err = repo.tagsList(repo.GetClonePath())
-		return err
-	})
-	return res, err
-}
-
-func (repo *Remote) RemoteBranchesList(ctx context.Context) ([]string, error) {
-	var res []string
-	err := repo.withMirror(ctx, "", func() error {
-		var err error
-		res, err = repo.remoteBranchesList(repo.GetClonePath())
-		return err
-	})
-	return res, err
-}
-
 func (repo *Remote) withMirror(ctx context.Context, commit string, f func() error) error {
 	if lock, err := CommonGitDataManager.LockGC(ctx, true); err != nil {
 		return err
@@ -1027,8 +964,12 @@ func (repo *Remote) restoreMirror(ctx context.Context, kind mirrorKind, commit s
 		return repo.restoreShallowMirror(ctx, commit)
 	}
 
-	if err := repo.cloneFullCore(ctx, kind); err != nil {
+	cloned, err := repo.cloneFullCore(ctx, kind)
+	if err != nil {
 		return err
+	}
+	if !cloned && commit == "" {
+		return repo.fetchOriginFullCore(ctx, kind)
 	}
 
 	clonePath := repo.clonePathForKind(kind)

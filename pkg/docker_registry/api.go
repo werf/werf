@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand"
 	"net"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	registry_api "github.com/werf/werf/v3/pkg/docker_registry/api"
 	"github.com/werf/werf/v3/pkg/docker_registry/container_registry_extensions"
 	"github.com/werf/werf/v3/pkg/image"
+	"github.com/werf/werf/v3/pkg/tmp_manager"
 	"github.com/werf/werf/v3/pkg/werf"
 )
 
@@ -461,7 +463,8 @@ func (api *api) CopyImage(ctx context.Context, sourceReference, destinationRefer
 }
 
 type PushImageOptions struct {
-	Labels map[string]string
+	LayerCompression image.LayerCompression
+	Labels           map[string]string
 	// ManifestFormat defaults to container_registry_extensions.ManifestFormatDocker.
 	ManifestFormat container_registry_extensions.ManifestFormat
 }
@@ -480,13 +483,18 @@ func (api *api) pushImage(ctx context.Context, reference string, opts *PushImage
 
 	labels := map[string]string{}
 	format := container_registry_extensions.ManifestFormatDocker
+	var layerCompression image.LayerCompression
 	if opts != nil {
 		labels = opts.Labels
+		layerCompression = opts.LayerCompression
 		if opts.ManifestFormat != "" {
 			format = opts.ManifestFormat
 		}
 	}
-	img := container_registry_extensions.NewManifestOnlyImage(labels, format)
+	img, err := container_registry_extensions.NewManifestOnlyImage(ctx, labels, format, layerCompression)
+	if err != nil {
+		return fmt.Errorf("create manifest image for %s: %w", reference, err)
+	}
 
 	if err := api.writeToRemote(ctx, ref, img); err != nil {
 		return fmt.Errorf("write to the remote %s have failed: %w", ref.String(), err)
@@ -618,13 +626,35 @@ func (api *api) PushImageArchive(ctx context.Context, archiveOpener ArchiveOpene
 		return fmt.Errorf("unable to parse reference %q: %w", reference, err)
 	}
 
-	img, err := tarball.Image(archiveOpener.Open, nil)
+	isIndex, err := isIndexArchive(archiveOpener)
 	if err != nil {
-		return fmt.Errorf("unable to open tarball image: %w", err)
+		return fmt.Errorf("unable to detect archive format: %w", err)
+	}
+
+	var imageOrIndex interface{}
+	if isIndex {
+		dir, err := tmp_manager.TempDir(indexArchiveTmpDirPattern)
+		if err != nil {
+			return fmt.Errorf("unable to create temp dir: %w", err)
+		}
+		defer removeIndexArchiveTmpDir(ctx, dir)
+
+		imageOrIndex, err = readIndexArchive(archiveOpener, dir)
+		if err != nil {
+			return fmt.Errorf("unable to read image index archive: %w", err)
+		}
+	} else {
+		imageOrIndex, err = tarball.Image(archiveOpener.Open, nil)
+		if err != nil {
+			return fmt.Errorf("unable to open tarball image: %w", err)
+		}
 	}
 
 	return api.pushWithRetry(ctx, func() error {
-		if err := api.writeToRemote(ctx, tag, img); err != nil {
+		if err := api.writeToRemote(ctx, tag, imageOrIndex); err != nil {
+			if isIndex && errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("a layer of image index %s is neither in the archive nor in the repo: %w", tag.String(), err)
+			}
 			return fmt.Errorf("write to the remote %s have failed: %w", tag.String(), err)
 		}
 		return nil
@@ -692,7 +722,7 @@ func (api *api) writeToRemote(ctx context.Context, ref name.Reference, imageOrIn
 	})
 }
 
-func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string) error {
+func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string, archivedLayers ArchivedLayers) error {
 	ref, err := name.ParseReference(reference, api.parseReferenceOptionsForHost(reference)...)
 	if err != nil {
 		return fmt.Errorf("unable to parse reference %q: %w", reference, err)
@@ -703,9 +733,52 @@ func (api *api) PullImageArchive(ctx context.Context, archiveWriter io.Writer, r
 		return fmt.Errorf("getting reference %q: %w", reference, err)
 	}
 
+	if desc.MediaType.IsIndex() {
+		index, err := desc.ImageIndex()
+		if err != nil {
+			return fmt.Errorf("unable to resolve image index for reference %q: %w", reference, err)
+		}
+		if err := writeIndexArchive(ctx, index, archiveWriter, archivedLayers); err != nil {
+			return fmt.Errorf("unable to save image index %q to an archive: %w", reference, err)
+		}
+		return nil
+	}
+
 	img, err := desc.Image()
 	if err != nil {
 		return fmt.Errorf("unable to resolve image manifest for reference %q: %w", reference, err)
+	}
+
+	// The docker archive format has no media types: tarball.Image() reports every layer of a
+	// restored archive as a gzipped docker layer, which would turn zstd layers into a broken image
+	// and silently compress uncompressed ones.
+	manifest, err := img.Manifest()
+	if err != nil {
+		return fmt.Errorf("unable to read image manifest for reference %q: %w", reference, err)
+	}
+	uncompressed := 0
+	for _, layer := range manifest.Layers {
+		switch layer.MediaType {
+		case types.OCILayerZStd:
+			return fmt.Errorf("unable to save image %q to a docker archive: zstd-compressed layers are not supported by this format, copy the image directly between registries or rebuild it with gzip compression", reference)
+		case types.DockerUncompressedLayer, types.OCIUncompressedLayer:
+			if layer.MediaType != types.DockerUncompressedLayer || manifest.MediaType != types.DockerManifestSchema2 {
+				return fmt.Errorf("unable to save image %q to a docker archive: uncompressed layers would be published gzip-compressed when the archive is restored, copy the image directly between registries or rebuild it with gzip compression", reference)
+			}
+			uncompressed++
+		}
+	}
+	if uncompressed > 0 {
+		// Older Buildah caches can contain raw Docker layers even without compression settings.
+		// The archive reader detects compression once for all layers, so a mixed image is unsafe.
+		if uncompressed != len(manifest.Layers) {
+			return fmt.Errorf("unable to save image %q to a docker archive: mixed compressed and uncompressed layers cannot be restored safely, copy the image directly between registries", reference)
+		}
+		logboek.Context(ctx).Warn().LogF("Restoring Docker image %q from this archive will gzip its uncompressed layers.\n", reference)
+	} else {
+		for _, layer := range manifest.Layers {
+			archivedLayers[layer.Digest] = struct{}{}
+		}
 	}
 
 	c := make(chan v1.Update, 200)
@@ -743,10 +816,6 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 	// FIXME(multiarch): If custom tag, then we should check by digest => we need to get each manifest from registry.
 	// FIXME(multiarch): If checksum tag, then we could simply check existing.
 	// FIXME(multiarch): ^^ This behavior should be controlled by an option.
-
-	var ii v1.ImageIndex
-	ii = empty.Index
-	ii = mutate.IndexMediaType(ii, types.DockerManifestList)
 
 	adds := make([]mutate.IndexAddendum, 0, len(opts.Manifests))
 
@@ -791,6 +860,10 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 			return fmt.Errorf("unable to create image descriptor of %q: %w", info.Name, err)
 		}
 		newdesc.Platform = cf.Platform()
+		if len(opts.Annotations) > 0 {
+			// An annotated index entry must not repeat the child manifest annotations.
+			newdesc.Annotations = nil
+		}
 
 		adds = append(adds, mutate.IndexAddendum{
 			Add:        img,
@@ -807,7 +880,15 @@ func (api *api) PushManifestList(ctx context.Context, reference string, opts Man
 	// 		ref = ref.Context().Digest(digest.String())
 	// }
 
-	ii = mutate.AppendManifests(ii, adds...)
+	ii := mutate.IndexMediaType(empty.Index, types.DockerManifestList)
+	if len(opts.Annotations) > 0 {
+		ii = mutate.IndexMediaType(ii, types.OCIImageIndex)
+		ii = mutate.Annotations(ii, opts.Annotations).(v1.ImageIndex)
+	}
+	ii, err = registry_api.AppendManifests(ctx, ii, adds)
+	if err != nil {
+		return fmt.Errorf("append manifests to %q: %w", reference, err)
+	}
 
 	digest, err := ii.Digest()
 	if err != nil {

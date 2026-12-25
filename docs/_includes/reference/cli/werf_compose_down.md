@@ -98,6 +98,19 @@ werf compose down [IMAGE_NAME...] [options] [--docker-compose-options="OPTIONS"]
             and to get manifests before making requests to the primary repo.
             Also, can be specified with $WERF_CACHE_REPO or $WERF_CACHE_REPO_* (e.g.                
             $WERF_CACHE_REPO_1=..., $WERF_CACHE_REPO_2=...)
+      --compression-format=""
+            Compress image layers pushed to the container registry with the specified format: gzip, 
+            zstd or none for uncompressed layers ($WERF_COMPRESSION_FORMAT or gzip by default).     
+            Images with zstd or none layers are published with the OCI manifest format. The         
+            compression settings in werf.yaml take precedence. Docker requires the containerd image 
+            store for zstd and none
+      --compression-level=""
+            Compress image layers pushed to the container registry with the specified level: 0-9    
+            for gzip, 1-22 for zstd ($WERF_COMPRESSION_LEVEL or the default level of the            
+            compression format by default). The level applies only to layers not yet published in   
+            this format. The compression settings in werf.yaml take precedence. Docker requires the 
+            containerd image store. Docker cannot set a gzip level for Stapel stages built with     
+            docker commit
       --config=""
             Use custom configuration file (default $WERF_CONFIG or werf.yaml in the project         
             directory)

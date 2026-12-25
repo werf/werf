@@ -11,6 +11,9 @@ on:
       - created
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   manage:
     if: github.repository == 'werf/werf' && (github.event_name != 'discussion' || github.event.label.name == 'solved')
@@ -19,7 +22,7 @@ jobs:
     permissions:
       discussions: write
     steps:
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const label = 'solved';
@@ -151,6 +154,8 @@ jobs:
   notify:
     if: github.event_name == 'schedule' && github.repository == 'werf/werf' && always()
     needs: manage
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

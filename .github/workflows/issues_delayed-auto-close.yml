@@ -9,20 +9,23 @@ on:
   issues:
     types:
       - labeled
-  pull_request_target:
-    types:
-      - labeled
   repository_dispatch:
     types: ["issues:delayed-auto-close"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   manage:
     if: github.repository == 'werf/werf'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    permissions:
+      issues: write
+      pull-requests: write
     steps:
-      - uses: tiangolo/issue-manager@0.6.0
+      - uses: tiangolo/issue-manager@dc846170c36eb62fb434b3d943b36399fe240fb5 # 0.8.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           config: >
@@ -44,6 +47,8 @@ jobs:
   notify:
     if: github.event_name == 'schedule' && github.repository == 'werf/werf' && always()
     needs: manage
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

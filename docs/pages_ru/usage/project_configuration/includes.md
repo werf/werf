@@ -112,7 +112,7 @@ includes:
 {% tree_file_viewer 'examples/includes/app' default_file='werf-includes.yaml' %}
 
 * Источник с общей конфигурацией:
-{% tree_file_viewer 'examples/includes/werf-common' default_file='.werf/cleanup.tpl' %}
+{% tree_file_viewer 'examples/includes/werf-common' default_file='.werf/cleanup.tmpl' %}
 
 * Источник со специфичной для вашего типа проекта конфигурацией:
 {% tree_file_viewer 'examples/includes/common_js' default_file='backend.Dockerfile' %}
@@ -168,6 +168,7 @@ werf includes get-file .helm/charts/backend/templates/deployment.yaml
 
 Пример вывода:
 
+{% raw %}
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
@@ -197,6 +198,7 @@ spec:
               cpu: {{ $.Values.limits.cpu }}
               memory: {{ $.Values.limits.memory }}
 ```
+{% endraw %}
 
 ### Использование локальных репозиториев
 

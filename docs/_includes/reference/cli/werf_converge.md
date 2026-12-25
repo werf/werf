@@ -91,10 +91,10 @@ werf converge --repo registry.mydomain.com/web --env production
             Use specified path to the local backend (Docker or Buildah) storage to check backend    
             storage volume usage while performing garbage collection of local backend images        
             (detect local backend storage path by default or use $WERF_BACKEND_STORAGE_PATH)
-      --build-report-operations=false
+      --build-report-operations=true
             Collect low-level operations statistics for the whole command run: add Operations,      
             StageCache and RegistryCache sections to the build report and print operations summary  
-            before the command exits (by default $WERF_BUILD_REPORT_OPERATIONS or false). Also      
+            before the command exits (by default $WERF_BUILD_REPORT_OPERATIONS or true). Also       
             enabled by --log-debug
       --build-report-path=""
             Change build report path and format (by default $WERF_BUILD_REPORT_PATH or              
@@ -107,6 +107,19 @@ werf converge --repo registry.mydomain.com/web --env production
             and to get manifests before making requests to the primary repo.
             Also, can be specified with $WERF_CACHE_REPO or $WERF_CACHE_REPO_* (e.g.                
             $WERF_CACHE_REPO_1=..., $WERF_CACHE_REPO_2=...)
+      --compression-format=""
+            Compress image layers pushed to the container registry with the specified format: gzip, 
+            zstd or none for uncompressed layers ($WERF_COMPRESSION_FORMAT or gzip by default).     
+            Images with zstd or none layers are published with the OCI manifest format. The         
+            compression settings in werf.yaml take precedence. Docker requires the containerd image 
+            store for zstd and none
+      --compression-level=""
+            Compress image layers pushed to the container registry with the specified level: 0-9    
+            for gzip, 1-22 for zstd ($WERF_COMPRESSION_LEVEL or the default level of the            
+            compression format by default). The level applies only to layers not yet published in   
+            this format. The compression settings in werf.yaml take precedence. Docker requires the 
+            containerd image store. Docker cannot set a gzip level for Stapel stages built with     
+            docker commit
       --config=""
             Use custom configuration file (default $WERF_CONFIG or werf.yaml in the project         
             directory)
@@ -402,7 +415,7 @@ werf converge --repo registry.mydomain.com/web --env production
             How long local schema cache will be valid. Also can be defined by                       
             $WERF_RESOURCE_VALIDATION_CACHE_LIFETIME
       --resource-validation-extra-schema=[]
-            Extra json schema sources to validate resources (preferred over ebedded sources). Must  
+            Extra json schema sources to validate resources (preferred over embedded sources). Must 
             be a valid go template defining a http(s) URL, or an absolute path on local file        
             system. Also, can be defined with $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA or             
             $WERF_RESOURCE_VALIDATION_EXTRA_SCHEMA_* (eg.                                           

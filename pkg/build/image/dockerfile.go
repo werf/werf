@@ -238,6 +238,11 @@ func mapDockerfileToImages(ctx context.Context, cfg *dockerfile.Dockerfile, meta
 			instrNum++
 		}
 
+		if item.IsTargetStage && dockerfileImageConfig.ImageSpec != nil {
+			img.stages = append(img.stages, stage.GenerateImageSpecStage(dockerfileImageConfig.ImageSpec, commonBaseStageOptions))
+			img.manifestAnnotations = dockerfileImageConfig.ImageSpec.ManifestAnnotations
+		}
+
 		if len(img.stages) > 0 {
 			img.stages[len(img.stages)-1].SetContentAnchor(true)
 		}
@@ -348,6 +353,7 @@ func mapLegacyDockerfileToImage(ctx context.Context, metaConfig *config.Meta, do
 
 	if dockerfileImageConfig.ImageSpec != nil {
 		img.stages = append(img.stages, stage.GenerateImageSpecStage(dockerfileImageConfig.ImageSpec, baseStageOptions))
+		img.manifestAnnotations = dockerfileImageConfig.ImageSpec.ManifestAnnotations
 	}
 
 	if len(img.stages) > 0 {

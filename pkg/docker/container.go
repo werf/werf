@@ -177,9 +177,3 @@ func CliRm(ctx context.Context, args ...string) error {
 		return doCliRm(ctx, c, args...)
 	})
 }
-
-func CliRm_RecordedOutput(ctx context.Context, args ...string) (string, error) {
-	return callCliWithRecordedOutput(ctx, func(c command.Cli) error {
-		return doCliRm(ctx, c, args...)
-	})
-}

@@ -1,6 +1,7 @@
 package build
 
 import (
+	"context"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -9,7 +10,86 @@ import (
 	"github.com/werf/werf/v3/pkg/build/image"
 	"github.com/werf/werf/v3/pkg/build/stage"
 	"github.com/werf/werf/v3/pkg/container_backend"
+	imagePkg "github.com/werf/werf/v3/pkg/image"
+	"github.com/werf/werf/v3/pkg/storage"
+	"github.com/werf/werf/v3/pkg/storage/manager"
 )
+
+type manifestAnnotationsStorageManager struct {
+	manager.StorageManagerInterface
+	stagesStorage storage.PrimaryStagesStorage
+}
+
+func (m *manifestAnnotationsStorageManager) GetStagesStorage() storage.PrimaryStagesStorage {
+	return m.stagesStorage
+}
+
+var _ = Describe("checkStapelCompressionSupported", func() {
+	zero, six := 0, 6
+	docker := &container_backend.DockerServerBackend{}
+	gzip := imagePkg.LayerCompression{Format: imagePkg.LayerCompressionGzip, Level: &zero}
+	DescribeTable("checks the effective level before building",
+		func(backend container_backend.ContainerBackend, compression imagePkg.LayerCompression, dockerfile, manifestOnly, reject bool) {
+			img := &image.Image{Name: "app", IsDockerfileImage: dockerfile}
+			img.DefaultLayerCompression = compression
+			img.SetStages([]stage.Interface{&stage.ImageSpecStage{}})
+			if !manifestOnly {
+				img.SetStages([]stage.Interface{&stage.FromStage{BaseStage: &stage.BaseStage{}}})
+			}
+			tree := &image.ImagesTree{}
+			tree.AppendImageForTests(img)
+			c := &Conveyor{ContainerBackend: backend, imagesTree: tree}
+			err := c.checkStapelCompressionSupported()
+			if reject {
+				Expect(err).To(MatchError(And(ContainSubstring(`"app"`), ContainSubstring("gzip compression level"), ContainSubstring("Buildah"))))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		},
+		Entry("rejects explicit gzip level zero", docker, gzip, false, false, true),
+		Entry("rejects a level without a format", docker, imagePkg.LayerCompression{Level: &six}, false, false, true),
+		Entry("allows gzip without a level", docker, imagePkg.LayerCompression{Format: imagePkg.LayerCompressionGzip}, false, false, false),
+		Entry("allows zstd levels", docker, imagePkg.LayerCompression{Format: imagePkg.LayerCompressionZstd, Level: &six}, false, false, false),
+		Entry("allows Dockerfile builds", docker, gzip, true, false, false),
+		Entry("allows manifest-only stages", docker, gzip, false, true, false),
+		Entry("allows Buildah", &container_backend.BuildahBackend{}, gzip, false, false, false),
+	)
+})
+
+var _ = Describe("checkManifestAnnotationsSupported", func() {
+	newConveyor := func(stagesStorage storage.PrimaryStagesStorage, images ...*image.Image) *Conveyor {
+		tree := &image.ImagesTree{}
+		for _, img := range images {
+			tree.AppendImageForTests(img)
+		}
+		return &Conveyor{
+			StorageManager: &manifestAnnotationsStorageManager{stagesStorage: stagesStorage},
+			imagesTree:     tree,
+		}
+	}
+
+	newImage := func(annotations map[string]string) *image.Image {
+		img, err := image.NewImage(context.Background(), "linux/amd64", "app", image.NoBaseImage, image.ImageOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		img.SetManifestAnnotationsForTests(annotations)
+		return img
+	}
+
+	It("rejects an annotated image on the local stages storage, naming the image and --repo", func() {
+		conveyor := newConveyor(storage.NewLocalStagesStorage(nil), newImage(map[string]string{"com.example.channel": "pilot"}))
+		Expect(conveyor.checkManifestAnnotationsSupported()).To(MatchError(And(ContainSubstring(`"app"`), ContainSubstring("--repo"))))
+	})
+
+	It("accepts images without annotations on the local stages storage", func() {
+		conveyor := newConveyor(storage.NewLocalStagesStorage(nil), newImage(nil))
+		Expect(conveyor.checkManifestAnnotationsSupported()).To(Succeed())
+	})
+
+	It("accepts annotated images on a repo stages storage", func() {
+		conveyor := newConveyor(&checkModeStorage{}, newImage(map[string]string{"com.example.channel": "pilot"}))
+		Expect(conveyor.checkManifestAnnotationsSupported()).To(Succeed())
+	})
+})
 
 var _ = Describe("FindImage", func() {
 	var conveyor *Conveyor
@@ -183,4 +263,55 @@ var _ = Describe("Conveyor stage image cache", func() {
 			Expect(conveyor.GetStageImageByPlatform("alpine:3.22.3", "linux/arm64")).To(BeIdenticalTo(arm64StageImage))
 		})
 	})
+})
+
+var _ = Describe("Image info getters of the current build", func() {
+	stageDesc := func(tag string) *imagePkg.StageDesc {
+		return &imagePkg.StageDesc{StageID: imagePkg.NewStageID(tag, 0), Info: &imagePkg.Info{Name: "repo:" + tag}}
+	}
+
+	newPlatformImage := func(platform string, tags ...string) *image.Image {
+		img, err := image.NewImage(context.Background(), platform, "app", image.NoBaseImage, image.ImageOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		var stages []stage.Interface
+		for _, tag := range tags {
+			stg := stage.NewBaseStage(stage.Install, &stage.BaseStageOptions{ImageName: "app"})
+			stg.SetStageImage(&stage.StageImage{Image: &introspectImageStub{name: "repo:" + tag, stageDesc: stageDesc(tag)}})
+			stages = append(stages, stg)
+		}
+		img.SetStages(stages)
+		img.SetContentTagDesc(stageDesc(tags[len(tags)-1]))
+		return img
+	}
+
+	DescribeTable("lists every tag once",
+		func(images []*image.Image, commonTag string, expectedTags ...string) {
+			tree := &image.ImagesTree{}
+			for _, img := range images {
+				tree.AppendImageForTests(img)
+			}
+			if commonTag != "" {
+				multiplatformImage := image.NewMultiplatformImage("app", images, 0, 1)
+				multiplatformImage.SetStageDesc(stageDesc(commonTag))
+				tree.SetMultiplatformImage(multiplatformImage)
+			}
+			c := &Conveyor{
+				StorageManager: &manager.StorageManager{StagesStorage: newExportStagesStorageStub("repo")},
+				imagesTree:     tree,
+			}
+
+			getters, err := c.GetImageInfoGettersWithOpts(imagePkg.InfoGetterOptions{})
+			Expect(err).NotTo(HaveOccurred())
+
+			var tags []string
+			for _, getter := range getters {
+				tags = append(tags, getter.Tag)
+			}
+			Expect(tags).To(ConsistOf(expectedTags))
+		},
+		Entry("for one platform", []*image.Image{newPlatformImage("linux/amd64", "from", "install")}, "", "from", "install"),
+		Entry("for several platforms, with the common tag",
+			[]*image.Image{newPlatformImage("linux/amd64", "amd64-from", "amd64-install"), newPlatformImage("linux/arm64", "arm64-from", "arm64-install")},
+			"common", "amd64-from", "amd64-install", "arm64-from", "arm64-install", "common"),
+	)
 })

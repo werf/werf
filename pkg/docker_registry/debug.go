@@ -115,9 +115,9 @@ func (r *DockerRegistryTracer) PushImageArchive(ctx context.Context, archiveOpen
 	return
 }
 
-func (r *DockerRegistryTracer) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string) (err error) {
+func (r *DockerRegistryTracer) PullImageArchive(ctx context.Context, archiveWriter io.Writer, reference string, archivedLayers ArchivedLayers) (err error) {
 	logboek.Context(ctx).Default().LogProcess("DockerRegistryTracer.PullImageArchive %q", reference).Do(func() {
-		err = r.DockerRegistry.PullImageArchive(ctx, archiveWriter, reference)
+		err = r.DockerRegistry.PullImageArchive(ctx, archiveWriter, reference, archivedLayers)
 	})
 	return
 }

@@ -17,13 +17,16 @@ defaults:
   run:
     shell: bash
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     name: Publish release channels using trdl server
     runs-on: ubuntu-22.04
     steps:
       - name: Notify
-        uses: mattermost/action-mattermost-notify@master
+        uses: mattermost/action-mattermost-notify@ae31bb6f9e26a54336e79696f108a2c91cf55b4e # v2.1.0
         with:
           MATTERMOST_WEBHOOK_URL: ${{ secrets.LOOP_NOTIFICATION_WEBHOOK }}
           MATTERMOST_CHANNEL: ${{ secrets.LOOP_NOTIFICATION_CHANNEL }}
@@ -54,12 +57,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@039be0819159292ecea124543a5fa44af84ba429 # v0.14.2
         with:
           preset: werf
           group: "3"
@@ -67,21 +70,21 @@ jobs:
           force: false
       - if: matrix.dest-registry == 'registry-write.werf.io'
         name: Login to werf registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: registry-write.werf.io
           username: ${{ secrets.WERF_REGISTRY_USERNAME }}
           password: ${{ secrets.WERF_REGISTRY_PASSWORD }}
 
       - name: Login to ghcr.io
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ secrets.WERF_IN_IMAGE_REPO_LOGIN }}
           password: ${{ secrets.WERF_IN_IMAGE_REPO_PASSWORD }}
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: linux/amd64, linux/arm64
           image: tonistiigi/binfmt:qemu-v7.0.0-28
@@ -110,7 +113,7 @@ jobs:
       - publish
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -240,6 +243,8 @@ jobs:
       - publish_werf_images
       - update_release
       - run_website_deploy
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

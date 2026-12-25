@@ -7,10 +7,17 @@ on:
     types: ["docs:deploy:pr"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   deploy-test:
     if: |
-      github.event.label.name == 'trigger: docs:deploy:pr' || contains(github.event.pull_request.labels.*.name, 'trigger: docs:deploy:pr')
+      github.event.pull_request.head.repo.full_name == github.repository && (
+      github.event.label.name == 'trigger: docs:deploy:pr' || contains(github.event.pull_request.labels.*.name, 'trigger: docs:deploy:pr'))
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/_docs_deploy.yml
     with:
       env: test
@@ -29,7 +36,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compute docs URLs
         id: docs-urls
@@ -52,7 +59,7 @@ jobs:
           RUBY
 
       - name: Comment docs links
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const marker = '<!-- docs-deploy-pr-links -->';
@@ -106,6 +113,8 @@ jobs:
       (github.event_name == 'pull_request' && github.event.pull_request.draft == false && failure()) ||
       (github.event_name != 'pull_request' && failure())
     needs: deploy-test
+    permissions:
+      actions: read
     uses: werf/common-ci/.github/workflows/notification.yml@main
     secrets:
       loopNotificationGroup: ${{ secrets.LOOP_NOTIFICATION_GROUP }}

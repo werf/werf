@@ -7,25 +7,6 @@ en:
       from: <image name or external_image>
       fromLatest: <bool>
       fromCacheVersion: <arbitrary string>
-  docker: &docker
-    link: "images/configuration/docker_directive1.svg"
-    preview_link: "images/configuration/docker_directive1.svg"
-    link_alt: "dockerInstructions stage"
-    yaml: |
-      docker:
-        VOLUME:
-        - <volume>
-        EXPOSE:
-        - <expose>
-        ENV:
-          <env_name>: <env_value>
-        LABEL:
-          <label_name>: <label_value>
-        ENTRYPOINT: <entrypoint>
-        CMD: <cmd>
-        WORKDIR: <workdir>
-        USER: <user>
-        HEALTHCHECK: <healthcheck>
   git: &git
     link: "images/configuration/git_directive1.svg"
     preview_link: "images/configuration/git_directive1.svg"
@@ -115,9 +96,8 @@ en:
     yaml: |
       import:
       - from: <image name or external_image>
-        stage: <stage name>
-        before: <install  setup>
-        after: <install  setup>
+        before: <install || setup>
+        after: <install || setup>
         add: <absolute path>
         to: <absolute path>
         owner: <owner>
@@ -130,9 +110,6 @@ ru:
   base_image:
     <<: *base_image
     link_alt: "Стадия from"
-  docker:
-    <<: *docker
-    link_alt: "Стадия dockerInstructions"
   git:
     <<: *git
     link_alt: "Стадии git"

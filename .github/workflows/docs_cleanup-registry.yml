@@ -11,6 +11,9 @@ defaults:
   run:
     shell: bash
 
+permissions:
+  contents: read
+
 jobs:
   cleanup:
     if: github.repository == 'werf/werf'
@@ -21,13 +24,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Authenticate in Seguro
         id: vault
-        uses: hashicorp/vault-action@v4
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
         with:
           url: https://seguro.flant.com
           path: github
@@ -59,7 +62,7 @@ jobs:
           echo "kubeconfig_base64=$kubeconfig_base64" >> "$GITHUB_OUTPUT"
 
       - name: Install werf
-        uses: werf/trdl/actions/setup-app@v0.13.0
+        uses: werf/trdl/actions/setup-app@039be0819159292ecea124543a5fa44af84ba429 # v0.14.2
         with:
           preset: werf
           group: "3"

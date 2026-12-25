@@ -3,7 +3,9 @@ package cleaning
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/samber/lo"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,6 +48,30 @@ func newFakeContextClient(contextName, contextNamespace string, podImagesByNames
 		ContextNamespace: contextNamespace,
 		Client:           fake.NewClientset(objects...),
 	}
+}
+
+func newKubeConfig(cluster string) []byte {
+	return []byte(strings.ReplaceAll(`apiVersion: v1
+kind: Config
+current-context: CLUSTER
+clusters:
+- name: CLUSTER
+  cluster: {server: "https://CLUSTER.example.com"}
+users:
+- name: CLUSTER
+  user: {token: secret}
+contexts:
+- name: CLUSTER
+  context: {cluster: CLUSTER, user: CLUSTER, namespace: CLUSTER-ns}
+- name: CLUSTER-admin
+  context: {cluster: CLUSTER, user: CLUSTER}
+`, "CLUSTER", cluster))
+}
+
+func contextNamespaces(clients []*ContextClient) map[string]string {
+	return lo.SliceToMap(clients, func(client *ContextClient) (string, string) {
+		return client.ContextName, client.ContextNamespace
+	})
 }
 
 func failPodsListInNamespace(contextClient *ContextClient, namespace string) {
@@ -93,8 +119,10 @@ func (f *fakeStorageManager) ForEachGetStageCustomTagMetadata(ctx context.Contex
 }
 
 func (f *fakeStorageManager) GetFinalStagesStorage() storage.StagesStorage {
-	return nil
+	return f.final
 }
+
+func (f *fakePrimaryStagesStorage) Address() string { return f.address }
 
 func (f *fakePrimaryStagesStorage) GetAllAndGroupImageMetadataByImageName(_ context.Context, _ string, _ []string, _ ...storage.Option) (map[string]map[string][]string, map[string]map[string][]string, error) {
 	return nil, nil, nil

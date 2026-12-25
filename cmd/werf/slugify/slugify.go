@@ -32,7 +32,7 @@ func NewCmd(ctx context.Context) *cobra.Command {
   my-branch-8ebf2d1d
 
   $ werf slugify -f helm-release my_release-NAME
-  my_release-NAME
+  my-release-name-8dd403af
 
   # The result has been trimmed to fit maximum bytes limit:
   $ werf slugify -f helm-release looooooooooooooooooooooooooooooooooooooooooong_string

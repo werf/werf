@@ -1,9 +1,28 @@
 package e2e_build_test
 
 import (
+	"archive/tar"
+	"context"
 	"fmt"
+	"io"
 	"path"
+	"slices"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	. "github.com/onsi/gomega"
+
+	"github.com/werf/werf/v3/pkg/docker"
 )
+
+func dockerUsesContainerdStore(ctx context.Context) bool {
+	dockerCtx, err := docker.NewContextWithStreams(ctx, io.Discard, io.Discard)
+	Expect(err).NotTo(HaveOccurred())
+	info, err := docker.Info(dockerCtx)
+	Expect(err).NotTo(HaveOccurred())
+	return slices.Contains(info.DriverStatus, [2]string{"driver-type", "io.containerd.snapshotter.v1"})
+}
 
 type gitOwnershipTestOptions struct {
 	setupEnvOptions
@@ -46,4 +65,26 @@ func gitOwnershipChecks(ownerGroup, fileContent string, extraPaths ...string) []
 	}
 
 	return checks
+}
+
+func remoteImageFile(ctx context.Context, imageName, filePath string) string {
+	ref, err := name.ParseReference(imageName, name.Insecure)
+	Expect(err).NotTo(HaveOccurred())
+	img, err := remote.Image(ref, remote.WithContext(ctx))
+	Expect(err).NotTo(HaveOccurred())
+
+	fs := mutate.Extract(img)
+	defer fs.Close()
+
+	tr := tar.NewReader(fs)
+	for {
+		header, err := tr.Next()
+		Expect(err).NotTo(HaveOccurred(), "find file %q in image %q", filePath, imageName)
+
+		if path.Clean(header.Name) == filePath {
+			content, err := io.ReadAll(tr)
+			Expect(err).NotTo(HaveOccurred())
+			return string(content)
+		}
+	}
 }

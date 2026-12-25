@@ -2,6 +2,7 @@ package cleaning
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ const (
 	kubeTokenFilePath     = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 	kubeNamespaceFilePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 )
+
+var inClusterConfigExists = hasInClusterConfig // for stubbing in tests
 
 type KubeConfigOptions struct {
 	Context             string
@@ -77,7 +80,12 @@ func GetAllContextsClients(opts GetAllContextsClientsOptions) ([]*ContextClient,
 		return contexts, nil
 	}
 
-	if hasInClusterConfig() {
+	if inClusterConfigExists() {
+		// Scanning only this cluster would leave the images deployed to the clusters of the kube config unprotected.
+		if outOfClusterErr != nil {
+			return nil, fmt.Errorf("kube config cannot be used, refusing to fall back to the in-cluster configuration: %w", outOfClusterErr)
+		}
+
 		contextClient, err := getInClusterContextClient()
 		if err != nil {
 			return nil, err
@@ -96,17 +104,10 @@ func GetAllContextsClients(opts GetAllContextsClientsOptions) ([]*ContextClient,
 		CADataBase64:        opts.CADataBase64,
 	})
 	if err != nil {
-		return nil, err
-	}
-	if tokenClient != nil {
-		return []*ContextClient{tokenClient}, nil
+		return nil, errors.Join(outOfClusterErr, err)
 	}
 
-	if outOfClusterErr != nil {
-		return nil, outOfClusterErr
-	}
-
-	return nil, nil
+	return []*ContextClient{tokenClient}, nil
 }
 
 func makeOutOfClusterClientConfigError(configPath, context string, err error) error {

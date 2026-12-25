@@ -94,9 +94,9 @@ The rules for combining parameters:
 
 * in case of a conflict, the parameters from the sources located higher in the list are overwritten by the parameters from the sources located lower in the list;
 
-* `null` set by the `--values`, `--secret-values` or `--set*` options removes the value of the parameter with the same key that comes from the sources located higher in the list.
+* `null` set by the `--values`, `--secret-values`, `--set` or `--set-json` options or in `secret-values.yaml` removes the value of the parameter with the same key that comes from the sources located higher in the list. Currently, `null` for a parameter of a dependent chart in `values.yaml` of the parent chart, e.g. `mychild: {myparam: null}`, may not remove its default; use `--values` or `--set mychild.myparam=null` instead.
 
-* `null` set for the whole dictionary of a dependent chart, e.g. `--set mychild=null`, removes only the parameters of this chart that come from the `--values`, `--secret-values` and `--set*` options: the chart keeps the parameters from its own `values.yaml` and `secret-values.yaml`, from the dictionary in `values.yaml` and `secret-values.yaml` of the parent chart, and the parameters exported to it from `values.yaml` of the parent chart, from the `--set*` options and from werf auxiliary parameters. If a parameter from the `--set*` options is exported to this chart, the `null` has no effect.
+* `null` for the whole dictionary of a dependent chart, e.g. `--set mychild=null`, removes the parameters of this chart that come from the parent chart and from the sources located higher in the list, except its own `values.yaml` and `secret-values.yaml` and the parameters exported to it from `values.yaml` and `secret-values.yaml` of the parent chart. If a source located lower in the list sets or exports a parameter of this chart, the dictionary of this chart in the parent chart is kept. An export to this chart from the same source, e.g. `--set mychild=null --set g.repo=A`, replaces the `null`.
 
 The `export-values` and `import-values` directives copy parameters between the parent chart and its dependent charts (see below) and do not form sources of their own: the copy is made within each of the following sources, and the priority of the copied parameter is the priority of the source it came from (from the lowest to the highest):
 

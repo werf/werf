@@ -505,8 +505,8 @@ func envLine(envKey, envValue string) string {
 	switch cmdData.Shell {
 	case "powershell":
 		exportFormat = "$Env:%s = \"%s\""
-	case "cmd.exe":
-		exportFormat = "set %s=%s"
+	case "cmdexe":
+		exportFormat = "set \"%s=%s\""
 	default:
 		exportFormat = "export %s=\"%s\""
 	}
@@ -556,7 +556,7 @@ func createSourceFile(data []byte) (string, error) {
 
 	var f *os.File
 	if cmdData.OutputFilePath != "" {
-		f, err = os.OpenFile(cmdData.OutputFilePath, os.O_RDWR|os.O_CREATE, 0o755)
+		f, err = os.OpenFile(cmdData.OutputFilePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 		if err != nil {
 			return "", err
 		}

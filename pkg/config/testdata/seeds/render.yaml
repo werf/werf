@@ -1,0 +1,28 @@
+{{- $base_image := "ubuntu:22.04" -}}
+
+project: none
+configVersion: 1.0
+---
+image: image_a
+from: {{ $base_image }}
+git:
+- to: /app
+shell:
+  beforeInstall:
+{{- include "(component) ruby" . }}
+---
+image: image_b
+from: {{ $base_image }}
+shell:
+  beforeInstall:
+{{- include "(component) ruby" . }}
+
+{{- define "(component) ruby" }}
+    - gpg --keyserver hkp://keys.gnupg.net --recv-keys 409B6B1796C275462A1703113804BB82D39DC0E3
+    - curl -sSL https://raw.githubusercontent.com/rvm/rvm/master/binscripts/rvm-installer -o /tmp/rvm-installer
+    - bash -e /tmp/rvm-installer
+    - bash -lec "rvm install 2.3.4"
+    - bash -lec "rvm use --default 2.3.4"
+    - bash -lec "gem install bundler --no-ri --no-rdoc"
+    - bash -lec "rvm cleanup all"
+{{- end }}

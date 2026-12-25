@@ -24,6 +24,9 @@ func ParseDockerfileWithBuildkit(dockerfileID string, dockerfileBytes []byte, we
 	if err != nil {
 		return nil, fmt.Errorf("parsing instructions tree: %w", err)
 	}
+	if len(dockerStages) == 0 {
+		return nil, fmt.Errorf("dockerfile contains no stages to build")
+	}
 
 	expanderFactory := NewShlexExpanderFactory(p.EscapeToken)
 
@@ -336,6 +339,9 @@ func ResolveDockerStagesFromValue(stages []instructions.Stage) {
 }
 
 func GetDockerTargetStageIndex(dockerStages []instructions.Stage, dockerTargetStage string) (int, error) {
+	if len(dockerStages) == 0 {
+		return -1, fmt.Errorf("dockerfile contains no stages to build")
+	}
 	if dockerTargetStage == "" {
 		return len(dockerStages) - 1, nil
 	}

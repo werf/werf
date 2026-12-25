@@ -23,30 +23,39 @@ defaults:
 env:
   DEBIAN_FRONTEND: "noninteractive"
 
+permissions:
+  contents: read
+
 jobs:
   _:
     if: inputs.forceSkip == 'false'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    env:
+      FULL_RACE_UNIT: ${{ inputs.coverage == 'false' && inputs.packages == '' && inputs.excludePackages == '' }}
     steps:
       - name: Install werf build dependencies
         run: sudo apt-get install -y libbtrfs-dev
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           cache: true
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            ${{ env.FULL_RACE_UNIT == 'true' && 'Taskfile.dist.yaml' || '' }}
 
       - name: Install Task
-        uses: go-task/setup-task@v2
+        uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up prebuilt werf test binary
+        if: env.FULL_RACE_UNIT != 'true'
         uses: ./.github/actions/set-up-prebuilt-werf-test-binary
         with:
           coverage: ${{ inputs.coverage }}
@@ -61,7 +70,7 @@ jobs:
       - name: Test
         run: |
           if ${{ inputs.coverage }}; then
-            task --yes -p test:unit paths="$(echo ${{ inputs.packages }} | tr , ' ')" -- --coverprofile="$(openssl rand -hex 6)-coverage.out" --keep-going --skip-package '${{ inputs.excludePackages }}'
+            task --yes -p test:unit paths="$(echo ${{ inputs.packages }} | tr , ' ')" -- --coverpkg=./cmd/...,./pkg/... --coverprofile="$(openssl rand -hex 6)-coverage.out" --keep-going --skip-package '${{ inputs.excludePackages }}'
             mv *-coverage.out "$WERF_TEST_COVERAGE_DIR/"
           else
             task --yes -p test:unit paths="$(echo ${{ inputs.packages }} | tr , ' ')" -- --race --keep-going --skip-package '${{ inputs.excludePackages }}'

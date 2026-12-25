@@ -1,5 +1,113 @@
 # Changelog
 
+## [3.17.1](https://github.com/werf/werf/compare/v3.17.0...v3.17.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **build, buildah:** apply the RUN --mount mode as written ([#8322](https://github.com/werf/werf/issues/8322)) ([e3c6f44](https://github.com/werf/werf/commit/e3c6f44695439bcdfd5956ee5bc4b6a669eadd8e))
+* **build, buildah:** stop leaving a container after scratch stages ([#8327](https://github.com/werf/werf/issues/8327)) ([b2b7a51](https://github.com/werf/werf/commit/b2b7a51b2e23a3262917567a62f6458752af2852))
+* **build, buildah:** stop parallel builds failing on a missing layer dir ([#8315](https://github.com/werf/werf/issues/8315)) ([820eb5f](https://github.com/werf/werf/commit/820eb5fac79662646a0e809d4f2bf14b07fc4d12))
+* **build, buildah:** stop pulls failing with layer not known ([#8331](https://github.com/werf/werf/issues/8331)) ([a65f1de](https://github.com/werf/werf/commit/a65f1de3ce7faa6f767d78379fa577c3c2a3fcf8))
+* **build:** keep all platforms of images in stages copy ([#8338](https://github.com/werf/werf/issues/8338)) ([8a1bb2d](https://github.com/werf/werf/commit/8a1bb2d7ab7711bb8b9db8c2e45cd5f2b5ba0bdd))
+* **build:** keep the ssh key passphrase out of the missing key error ([#8318](https://github.com/werf/werf/issues/8318)) ([a4c6001](https://github.com/werf/werf/commit/a4c6001fc65b055d916f098e1a46b1502e09f254))
+* **build:** read base images from registry mirrors with a path ([#8326](https://github.com/werf/werf/issues/8326)) ([a6cc85e](https://github.com/werf/werf/commit/a6cc85e2c508127bed62633266c1f63dd39506e1))
+* **build:** reuse a stage when an unrelated one is rejected ([#8328](https://github.com/werf/werf/issues/8328)) ([b38d329](https://github.com/werf/werf/commit/b38d329a0e97e5a9af0882f95d2710da4813e145))
+* **build:** stop the synchronization server on SIGTERM ([#8311](https://github.com/werf/werf/issues/8311)) ([5ccd12c](https://github.com/werf/werf/commit/5ccd12c7c6deaacbfd3477993286196294f4b19a))
+* **ci-env:** set variables in scripts generated for cmd.exe ([#8319](https://github.com/werf/werf/issues/8319)) ([1304a2e](https://github.com/werf/werf/commit/1304a2edea60bfbf104612122b300351087840ca))
+* **ci-env:** stop leaving stale variables in the output file ([#8320](https://github.com/werf/werf/issues/8320)) ([065e55c](https://github.com/werf/werf/commit/065e55c08b72384652837f85b5a356f0a3593fc1))
+* **cleanup:** keep images when the kube config is broken in a cluster ([#8314](https://github.com/werf/werf/issues/8314)) ([4668ad0](https://github.com/werf/werf/commit/4668ad046bac614f30b06df745fe18b5f61f8f7c))
+* **cleanup:** keep running images deployed by digest or custom tag ([#8325](https://github.com/werf/werf/issues/8325)) ([1c6b494](https://github.com/werf/werf/commit/1c6b494ad85c1177236fc89b7f97e9c4b6bdd90e))
+* **cleanup:** report a ghcr.io repo without a package instead of panic ([#8309](https://github.com/werf/werf/issues/8309)) ([076f153](https://github.com/werf/werf/commit/076f15341cb09addef87a0af87fb9a86ae06dd7d))
+* **cleanup:** report why the kube config cannot be used ([#8310](https://github.com/werf/werf/issues/8310)) ([fb512fc](https://github.com/werf/werf/commit/fb512fced6c1a324a92e5e71483807d6139d4a36))
+* **deploy, values:** keep registry credentials out of the debug log ([#8316](https://github.com/werf/werf/issues/8316)) ([1bcf7b4](https://github.com/werf/werf/commit/1bcf7b47e286366cae95163be10ad6e13fb1b03c))
+* **giterminism:** make .Files.Exists and .Files.IsDir see included files ([#8321](https://github.com/werf/werf/issues/8321)) ([e381761](https://github.com/werf/werf/commit/e38176133edcfd624bd296986bce2e543e00c742))
+* **giterminism:** read files from submodules nested in submodules ([#8330](https://github.com/werf/werf/issues/8330)) ([7f16475](https://github.com/werf/werf/commit/7f1647549e094bf61c0d6eddc3d3c8481ee1b0fc))
+* **giterminism:** stop printing the password of a broken includes config ([#8329](https://github.com/werf/werf/issues/8329)) ([a53d4fb](https://github.com/werf/werf/commit/a53d4fb272ad46e1a511292ffccf77f70fef667a))
+* **kube-run:** keep --follow working without access to namespaces ([#8342](https://github.com/werf/werf/issues/8342)) ([f707796](https://github.com/werf/werf/commit/f707796ce226db0f014ef6a71c5efe3b94d6a6fc))
+* **kube-run:** keep registry credentials out of the pull secret error ([#8317](https://github.com/werf/werf/issues/8317)) ([b89d23b](https://github.com/werf/werf/commit/b89d23b81c4e63014ca1bb9d2c9a4efdf67fa304))
+* **kube-run:** run the image of the new commit with --follow ([#8340](https://github.com/werf/werf/issues/8340)) ([74fa37b](https://github.com/werf/werf/commit/74fa37b171dbd8f9e6783181ba055e51fc08083f))
+
+## [3.17.0](https://github.com/werf/werf/compare/v3.16.0...v3.17.0) (2026-12-22)
+
+
+### Features
+
+* **build:** choose layer compression per image: gzip, zstd or none ([#8151](https://github.com/werf/werf/issues/8151)) ([61bc128](https://github.com/werf/werf/commit/61bc128657ca368505fe807c2d7d8686bf97c4b8)), refs [#7564](https://github.com/werf/werf/issues/7564)
+* **build:** publish imageSpec.manifest.annotations to registry ([#8278](https://github.com/werf/werf/issues/8278)) ([aa4ec5e](https://github.com/werf/werf/commit/aa4ec5e2f1cb8b41baf020ac53c4e0a62554c1ed))
+
+
+### Bug Fixes
+
+* **build, docker:** keep registry login on HTTPS after a response ([#8294](https://github.com/werf/werf/issues/8294)) ([e531014](https://github.com/werf/werf/commit/e531014e3201f00c4924909601ed3a480da858b9))
+* **build:** prevent platform mismatches in parallel Buildah builds ([#8299](https://github.com/werf/werf/issues/8299)) ([f36f716](https://github.com/werf/werf/commit/f36f7163f33dc277f600f5ef1e745c236d57eb24))
+* **ci:** build daily fuzz jobs without cgo and with werf build tags ([#8302](https://github.com/werf/werf/issues/8302)) ([860ddd9](https://github.com/werf/werf/commit/860ddd941bb21b3ba0ec139a154eaf18e6ccdbd4))
+
+## [3.16.0](https://github.com/werf/werf/compare/v3.15.0...v3.16.0) (2026-12-18)
+
+
+### Features
+
+* **bundle:** let Helm, Argo CD and Flux get image values of bundles ([#8236](https://github.com/werf/werf/issues/8236)) ([d3e0211](https://github.com/werf/werf/commit/d3e021117baf82afac7dd3e0c746b607c71d094d))
+* **deploy:** deploy releases whose stored revision exceeds 1 MiB ([#8241](https://github.com/werf/werf/issues/8241)) ([ce651cb](https://github.com/werf/werf/commit/ce651cb2eaaa434ee0e5465e63888b33b338acef))
+* **deploy:** plan lists resources without a significant diff together under "Other changes" ([#8234](https://github.com/werf/werf/issues/8234)) ([5b43d15](https://github.com/werf/werf/commit/5b43d15d972ba230203b72827ded680e969ddc4a))
+
+
+### Bug Fixes
+
+* **build, buildah:** keep git owner/group on paths behind image symlinks ([#8265](https://github.com/werf/werf/issues/8265)) ([4998666](https://github.com/werf/werf/commit/49986663c3ba8173442f71b200df68e21b75f6af))
+* **build, buildah:** keep image symlinks to directories in import paths ([#8284](https://github.com/werf/werf/issues/8284)) ([90821c3](https://github.com/werf/werf/commit/90821c3f6c6dae95db6c04c35690971aa7e5d4a7))
+* **build, buildah:** replace image symlinks at file import destinations ([#8273](https://github.com/werf/werf/issues/8273)) ([d426ad7](https://github.com/werf/werf/commit/d426ad7e3f3168fa754528ee151ef957ca80b84a))
+* **build, buildah:** stop file mappings deleting image symlink targets ([#8271](https://github.com/werf/werf/issues/8271)) ([dda8dfa](https://github.com/werf/werf/commit/dda8dfa45be114a31db6d2e9e02e7ec51bd1cb8b))
+* **build, buildah:** stop git files escaping the container root on build ([#8260](https://github.com/werf/werf/issues/8260)) ([06723d6](https://github.com/werf/werf/commit/06723d667523a0ab6a126d6096c00622074438f8))
+* **build, deploy:** avoid long delays after losing a lock ([#8283](https://github.com/werf/werf/issues/8283)) ([e575506](https://github.com/werf/werf/commit/e5755060b52a02725b48dfd3623ce1ed799c16da))
+* **build, deploy:** keep stage and release locks exclusive ([#8275](https://github.com/werf/werf/issues/8275)) ([c5e8998](https://github.com/werf/werf/commit/c5e8998d5e8df1a2642dfbfc2e420a78df3ea74c))
+* **build, stapel:** bake image digests of --repo, not of --secondary-repo ([#8253](https://github.com/werf/werf/issues/8253)) ([190057d](https://github.com/werf/werf/commit/190057d73c125b661ea460517e01fe3e9b41d7b3))
+* **build, stapel:** protect stapel dependency images from cleanup ([#8254](https://github.com/werf/werf/issues/8254)) ([5210132](https://github.com/werf/werf/commit/521013276a9b74a750561e6a47068f12c97a5c4c))
+* **build:** apply imageSpec to staged Dockerfile images ([#8230](https://github.com/werf/werf/issues/8230)) ([e446758](https://github.com/werf/werf/commit/e446758de9423f68896c5830b1e9f119468ca82f))
+* **build:** detect Harbor demo registry by its exact host ([#8274](https://github.com/werf/werf/issues/8274)) ([991bd81](https://github.com/werf/werf/commit/991bd8128bd1c0481ab28311b1fb7b8f001d5608))
+* **build:** stop reselecting a stage lost from --repo but kept in --cache-repo ([#8272](https://github.com/werf/werf/issues/8272)) ([b597b47](https://github.com/werf/werf/commit/b597b47c7b0973188b7d0fe563dca9f3384b4a62))
+* **deploy, bundle:** limit OCI tag listing and reject local token realms ([#8277](https://github.com/werf/werf/issues/8277)) ([989e758](https://github.com/werf/werf/commit/989e758507d576e256677097a67fd317b4fc76cd))
+* **deploy:** correct the message about a lost release lock ([#8288](https://github.com/werf/werf/issues/8288)) ([bc5066a](https://github.com/werf/werf/commit/bc5066a49a6e556ecf8551cb655eb946be23506e))
+* **deploy:** dependency condition ignores export-values from values.yaml of the charts ([#8238](https://github.com/werf/werf/issues/8238)) ([db274a9](https://github.com/werf/werf/commit/db274a9f194c86f4e00f9f0011a93eb38a422111))
+* **deploy:** don't fail on missing apply managed fields entry in dry-run result (werf/nelm[#837](https://github.com/werf/werf/issues/837)) ([5b43d15](https://github.com/werf/werf/commit/5b43d15d972ba230203b72827ded680e969ddc4a))
+* **deploy:** secret-values.yaml of a nested subchart doesn't override its values.yaml ([#8237](https://github.com/werf/werf/issues/8237)) ([718bd90](https://github.com/werf/werf/commit/718bd90faf98bb70a1248aa5f23333e7d0578085))
+
+## [3.15.0](https://github.com/werf/werf/compare/v3.14.0...v3.15.0) (2026-12-04)
+
+
+### Features
+
+* **build, buildah:** warn when builds fall back to slow fuse-overlayfs ([#8212](https://github.com/werf/werf/issues/8212)) ([26dc61f](https://github.com/werf/werf/commit/26dc61f73739a5beda9180abfbd24eafc5f0ee6f))
+* **build:** print operations statistics by default ([89163e1](https://github.com/werf/werf/commit/89163e1a5b9818c02f095df9843bfde4deed8031))
+* **build:** separate operations summary from the running time line ([d6bcb91](https://github.com/werf/werf/commit/d6bcb91dfb69ab57215bb5ef052030be6efb7817))
+
+
+### Bug Fixes
+
+* **build:** stop parallel builds failing on a shared remote git mirror ([#8200](https://github.com/werf/werf/issues/8200)) ([eb61927](https://github.com/werf/werf/commit/eb61927dbbd761b6a5cc605496bf68fc6dffb94d))
+* **deploy:** failed converge with --no-final-tracking panics on a hook-failed hook ([#8213](https://github.com/werf/werf/issues/8213)) ([f82d8a1](https://github.com/werf/werf/commit/f82d8a1f821d4612d4e569d0610b0eccae14b031))
+* **deploy:** values schema validation with service values misses violations and reports wrong ones ([#8214](https://github.com/werf/werf/issues/8214)) ([1479c52](https://github.com/werf/werf/commit/1479c52e5d8447acce1d8a47b049702ea0fc2382))
+
+## [3.14.0](https://github.com/werf/werf/compare/v3.13.1...v3.14.0) (2026-11-29)
+
+
+### Features
+
+* **deploy:** control resource deletion stages with delete-on ([#8186](https://github.com/werf/werf/issues/8186)) ([c70682f](https://github.com/werf/werf/commit/c70682f20f2425e6e0cf280a894208e3780a3d04))
+* **deploy:** generate TypeScript charts with runnable tests ([#8183](https://github.com/werf/werf/issues/8183)) ([270ca31](https://github.com/werf/werf/commit/270ca318a49ea9df0bae38ccf0b07ab33aab6c18))
+
+
+### Bug Fixes
+
+* **build:** detect uncommitted files with quoted git status paths ([#8199](https://github.com/werf/werf/issues/8199)) ([154723c](https://github.com/werf/werf/commit/154723c9143491b50c86dbda0dd35ac8af899438))
+* **deploy:** a just-updated Deployment is reported ready before its rollout ([#8198](https://github.com/werf/werf/issues/8198)) ([585dd58](https://github.com/werf/werf/commit/585dd58e910f6e5fc0a43ed7cf9fc118e71289f1))
+* **deploy:** an interrupted converge with --auto-rollback leaves the release pending instead of rolling it back ([#8208](https://github.com/werf/werf/issues/8208)) ([9b5010d](https://github.com/werf/werf/commit/9b5010d3e17a3671b2e65df6ab9e559ac09afd1e))
+* **deploy:** auto-rollback fails after a failed resource apply ([#8206](https://github.com/werf/werf/issues/8206)) ([09d88b1](https://github.com/werf/werf/commit/09d88b1974eed717faccda20db7b16a4eddac451))
+* **deploy:** deploy fails when the history limit prunes an earlier deployed revision ([#8193](https://github.com/werf/werf/issues/8193)) ([749368a](https://github.com/werf/werf/commit/749368a241aa04c7b635e15072af979a4d18ab87))
+* **deploy:** release is never up to date after rollback ([#8194](https://github.com/werf/werf/issues/8194)) ([1268edf](https://github.com/werf/werf/commit/1268edf37ad025ab07e2ce9a1a4a866e0deb38fa))
+* **deploy:** stop werf rollback from writing empty project annotations ([#8195](https://github.com/werf/werf/issues/8195)) ([3c80e54](https://github.com/werf/werf/commit/3c80e54ea27644cbb3f87bf0233fd13108c1a3a1))
+
 ## [3.13.1](https://github.com/werf/werf/compare/v3.13.0...v3.13.1) (2026-11-17)
 
 

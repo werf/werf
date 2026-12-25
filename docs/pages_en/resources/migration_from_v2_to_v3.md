@@ -409,7 +409,7 @@ v3 still deploys bundles published by v2, except TypeScript charts built for Den
 3. To keep resource names, publish to a repository whose path ends with the old chart name, or don't use `.Chart.Name` in resource names.
 4. When switching, remove `--helm-compatible-chart` and `--rename-chart`.
 
-**Helm, Argo CD and Flux** now get only the chart's own values, so image references render empty. Pass `.werf-data/values.yaml` and `.werf-data/extra-values.yaml` as values files: see [Using the chart with Helm, Argo CD and Flux]({{ "/usage/distribute/bundles.html#using-the-chart-with-helm-argo-cd-and-flux" | true_relative_url }}). `.werf-data/values.yaml` may be missing, so allow it. These tools still don't get published `--set*`, secrets, annotations and labels.
+**Helm, Argo CD and Flux** now get only the chart's own values, so image references render empty. Publish the chart with `--bake-service-values` to get the image references into its `values.yaml`, as werf v2 did, also for werf-published dependent charts, or pass `.werf-data/extra-values.yaml` as a values file. The `--values` of publish are in `.werf-data/values.yaml`: when passing it, also pass `.werf-data/extra-values.yaml` after it, even for a chart published with `--bake-service-values`, see [Using the chart with Helm, Argo CD and Flux]({{ "/usage/distribute/bundles.html#using-the-chart-with-helm-argo-cd-and-flux" | true_relative_url }}). `.werf-data/values.yaml` may be missing, so allow it. These tools still don't get published `--set*`, secrets, annotations and labels.
 
 **Other changes:**
 

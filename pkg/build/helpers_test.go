@@ -37,10 +37,16 @@ import (
 	"github.com/werf/werf/v3/pkg/storage/synchronization/lock_manager"
 )
 
-func newFinalRepoBuildPhase(ctx context.Context) (*BuildPhase, *manager.StorageManager) {
+// newFinalRepoBuildPhase serves the primary repository and two more through in-memory registries.
+// A non-nil wrapPrimary wraps the handler of the primary one.
+func newFinalRepoBuildPhase(ctx context.Context, wrapPrimary func(http.Handler) http.Handler) (*BuildPhase, *manager.StorageManager) {
 	var storages []storage.StagesStorage
-	for range 3 {
-		server := httptest.NewServer(registry.New())
+	for i := range 3 {
+		handler := registry.New()
+		if i == 0 && wrapPrimary != nil {
+			handler = wrapPrimary(handler)
+		}
+		server := httptest.NewServer(handler)
 		ginkgo.DeferCleanup(server.Close)
 		address := strings.TrimPrefix(server.URL, "http://") + "/project"
 		client, err := docker_registry.NewDockerRegistry(ctx, address, docker_registry.DefaultImplementationName, docker_registry.DockerRegistryOptions{InsecureRegistry: true})
@@ -65,11 +71,7 @@ func publishFinalRepoTestImage(ctx context.Context, storageManager *manager.Stor
 	img, err := buildImage.NewImage(ctx, "linux/"+architecture, "app", buildImage.NoBaseImage, buildImage.ImageOptions{IsFinal: true, UseCustomTag: true})
 	gomega.Expect(err).To(gomega.Succeed())
 	img.ForceTargetPlatformLogging = true
-	containerImage, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: architecture})
-	gomega.Expect(err).To(gomega.Succeed())
-	tag, err := name.NewTag(storageManager.StagesStorage.ConstructStageImageName(storageManager.ProjectName, stageID.Digest, stageID.CreationTs))
-	gomega.Expect(err).To(gomega.Succeed())
-	gomega.Expect(remote.Write(tag, containerImage, remote.WithContext(ctx))).To(gomega.Succeed())
+	pushTestStageImage(ctx, storageManager.StagesStorage.ConstructStageImageName(storageManager.ProjectName, stageID.Digest, stageID.CreationTs), architecture)
 	desc, err := storageManager.StagesStorage.GetStageDesc(ctx, storageManager.ProjectName, stageID)
 	gomega.Expect(err).To(gomega.Succeed())
 	img.SetContentTagDesc(desc)
@@ -78,6 +80,14 @@ func publishFinalRepoTestImage(ctx context.Context, storageManager *manager.Stor
 	anchor.SetStageImage(&stage.StageImage{Image: &exportLegacyImageStub{stageDesc: desc}})
 	img.SetStages([]stage.Interface{anchor})
 	return img
+}
+
+func pushTestStageImage(ctx context.Context, reference, architecture string) {
+	containerImage, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: architecture})
+	gomega.Expect(err).To(gomega.Succeed())
+	tag, err := name.NewTag(reference)
+	gomega.Expect(err).To(gomega.Succeed())
+	gomega.Expect(remote.Write(tag, containerImage, remote.WithContext(ctx))).To(gomega.Succeed())
 }
 
 func newImage(name string, baseImageType buildImage.BaseImageType, opts buildImage.ImageOptions) *buildImage.Image {
@@ -155,8 +165,9 @@ var _ storage.PrimaryStagesStorage = (*exportStagesStorageStub)(nil)
 
 type exportStagesStorageStub struct {
 	storage.PrimaryStagesStorage
-	address  string
-	exported map[string]*imagePkg.StageDesc
+	address       string
+	exported      map[string]*imagePkg.StageDesc
+	exportOptions storage.ExportStageOptions
 }
 
 func newExportStagesStorageStub(address string) *exportStagesStorageStub {
@@ -167,8 +178,9 @@ func (s *exportStagesStorageStub) Address() string {
 	return s.address
 }
 
-func (s *exportStagesStorageStub) ExportStage(_ context.Context, stageDesc *imagePkg.StageDesc, destinationReference string, _ func(config v1.Config) (v1.Config, error)) error {
+func (s *exportStagesStorageStub) ExportStage(_ context.Context, stageDesc *imagePkg.StageDesc, destinationReference string, opts storage.ExportStageOptions) error {
 	s.exported[destinationReference] = stageDesc
+	s.exportOptions = opts
 	return nil
 }
 
@@ -376,6 +388,18 @@ var _ container_backend.LegacyImageInterface = (*publicationImage)(nil)
 
 func (i *publicationImage) SetName(name string) { i.name = name }
 
+func newLocalBaseImage(ctx context.Context, phase *BuildPhase, backend container_backend.ContainerBackend, ref, digest string) *buildImage.Image {
+	phase.Conveyor.ContainerBackend = backend
+	phase.Conveyor.baseImagesRepoIdsCache = map[string]string{ref: "known/" + digest}
+	img, err := buildImage.NewImage(ctx, "linux/arm64", "app", buildImage.ImageFromRegistryAsBaseImage, buildImage.ImageOptions{
+		CommonImageOptions: buildImage.CommonImageOptions{Conveyor: phase.Conveyor, ContainerBackend: backend},
+		BaseImageReference: ref,
+	})
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(img.SetupBaseImage(ctx, phase.Conveyor.StorageManager, manager.StorageOptions{})).To(gomega.Succeed())
+	return img
+}
+
 func newPublicationPhase(ctx context.Context, m *publicationStorageManager, address string, anchor bool, parentTs int64) (*BuildPhase, *buildImage.Image, stage.Interface) {
 	phase := newTestBuildPhase(m, nil)
 	phase.Conveyor.werfConfig = &config.WerfConfig{Meta: &config.Meta{Project: "publication-project"}}
@@ -430,7 +454,7 @@ func (m *publicationStorageManager) FetchStage(_ context.Context, _ container_ba
 	return manager.FetchStageInfo{BaseImageSource: BaseImageSourceTypeRepo}, m.fetchErr
 }
 
-func (m *publicationStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string) (*imagePkg.StageDesc, error) {
+func (m *publicationStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string, _ imagePkg.LayerCompression) (*imagePkg.StageDesc, error) {
 	m.copies.Add(1)
 	m.primary.mutex.Lock()
 	defer m.primary.mutex.Unlock()
@@ -489,9 +513,10 @@ var _ storage.PrimaryStagesStorage = (*checkModeStorage)(nil)
 
 type checkModeStorage struct {
 	storage.PrimaryStagesStorage
-	desc         *imagePkg.StageDesc
-	writes       []string
-	customTagErr error
+	desc                  *imagePkg.StageDesc
+	writes                []string
+	customTagErr          error
+	postMultiplatformOpts storage.PostMultiplatformImageOptions
 }
 
 func (s *checkModeStorage) String() string { return "check-mode-test" }
@@ -529,8 +554,9 @@ func (s *checkModeStorage) PutImageMetadata(_ context.Context, _, _, _, _ string
 	return nil
 }
 
-func (s *checkModeStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*imagePkg.Info, _ []string) error {
+func (s *checkModeStorage) PostMultiplatformImage(_ context.Context, _, _ string, _ []*imagePkg.Info, _ []string, opts storage.PostMultiplatformImageOptions) error {
 	s.writes = append(s.writes, "PostMultiplatformImage")
+	s.postMultiplatformOpts = opts
 	return nil
 }
 
@@ -708,7 +734,7 @@ func (m *secondaryLookupStorageManager) GetStageDescSetByDigestFromStagesStorage
 	return m.lookup.GetStageDescSetByDigestFromStagesStorageWithCache(ctx, name, digest, parentTs, stagesStorage)
 }
 
-func (m *secondaryLookupStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string) (*imagePkg.StageDesc, error) {
+func (m *secondaryLookupStorageManager) CopySuitableStageDescByDigest(_ context.Context, desc *imagePkg.StageDesc, _, _ storage.StagesStorage, _ container_backend.ContainerBackend, _ string, _ imagePkg.LayerCompression) (*imagePkg.StageDesc, error) {
 	copied := *desc
 	info := *desc.Info
 	info.Name = "repo:shared-digest-100"
@@ -725,3 +751,34 @@ type publicationContainerBackend struct {
 var _ container_backend.ContainerBackend = (*publicationContainerBackend)(nil)
 
 func (b *publicationContainerBackend) HasStapelBuildSupport() bool { return true }
+
+var _ storage.PrimaryStagesStorage = (*primaryDescStagesStorage)(nil)
+
+type primaryDescStagesStorage struct {
+	storage.PrimaryStagesStorage
+	desc *imagePkg.StageDesc
+	err  error
+}
+
+func (s *primaryDescStagesStorage) Address() string {
+	return "registry.example.com/project"
+}
+
+func (s *primaryDescStagesStorage) String() string {
+	return s.Address()
+}
+
+func (s *primaryDescStagesStorage) GetStageDesc(_ context.Context, _ string, _ imagePkg.StageID) (*imagePkg.StageDesc, error) {
+	return s.desc, s.err
+}
+
+func newDockerfileConsumer(targetPlatform, dependencyName string, importType config.DependencyImportType) *buildImage.Image {
+	consumer, err := buildImage.NewImage(context.Background(), targetPlatform, "consumer", buildImage.NoBaseImage, buildImage.ImageOptions{})
+	gomega.Expect(err).To(gomega.Succeed())
+	consumer.IsDockerfileImage = true
+	consumer.DockerfileImageConfig = &config.ImageFromDockerfile{Dependencies: []*config.Dependency{{
+		From:    dependencyName,
+		Imports: []*config.DependencyImport{{Type: importType, TargetBuildArg: "DEP"}},
+	}}}
+	return consumer
+}

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 588">
+<defs><marker id="arrow" viewBox="0 0 14 10" refX="14" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L14 5L0 10z"/></marker></defs>
+<rect y="0" width="660" height="147" fill="#ffd105"/>
+<rect y="147" width="660" height="147" fill="#f7941d"/>
+<rect y="294" width="660" height="147" fill="#00adec"/>
+<rect y="441" width="660" height="147" fill="#575e75"/>
+<path d="M90 123V349H210" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M243 316V202H363" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M396 270V496H516" fill="none" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<circle cx="90" cy="55" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="58" y="90" width="64" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="90" y="113" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">from</text>
+<circle cx="243" cy="349" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="114" y="384" width="258" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="243" y="407" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">dependenciesBeforeSetup</text>
+<circle cx="396" cy="202" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="358.5" y="237" width="75" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="396" y="260" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">setup</text>
+<circle cx="549" cy="496" r="32" fill="#f4f4f6" stroke="#000" stroke-width="2"/>
+<rect x="491.5" y="531" width="115" height="33" fill="#eee" stroke="#000" stroke-width="2"/>
+<text x="549" y="554" font-size="19" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" fill="#000">imageSpec</text>
+</svg>

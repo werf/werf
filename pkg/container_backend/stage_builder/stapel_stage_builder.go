@@ -31,6 +31,7 @@ func NewStapelStageBuilder(containerBackend container_backend.ContainerBackend, 
 func (builder *StapelStageBuilder) Build(ctx context.Context, opts container_backend.BuildOptions) error {
 	finalOpts := builder.BuildStapelStageOptions
 	finalOpts.TargetPlatform = opts.TargetPlatform
+	finalOpts.LocalBaseImageID = opts.LocalBaseImageID
 	if opts.Network != "" {
 		finalOpts.Network = opts.Network
 	}

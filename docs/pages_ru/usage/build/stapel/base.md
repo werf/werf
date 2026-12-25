@@ -86,6 +86,6 @@ fromCacheVersion: <arbitrary string>
 - `[]` для `CMD`;
 - `[""]` для `ENTRYPOINT`.
 
-Также werf сбрасывает (использует специальные пустые значения) значение `ENTRYPOINT` базового образа, если указано значение `CMD` в конфигурации (`docker.CMD`).
+Также werf сбрасывает значение `CMD` базового образа, если в конфигурации указан `imageSpec.config.entrypoint` без `imageSpec.config.cmd` (подробнее в разделе [Работа с CMD и ENTRYPOINT]({{ "usage/build/images.html#работа-с-cmd-и-entrypoint" | true_relative_url }})).
 
 В противном случае поведение werf аналогично [поведению Docker](https://docs.docker.com/engine/reference/builder/#understand-how-cmd-and-entrypoint-interact).

@@ -34,6 +34,12 @@ func GetConveyorOptions(ctx context.Context, commonCmdData *CmdData, imagesToPro
 
 	conveyorOptions.DeferBuildLog = GetDeferredBuildLog(ctx, commonCmdData)
 
+	layerCompression, err := getCompressionOptions(commonCmdData)
+	if err != nil {
+		return build.ConveyorOptions{}, err
+	}
+	conveyorOptions.LayerCompression = layerCompression
+
 	useBuildReport := GetUseBuildReport(commonCmdData)
 	buildReportPath := GetBuildReportPath(commonCmdData)
 
@@ -49,7 +55,7 @@ func GetConveyorOptions(ctx context.Context, commonCmdData *CmdData, imagesToPro
 	return conveyorOptions, nil
 }
 
-// GetDeferredBuildLog returns true if build log should be catched and printed on error.
+// GetDeferredBuildLog returns true if build log should be caught and printed on error.
 // Default rules are follows:
 // - If --require-built-images is specified catch log and print on error.
 // - Hide log messages if --log-quiet is specified.

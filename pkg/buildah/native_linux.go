@@ -6,6 +6,7 @@ package buildah
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"io/ioutil"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/containerd/containerd/platforms"
 	"github.com/moby/buildkit/frontend/dockerfile/instructions"
+	imgspecv1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/samber/lo"
 	"github.com/sirupsen/logrus"
@@ -34,6 +37,8 @@ import (
 	"go.podman.io/buildah/pkg/parse"
 	"go.podman.io/buildah/pkg/sshagent"
 	"go.podman.io/common/libimage"
+	"go.podman.io/common/pkg/retry"
+	imgimage "go.podman.io/image/v5/image"
 	"go.podman.io/image/v5/manifest"
 	imgstor "go.podman.io/image/v5/storage"
 	storageTransport "go.podman.io/image/v5/storage"
@@ -41,23 +46,34 @@ import (
 	"go.podman.io/image/v5/types"
 	imgtypes "go.podman.io/image/v5/types"
 	"go.podman.io/storage"
+	graphdriver "go.podman.io/storage/drivers"
 	"go.podman.io/storage/drivers/overlay"
 	"go.podman.io/storage/pkg/homedir"
 	"go.podman.io/storage/pkg/reexec"
 	"go.podman.io/storage/pkg/unshare"
+	"golang.org/x/sys/unix"
 
 	"github.com/werf/common-go/pkg/util"
+	"github.com/werf/logboek"
 	"github.com/werf/werf/v3/pkg/buildah/thirdparty"
 	"github.com/werf/werf/v3/pkg/container_backend/filter"
 	"github.com/werf/werf/v3/pkg/container_backend/info"
 	"github.com/werf/werf/v3/pkg/image"
 	"github.com/werf/werf/v3/pkg/opstats"
 	"github.com/werf/werf/v3/pkg/ssh_agent"
+	"github.com/werf/werf/v3/pkg/werf/global_warnings"
 )
 
 const (
 	MaxPullPushRetries = 10
 	PullPushRetryDelay = 5 * time.Second
+
+	// The overlay driver keeps its choice of a mount program in this file and does not expose it otherwise.
+	mountProgramFlagFileName = ".has-mount-program"
+	// The overlay driver caches a failed native OverlayFS check in this file of the run root and never repeats it there.
+	overlayCheckFailureFileName = "overlay-false"
+	// The driver reads this file first: next to it a cached failure has no effect.
+	overlayCheckSuccessFileName = "overlay-true"
 )
 
 var DefaultShell = []string{"/bin/sh", "-c"}
@@ -87,6 +103,8 @@ type NativeBuildah struct {
 	Insecure                bool
 	InsecureRegistries      []string
 
+	pushCompression pushCompression
+
 	Store storage.Store
 
 	defaultCommonBuildOptions    define.CommonBuildOptions
@@ -102,19 +120,24 @@ func (b *NativeBuildah) Info(ctx context.Context) (info.Info, error) {
 	}, nil
 }
 
-func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*NativeBuildah, error) {
+func NewNativeBuildah(ctx context.Context, commonOpts CommonBuildahOpts, opts NativeModeOpts) (*NativeBuildah, error) {
+	pushCompression, err := newPushCompression(commonOpts.LayerCompression)
+	if err != nil {
+		return nil, fmt.Errorf("unable to configure layer compression: %w", err)
+	}
+
 	b := &NativeBuildah{
 		Isolation:          *commonOpts.Isolation,
 		TmpDir:             commonOpts.TmpDir,
 		Insecure:           commonOpts.Insecure,
 		InsecureRegistries: commonOpts.InsecureRegistries,
+		pushCompression:    pushCompression,
 	}
 
 	if err := os.MkdirAll(b.TmpDir, os.ModePerm); err != nil {
 		return nil, fmt.Errorf("unable to create dir %q: %w", b.TmpDir, err)
 	}
 
-	var err error
 	b.InstanceTmpDir, err = ioutil.TempDir(b.TmpDir, "instance")
 	if err != nil {
 		return nil, fmt.Errorf("unable to create instance tmp dir: %w", err)
@@ -159,7 +182,7 @@ func NewNativeBuildah(commonOpts CommonBuildahOpts, opts NativeModeOpts) (*Nativ
 		return nil, fmt.Errorf("unable to initialize storage opts: %w", err)
 	}
 
-	b.Store, err = storage.GetStore(storage.StoreOptions(*storeOpts))
+	b.Store, err = openStorage(ctx, storeOpts)
 	if err != nil {
 		return nil, fmt.Errorf("unable to get storage: %w", err)
 	}
@@ -373,15 +396,33 @@ func (b *NativeBuildah) Push(ctx context.Context, ref string, opts PushOpts) err
 		return err
 	}
 
+	pushCompression := b.pushCompression
+	if opts.LayerCompression.IsSet() {
+		if pushCompression, err = newPushCompression(opts.LayerCompression); err != nil {
+			return err
+		}
+	}
+
+	if pushCompression.ManifestType == imgspecv1.MediaTypeImageManifest {
+		if err := b.checkImageIsRepresentableAsOCI(ctx, ref, sysCtx, pushCompression.Format); err != nil {
+			return err
+		}
+	}
+
 	pushOpts := buildah.PushOptions{
-		Compression:         define.Gzip,
-		SignaturePolicyPath: b.SignaturePolicyPath,
-		ReportWriter:        opts.LogWriter,
-		Store:               b.Store,
-		SystemContext:       sysCtx,
-		ManifestType:        manifest.DockerV2Schema2MediaType,
-		MaxRetries:          MaxPullPushRetries,
-		RetryDelay:          PullPushRetryDelay,
+		SignaturePolicyPath:    b.SignaturePolicyPath,
+		ReportWriter:           opts.LogWriter,
+		Store:                  b.Store,
+		SystemContext:          sysCtx,
+		ManifestType:           pushCompression.ManifestType,
+		CompressionFormat:      pushCompression.Algorithm,
+		CompressionLevel:       pushCompression.Level,
+		ForceCompressionFormat: pushCompression.Force,
+		MaxRetries:             MaxPullPushRetries,
+		RetryDelay:             PullPushRetryDelay,
+	}
+	if pushCompression.Format == image.LayerCompressionNone {
+		pushOpts.DestinationLookupReferenceFunc = lookupUncompressedDestination
 	}
 
 	imageRef, err := alltransports.ParseImageName(fmt.Sprintf("docker://%s", ref))
@@ -391,6 +432,64 @@ func (b *NativeBuildah) Push(ctx context.Context, ref string, opts PushOpts) err
 
 	if _, _, err = buildah.Push(ctx, ref, imageRef, pushOpts); err != nil {
 		return fmt.Errorf("error pushing image %q: %w", ref, err)
+	}
+
+	return nil
+}
+
+// checkImageIsRepresentableAsOCI fails for images whose stored Docker config uses fields that the
+// OCI image format has no place for: pushing such an image as OCI would silently drop them.
+func (b *NativeBuildah) checkImageIsRepresentableAsOCI(ctx context.Context, ref string, sysCtx *imgtypes.SystemContext, compressionFormat string) error {
+	storeRef, err := storageTransport.Transport.ParseStoreReference(b.Store, ref)
+	if err != nil {
+		return fmt.Errorf("error parsing store reference from %q: %w", ref, err)
+	}
+
+	src, err := storeRef.NewImageSource(ctx, sysCtx)
+	if err != nil {
+		return fmt.Errorf("error opening image source for %q: %w", ref, err)
+	}
+	defer src.Close()
+
+	img, err := imgimage.FromUnparsedImage(ctx, sysCtx, imgimage.UnparsedInstance(src, nil))
+	if err != nil {
+		return fmt.Errorf("error reading image %q: %w", ref, err)
+	}
+
+	_, manifestType, err := img.Manifest(ctx)
+	if err != nil {
+		return fmt.Errorf("error reading manifest of image %q: %w", ref, err)
+	}
+
+	if manifestType != manifest.DockerV2Schema2MediaType {
+		return nil
+	}
+
+	rawConfig, err := img.ConfigBlob(ctx)
+	if err != nil {
+		return fmt.Errorf("error reading config of image %q: %w", ref, err)
+	}
+
+	storedImage := docker.V2Image{}
+	if err := json.Unmarshal(rawConfig, &storedImage); err != nil {
+		return fmt.Errorf("error unmarshalling config of image %q: %w", ref, err)
+	}
+
+	var dockerOnlyFields []string
+	if config := storedImage.Config; config != nil {
+		if config.Healthcheck != nil {
+			dockerOnlyFields = append(dockerOnlyFields, "HEALTHCHECK")
+		}
+		if len(config.OnBuild) > 0 {
+			dockerOnlyFields = append(dockerOnlyFields, "ONBUILD")
+		}
+		if len(config.Shell) > 0 {
+			dockerOnlyFields = append(dockerOnlyFields, "SHELL")
+		}
+	}
+
+	if len(dockerOnlyFields) > 0 {
+		return fmt.Errorf("unable to push image %q with compression format %q: this format requires the OCI image format, which has no %s, so these image config fields would be silently dropped; use the %q compression format for this image", ref, compressionFormat, strings.Join(dockerOnlyFields, ", "), image.LayerCompressionGzip)
 	}
 
 	return nil
@@ -430,22 +529,22 @@ func (b *NativeBuildah) BuildFromDockerfile(ctx context.Context, dockerfile stri
 
 	commonBuildOpts := b.defaultCommonBuildOptions
 	buildOpts := define.BuildOptions{
-		Isolation:               define.Isolation(b.Isolation),
-		Args:                    opts.BuildArgs,
-		SignaturePolicyPath:     b.SignaturePolicyPath,
-		ReportWriter:            opts.LogWriter,
-		OutputFormat:            buildah.Dockerv2ImageManifest,
-		SystemContext:           sysCtx,
-		NamespaceOptions:        nsOpts,
-		ConfigureNetwork:        netPolicy,
-		CommonBuildOpts:         &commonBuildOpts,
-		Target:                  opts.Target,
-		Platforms:               targetPlatforms,
-		MaxPullPushRetries:      MaxPullPushRetries,
-		PullPushRetryDelay:      PullPushRetryDelay,
-		Layers:                  true,
-		LayerLabels:             opts.Labels,
-		RemoveIntermediateCtrs:  true,
+		Isolation:              define.Isolation(b.Isolation),
+		Args:                   opts.BuildArgs,
+		SignaturePolicyPath:    b.SignaturePolicyPath,
+		ReportWriter:           opts.LogWriter,
+		OutputFormat:           buildah.Dockerv2ImageManifest,
+		SystemContext:          sysCtx,
+		NamespaceOptions:       nsOpts,
+		ConfigureNetwork:       netPolicy,
+		CommonBuildOpts:        &commonBuildOpts,
+		Target:                 opts.Target,
+		Platforms:              targetPlatforms,
+		MaxPullPushRetries:     MaxPullPushRetries,
+		PullPushRetryDelay:     PullPushRetryDelay,
+		Layers:                 true,
+		LayerLabels:            opts.Labels,
+		RemoveIntermediateCtrs: true,
 		// With Layers, buildah keeps the working container of a failed build for manual
 		// debugging; werf never exposes it, so it would only pin images in the storage.
 		ForceRmIntermediateCtrs: true,
@@ -594,6 +693,19 @@ func (b *NativeBuildah) FromCommand(ctx context.Context, container, image string
 	return builder.Container, builder.Save()
 }
 
+// A pull reuses layers that are already in the storage. If another process removes the last image that holds such
+// a layer before the pulled image is created, the pull fails and only a new pull downloads the layer again.
+// Buildah does the same on commit, see retryCopyImage there.
+func retryOnLayerUnknown(ctx context.Context, delay time.Duration, operation func() error) error {
+	return retry.IfNecessary(ctx, operation, &retry.Options{
+		MaxRetry: MaxPullPushRetries,
+		Delay:    delay,
+		IsErrorRetryable: func(err error) bool {
+			return errors.Is(err, storage.ErrLayerUnknown)
+		},
+	})
+}
+
 func (b *NativeBuildah) Pull(ctx context.Context, ref string, opts PullOpts) (string, error) {
 	defer opstats.Observe(ctx, "buildah: image pull")()
 	sysCtx, err := b.getSystemContext(opts.TargetPlatform)
@@ -611,8 +723,12 @@ func (b *NativeBuildah) Pull(ctx context.Context, ref string, opts PullOpts) (st
 		PullPolicy:          define.PullIfNewer,
 	}
 
-	imageID, err := buildah.Pull(ctx, ref, pullOpts)
-	if err != nil {
+	var imageID string
+	if err := retryOnLayerUnknown(ctx, PullPushRetryDelay, func() error {
+		var err error
+		imageID, err = buildah.Pull(ctx, ref, pullOpts)
+		return err
+	}); err != nil {
 		return "", fmt.Errorf("error pulling image %q: %w", ref, err)
 	}
 
@@ -1351,6 +1467,176 @@ func NewNativeStoreOptions(rootlessUID int, driver StorageDriver) (*thirdparty.S
 	}, nil
 }
 
+func overlayDriverHome(graphRoot string) string {
+	return filepath.Join(graphRoot, string(StorageDriverOverlay))
+}
+
+func openStorage(ctx context.Context, storeOpts *thirdparty.StoreOptions) (storage.Store, error) {
+	// A failed check only costs the warning: it must not refuse a storage which works.
+	checkFuseOverlayfs := storeOpts.GraphDriverName == string(StorageDriverOverlay)
+
+	var mountProgramRemembered bool
+	if checkFuseOverlayfs {
+		var flagErr error
+		mountProgramRemembered, flagErr = hasMountProgramFlag(storeOpts.GraphRoot, overlayDriverHome(storeOpts.GraphRoot))
+		if flagErr != nil {
+			logboek.Context(ctx).Debug().LogF("Unable to check Buildah storage for previous fuse-overlayfs usage: %s\n", flagErr)
+			checkFuseOverlayfs = false
+		}
+	}
+
+	store, err := storage.GetStore(storage.StoreOptions(*storeOpts))
+	if err != nil {
+		return nil, fmt.Errorf("open %s store in %q: %w", storeOpts.GraphDriverName, storeOpts.GraphRoot, err)
+	}
+
+	if checkFuseOverlayfs {
+		warnAboutFuseOverlayfs(ctx, storeOpts.GraphRoot, storeOpts.RunRoot, mountProgramRemembered)
+	}
+
+	return store, nil
+}
+
+func hasMountProgramFlag(dirs ...string) (bool, error) {
+	for _, dir := range dirs {
+		flag, err := os.ReadFile(filepath.Join(dir, mountProgramFlagFileName))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("read mount program flag: %w", err)
+		}
+
+		switch content := strings.TrimSpace(string(flag)); content {
+		case "true":
+			return true, nil
+		case "false":
+		default:
+			// The driver rewrites the file in place, so a concurrent process can see it empty.
+			return false, fmt.Errorf("unexpected content %q of mount program flag in %q", content, dir)
+		}
+	}
+
+	return false, nil
+}
+
+func warnAboutFuseOverlayfs(ctx context.Context, graphRoot, runRoot string, mountProgramRemembered bool) {
+	warning, err := getFuseOverlayfsWarning(graphRoot, runRoot, mountProgramRemembered)
+	switch {
+	case err != nil:
+		logboek.Context(ctx).Debug().LogF("Unable to check Buildah storage for fuse-overlayfs usage: %s\n", err)
+	case warning != "":
+		global_warnings.GlobalWarningLn(ctx, warning)
+	}
+}
+
+// Call it after the storage is opened: the overlay driver may pick fuse-overlayfs on its own.
+func getFuseOverlayfsWarning(graphRoot, runRoot string, mountProgramRemembered bool) (string, error) {
+	driverHome := overlayDriverHome(graphRoot)
+
+	hasFlag, err := hasMountProgramFlag(driverHome)
+	if err != nil {
+		return "", err
+	}
+
+	// The driver ignores the flag left by previous runs when there is no fuse-overlayfs to run.
+	_, lookPathErr := exec.LookPath("fuse-overlayfs")
+	if !hasFlag || lookPathErr != nil {
+		return "", nil
+	}
+
+	dirOnOverlayfs, err := findStorageDirOnFilesystem(graphdriver.FsMagicOverlay, graphRoot)
+	if err != nil {
+		return "", fmt.Errorf("detect storage filesystem: %w", err)
+	}
+
+	return formatFuseOverlayfsWarning(fuseOverlayfsUsage{
+		GraphRoot:              graphRoot,
+		DirOnOverlayfs:         dirOnOverlayfs,
+		MountProgramRemembered: mountProgramRemembered,
+		CachedCheckFailure:     findCachedOverlayCheckFailure(runRoot),
+	}), nil
+}
+
+// Native OverlayFS is probed in both directories: by werf in the graph root, by the driver in its home.
+func findStorageDirOnFilesystem(fsMagic graphdriver.FsMagic, graphRoot string) (string, error) {
+	for _, dir := range []string{graphRoot, overlayDriverHome(graphRoot)} {
+		dirFSMagic, err := statFSMagic(dir)
+		if err != nil {
+			return "", err
+		}
+
+		if dirFSMagic == fsMagic {
+			return dir, nil
+		}
+	}
+
+	return "", nil
+}
+
+// Unlike graphdriver.GetFSMagic, reports the filesystem of dir itself, not of its parent.
+func statFSMagic(dir string) (graphdriver.FsMagic, error) {
+	var stat unix.Statfs_t
+	if err := unix.Statfs(dir, &stat); err != nil {
+		return 0, fmt.Errorf("statfs %q: %w", dir, err)
+	}
+
+	return graphdriver.FsMagic(stat.Type), nil
+}
+
+// Both werf and the driver run the check, each caching the result in its own place of the run root.
+// As for the driver, a cached result counts only when its file can be read.
+func findCachedOverlayCheckFailure(runRoot string) string {
+	for _, dir := range []string{runRoot, filepath.Join(runRoot, string(StorageDriverOverlay))} {
+		if _, err := os.ReadFile(filepath.Join(dir, overlayCheckSuccessFileName)); err == nil {
+			continue
+		}
+
+		failurePath := filepath.Join(dir, overlayCheckFailureFileName)
+		if _, err := os.ReadFile(failurePath); err == nil {
+			return failurePath
+		}
+	}
+
+	return ""
+}
+
+type fuseOverlayfsUsage struct {
+	GraphRoot string
+	// Empty when neither of the checked directories is on overlayfs.
+	DirOnOverlayfs         string
+	MountProgramRemembered bool
+	// Path of the cache file, empty when there is none.
+	CachedCheckFailure string
+}
+
+func formatFuseOverlayfsWarning(usage fuseOverlayfsUsage) string {
+	warning := fmt.Sprintf("Buildah storage %s uses fuse-overlayfs instead of native OverlayFS, which makes builds slower.\n", usage.GraphRoot)
+
+	switch {
+	case usage.DirOnOverlayfs != "":
+		warning += fmt.Sprintf("%s is located on overlayfs (typically the root filesystem of a container), where native OverlayFS does not work.", usage.DirOnOverlayfs)
+	case usage.MountProgramRemembered:
+		warning += "The storage was used with fuse-overlayfs before and keeps using it."
+	case usage.CachedCheckFailure != "":
+		warning += "The native OverlayFS check failed, in this run or earlier, so the storage was set up with fuse-overlayfs and keeps using it."
+	default:
+		return warning + "Native OverlayFS is not supported for the storage directory."
+	}
+
+	// Layer metadata lives next to the driver directory, so only the whole storage can be replaced safely.
+	warning += fmt.Sprintf(" To switch to native OverlayFS, start with a new empty storage in a location which supports it: mount a new empty volume to %s itself, not to its subdirectories.", usage.GraphRoot)
+	if usage.CachedCheckFailure != "" {
+		warning += fmt.Sprintf(" Do it in a new container (on a host, after a reboot): the failed native OverlayFS check is cached in %s and is not repeated until then.", usage.CachedCheckFailure)
+	}
+	warning += " Images and containers of the current storage are not carried over, so keep it until they are no longer needed."
+	if usage.DirOnOverlayfs != "" {
+		warning += " Dockerfile builds also need a volume or tmpfs mounted to the temporary directory: $TMPDIR, /var/tmp by default."
+	}
+
+	return warning
+}
+
 func currentRlimits() (map[int]*syscall.Rlimit, error) {
 	result := map[int]*syscall.Rlimit{
 		syscall.RLIMIT_CORE:   {},
@@ -1476,7 +1762,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, fmt.Sprintf("source=%s", mount.Source))
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))
@@ -1505,7 +1791,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, "required=true")
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))
@@ -1528,7 +1814,7 @@ func generateRunMounts(mounts []*instructions.Mount) []string {
 				options = append(options, "required=true")
 			}
 			if mount.Mode != nil {
-				options = append(options, fmt.Sprintf("mode=%d", *mount.Mode))
+				options = append(options, fmt.Sprintf("mode=%#o", *mount.Mode))
 			}
 			if mount.UID != nil {
 				options = append(options, fmt.Sprintf("uid=%d", *mount.UID))

@@ -17,16 +17,8 @@ func (p *PatchFile) IsEmpty() bool {
 	return len(p.Descriptor.Paths) == 0
 }
 
-func (p *PatchFile) HasBinary() bool {
-	return len(p.Descriptor.BinaryPaths) > 0
-}
-
 func (p *PatchFile) GetPaths() []string {
 	return p.Descriptor.Paths
-}
-
-func (p *PatchFile) GetBinaryPaths() []string {
-	return p.Descriptor.BinaryPaths
 }
 
 func (p *PatchFile) GetPathsToRemove() []string {

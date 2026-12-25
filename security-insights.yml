@@ -1,0 +1,136 @@
+# OpenSSF Security Insights: https://github.com/ossf/security-insights-spec
+# The project section is shared by other werf repositories through header.project-si-source.
+header:
+  schema-version: 2.2.0
+  last-updated: "2026-12-16"
+  last-reviewed: "2026-12-16"
+  url: https://raw.githubusercontent.com/werf/werf/main/security-insights.yml
+
+project:
+  name: werf
+  homepage: https://werf.io
+  administrators:
+    - name: Aleksei Igrychev
+      social: https://github.com/alexey-igrychev
+      primary: true
+  repositories:
+    - name: werf
+      comment: CLI tool for building images and deploying applications to Kubernetes.
+      url: https://github.com/werf/werf
+    - name: nelm
+      comment: Kubernetes deployment engine used by werf.
+      url: https://github.com/werf/nelm
+    - name: nelm-operator
+      comment: Kubernetes operator that deploys charts with Nelm.
+      url: https://github.com/werf/nelm-operator
+    - name: nelm-chart-ts-sdk
+      comment: TypeScript type definitions for Nelm charts.
+      url: https://github.com/werf/nelm-chart-ts-sdk
+    - name: kubedog
+      comment: Library for tracking Kubernetes resources, used by werf and Nelm.
+      url: https://github.com/werf/kubedog
+    - name: trdl
+      comment: Secure delivery of software updates, used to distribute werf.
+      url: https://github.com/werf/trdl
+    - name: trdl-vault-actions
+      comment: GitHub Actions for publishing releases with trdl.
+      url: https://github.com/werf/trdl-vault-actions
+    - name: common-go
+      comment: Shared Go code for werf projects.
+      url: https://github.com/werf/common-go
+    - name: lockgate
+      comment: Distributed locking library used by werf.
+      url: https://github.com/werf/lockgate
+    - name: logboek
+      comment: Structured output library used by werf.
+      url: https://github.com/werf/logboek
+    - name: copy-recurse
+      comment: Recursive file copying library used by werf.
+      url: https://github.com/werf/copy-recurse
+    - name: website
+      comment: Source of the werf.io website.
+      url: https://github.com/werf/website
+    - name: common-ci
+      comment: Shared CI workflows and Taskfiles for werf projects.
+      url: https://github.com/werf/common-ci
+    - name: wormatter
+      comment: Opinionated Go code formatter used by werf projects.
+      url: https://github.com/werf/wormatter
+    - name: 3p-buildx
+      comment: Fork of docker/buildx built into werf until its fix lands upstream.
+      url: https://github.com/werf/3p-buildx
+    - name: major-changes
+      comment: Catalogue of changes between werf v2 and v3 and between Nelm v1 and v2.
+      url: https://github.com/werf/major-changes
+    - name: .github
+      comment: Organization profile of werf on GitHub.
+      url: https://github.com/werf/.github
+    - name: .project
+      comment: CNCF project metadata for werf.
+      url: https://github.com/werf/.project
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    contact:
+      name: werf security team
+      email: cncf-werf-security@lists.cncf.io
+      primary: true
+    policy: https://github.com/werf/werf/blob/main/SECURITY.md
+  documentation:
+    detailed-guide: https://werf.io/docs/
+    quickstart-guide: https://werf.io/getting_started/
+    code-of-conduct: https://github.com/werf/werf/blob/main/CODE_OF_CONDUCT.md
+
+repository:
+  url: https://github.com/werf/werf
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  core-team:
+    - name: Aleksei Igrychev
+      social: https://github.com/alexey-igrychev
+      primary: true
+    - name: Ilya Lesikov
+      social: https://github.com/ilya-lesikov
+      primary: false
+  license:
+    url: https://github.com/werf/werf/blob/main/LICENSE
+    expression: Apache-2.0
+  documentation:
+    contributing-guide: https://github.com/werf/werf/blob/main/CONTRIBUTING.md
+    security-policy: https://github.com/werf/werf/blob/main/SECURITY.md
+  release:
+    automated-pipeline: true
+    distribution-points:
+      - uri: https://tuf.werf.io
+        comment: trdl (TUF) repository with signed werf binaries; see https://werf.io/getting_started/.
+      - uri: https://registry.werf.io/werf/werf
+        comment: Container images with werf, e.g. registry.werf.io/werf/werf:<group>.
+      - uri: https://github.com/werf/werf/releases
+        comment: Release notes for every version.
+    changelog: https://github.com/werf/werf/blob/main/CHANGELOG.md
+  security:
+    assessments:
+      self:
+        comment: Self assessment has not yet been completed.
+    tools:
+      - name: GitHub secret scanning
+        type: secret
+        comment: Secret scanning and push protection are enabled for the repository.
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+      - name: CodeQL
+        type: SAST
+        comment: GitHub code scanning default setup, run on pushes to main, pull requests and weekly.
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}

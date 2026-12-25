@@ -1,10 +1,17 @@
+{%- if markdown_twin %}
+```yaml
+{%- include reference/configuration_yaml.liquid directives=site.data.werf_includes_yaml.directives indent=0 %}
+```
+{% else -%}
 <link rel="stylesheet" type="text/css" href="/css/configuration-table.css" />
 
 <div class="werf-configuration-table">
     <table aria-hidden=true>
+        {%- include reference/configuration_table_head.html %}
         {{ "tableLineCounter" | reset_shared_counter }}
         {% for directive in site.data.werf_includes_yaml.directives %}
             {% include reference/configuration_table_directive.html directive=directive %}
         {% endfor %}
     </table>
 </div>
+{%- endif %}

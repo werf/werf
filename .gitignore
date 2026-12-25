@@ -33,9 +33,6 @@ cmd/werf/werf
 /docs/site/backend/root/
 /docs/site/backend/trdl/
 
-/.github/trdl/node_modules
-/.github/trdl/src/**/*.js
-/.github/trdl/lib
 main
 buildah-test
 
@@ -48,7 +45,6 @@ buildah-test
 /build
 /dist
 /node_modules/
-/.github/actions/get-commit-message/node_modules/
 .task
 /playground/s3_registry/data
 

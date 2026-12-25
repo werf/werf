@@ -1,0 +1,23 @@
+project: staged-dockerfile-imagespec
+configVersion: 1
+build:
+  imageSpec:
+    config:
+      labels:
+        com.example.global: "fixture"
+
+---
+image: app
+dockerfile: Dockerfile
+staged: true
+imageSpec:
+  author: "Frontend Maintainer <frontend@example.com>"
+  config:
+    labels:
+      com.example.channel: "pilot"
+    env:
+      EXAMPLE_ENV: "from-spec"
+    cmd: ["--serve"]
+    entrypoint: ["/bin/sh", "-c"]
+    user: "1000:1000"
+    workingDir: "/srv"
