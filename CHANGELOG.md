@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.88.1](https://github.com/werf/werf/compare/v2.88.0...v2.88.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **cleanup:** keep two images per main branch by default, not ten ([#8348](https://github.com/werf/werf/issues/8348)) ([eb1e41e](https://github.com/werf/werf/commit/eb1e41eda1b7c050112bba595ae0ef733e39abae))
+
 ## [2.88.0](https://github.com/werf/werf/compare/v2.87.0...v2.88.0) (2026-12-11)
 
 
