@@ -44,7 +44,7 @@ var _ = ginkgo.Describe("Synchronization server record", func() {
 	ginkgo.It("does not return a server that could not be registered", func(ctx ginkgo.SpecContext) {
 		repo := &syncServerRecordStorage{writeErr: unavailable}
 		server, err := GetOrCreateSyncServer(ctx, "project", "https://specified", repo)
-		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err).To(gomega.MatchError(unavailable))
 		gomega.Expect(server).To(gomega.BeEmpty())
 		gomega.Expect(OverwriteSyncServerRepo(ctx, "project", "https://specified", repo)).To(gomega.MatchError(unavailable))
 	})

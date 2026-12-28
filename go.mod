@@ -499,7 +499,7 @@ require (
 
 replace (
 	// Drop the log pause fix after docker/buildx#4007 merges. Remove the fork once upstream also stops importing the Docker Engine name generator.
-	github.com/docker/buildx => github.com/werf/3p-buildx v0.0.0-20261220184159-ab404ae4916e
+	github.com/docker/buildx => github.com/werf/3p-buildx v0.0.0-20261228202322-490c01e39cd6
 	github.com/mattn/go-sqlite3 => github.com/mattn/go-sqlite3 v1.14.22 // v2.0.1+incompatible is a mistagged 2019 release bundling SQLite 3.30.1; the image blob-info cache needs sqlite_schema (SQLite >= 3.33)
 	github.com/spf13/cobra => github.com/werf/3p-cobra v0.0.0-20260403075225-552c82797324 // adds EnableErrorOnUnknownSubcommand, not yet in upstream
 	// Remove the fork once a release includes https://github.com/podman-container-tools/container-libs/pull/1478, the overlay detection race fix, the graph driver reload race fix, and the mount-program guard/layer-diff scan fixes (werf/3p-container-libs@204b1b85b, @3df011524, @894bcd532, not yet submitted upstream).
