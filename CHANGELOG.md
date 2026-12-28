@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.17.2](https://github.com/werf/werf/compare/v3.17.1...v3.17.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **build, buildah:** keep a fuse-overlayfs storage on fuse-overlayfs ([#8243](https://github.com/werf/werf/issues/8243)) ([91234ca](https://github.com/werf/werf/commit/91234ca178c1aca377b2f2758770bdb1c9be272f))
+* **build:** failed synchronization server record write hides its cause ([#8210](https://github.com/werf/werf/issues/8210)) ([2a044e6](https://github.com/werf/werf/commit/2a044e680e26a679252c484466ce0a623978d444))
+* **cleanup:** keep two images per main branch by default, not ten ([#8347](https://github.com/werf/werf/issues/8347)) ([a632510](https://github.com/werf/werf/commit/a632510a65cf02f18a1117636d117511c86fc16e))
+
 ## [3.17.1](https://github.com/werf/werf/compare/v3.17.0...v3.17.1) (2026-12-24)
 
 
