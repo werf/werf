@@ -82,15 +82,6 @@ const (
 	mountProgramFlagRereadDelay  = 10 * time.Millisecond
 )
 
-type overlayStorageMode string
-
-const (
-	overlayStorageModeFuseOverlayfs overlayStorageMode = "fuse-overlayfs"
-	overlayStorageModeNative        overlayStorageMode = "native"
-	overlayStorageModeNoLayers      overlayStorageMode = "no-layers"
-	overlayStorageModeUnknown       overlayStorageMode = "unknown"
-)
-
 var DefaultShell = []string{"/bin/sh", "-c"}
 
 func NativeProcessStartupHook() bool {
@@ -1594,19 +1585,12 @@ func overlayStorageUsesMountProgram(
 		return usesMountProgram, nil
 	}
 
-	mode, err := detectOverlayStorageMode(driverHome)
+	usesMountProgram, err := hasFuseOverlayfsTraces(driverHome)
 	if err != nil {
 		return false, fmt.Errorf("scan storage with mount program flag %q: %w", flagPath, err)
 	}
 
-	switch mode {
-	case overlayStorageModeFuseOverlayfs:
-		return true, nil
-	case overlayStorageModeNative:
-		return false, nil
-	default:
-		return false, nil
-	}
+	return usesMountProgram, nil
 }
 
 // Decides by the flag alone; a missing or damaged flag is left to the layers.
@@ -1656,14 +1640,13 @@ func lockGraphRoot(graphRoot string) (func(), error) {
 	return lock.Unlock, nil
 }
 
-func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
+func hasFuseOverlayfsTraces(driverHome string) (bool, error) {
 	layers, err := os.ReadDir(driverHome)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 
-	var hasLayers, hasNativeTraces, hasFuseOverlayfsTraces bool
-
+	var detected bool
 	for _, layer := range layers {
 		if !layer.IsDir() {
 			continue
@@ -1682,15 +1665,12 @@ func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
 				return err
 			}
 
-			if path == diff {
-				if !entry.IsDir() {
-					return nil
-				}
-				hasLayers = true
+			if path == diff && !entry.IsDir() {
+				return nil
 			}
 
 			if strings.HasPrefix(entry.Name(), archive.WhiteoutPrefix) {
-				hasFuseOverlayfsTraces = true
+				detected = true
 				return fs.SkipAll
 			}
 
@@ -1706,52 +1686,23 @@ func detectOverlayStorageMode(driverHome string) (overlayStorageMode, error) {
 			}
 
 			for _, xattr := range xattrs {
-				switch {
-				case strings.HasPrefix(xattr, "user.fuseoverlayfs."), strings.HasPrefix(xattr, "user.containers."):
-					hasFuseOverlayfsTraces = true
+				if strings.HasPrefix(xattr, "user.fuseoverlayfs.") || strings.HasPrefix(xattr, "user.containers.") {
+					detected = true
 					return fs.SkipAll
-				case strings.HasPrefix(xattr, "trusted.overlay."), strings.HasPrefix(xattr, "user.overlay."):
-					hasNativeTraces = true
 				}
-			}
-
-			if !entry.IsDir() {
-				if entry.Type()&fs.ModeCharDevice == 0 {
-					return nil
-				}
-
-				var stat unix.Stat_t
-				if err := unix.Lstat(path, &stat); err != nil {
-					if isOverlayEntryGone(err) {
-						return nil
-					}
-					return fmt.Errorf("stat %q: %w", path, err)
-				}
-				if stat.Mode&unix.S_IFMT == unix.S_IFCHR && stat.Rdev == 0 {
-					hasNativeTraces = true
-				}
-
-				return nil
 			}
 
 			return nil
 		})
 		if err != nil {
-			return "", err
+			return false, err
 		}
-		if hasFuseOverlayfsTraces {
-			return overlayStorageModeFuseOverlayfs, nil
+		if detected {
+			return true, nil
 		}
 	}
 
-	switch {
-	case hasNativeTraces:
-		return overlayStorageModeNative, nil
-	case !hasLayers:
-		return overlayStorageModeNoLayers, nil
-	default:
-		return overlayStorageModeUnknown, nil
-	}
+	return false, nil
 }
 
 func isOverlayEntryGone(err error) bool {
