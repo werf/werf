@@ -1026,8 +1026,8 @@ github.com/vishvananda/netns v0.0.5 h1:DfiHV+j8bA32MFM7bfEunvT8IAqQ/NzSJHtcmW5zd
 github.com/vishvananda/netns v0.0.5/go.mod h1:SpkAiCQRtJ6TvvxPnOSyH3BMl6unz3xZlaprSwhNNJM=
 github.com/wI2L/jsondiff v0.7.0 h1:1lH1G37GhBPqCfp/lrs91rf/2j3DktX6qYAKZkLuCQQ=
 github.com/wI2L/jsondiff v0.7.0/go.mod h1:KAEIojdQq66oJiHhDyQez2x+sRit0vIzC9KeK0yizxM=
-github.com/werf/3p-buildx v0.0.0-20261220184159-ab404ae4916e h1:dMDn1xOGpMWmJBrH6kSQeWwgU4krbdURmLg20Sxhxgc=
-github.com/werf/3p-buildx v0.0.0-20261220184159-ab404ae4916e/go.mod h1:ZeB803F4PI7C1M++FrsnRTG9OlklyBRrgNpR5MNASAI=
+github.com/werf/3p-buildx v0.0.0-20261228202322-490c01e39cd6 h1:4DjNvn02B1A8CJXnZttkiWDH5Z4DIel0AbRzqthEFtw=
+github.com/werf/3p-buildx v0.0.0-20261228202322-490c01e39cd6/go.mod h1:ZeB803F4PI7C1M++FrsnRTG9OlklyBRrgNpR5MNASAI=
 github.com/werf/3p-cobra v0.0.0-20260403075225-552c82797324 h1:aqEM5aboMpBfsILjaxxRKhGFv9rGtNcd5YzMUDyVX+U=
 github.com/werf/3p-cobra v0.0.0-20260403075225-552c82797324/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiTUUS4=
 github.com/werf/3p-container-libs/storage v1.63.1-0.20261224101722-3df011524ceb h1:q/8M/YndUybvrOldDjaq9OGWfuOjg3DYRjggF++acTI=
