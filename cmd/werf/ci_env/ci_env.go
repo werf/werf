@@ -329,7 +329,7 @@ func generateGithubEnvs(ctx context.Context, w io.Writer, dockerConfig string) e
 
 	var projectGit string
 	if ciGithubOwnerWithProject != "" {
-		projectGit = fmt.Sprintf("project.werf.io/git=%s", fmt.Sprintf("https://github.com/%s", ciGithubOwnerWithProject))
+		projectGit = fmt.Sprintf("project.werf.io/git=%s", githubProjectURL(ciGithubOwnerWithProject))
 	}
 	writeEnv(w, "WERF_ADD_ANNOTATION_PROJECT_GIT", projectGit, true)
 
@@ -351,7 +351,7 @@ func generateGithubEnvs(ctx context.Context, w io.Writer, dockerConfig string) e
 	var workflowRunUrl string
 	ciWorkflowRunIdEnv := os.Getenv("GITHUB_RUN_ID")
 	if ciGithubOwnerWithProject != "" && ciWorkflowRunIdEnv != "" {
-		workflowRunUrl = fmt.Sprintf("github.ci.werf.io/workflow-run-url=%s", fmt.Sprintf("https://github.com/%s/actions/runs/%s", ciGithubOwnerWithProject, ciWorkflowRunIdEnv))
+		workflowRunUrl = fmt.Sprintf("github.ci.werf.io/workflow-run-url=%s", githubWorkflowRunURL(ciGithubOwnerWithProject, ciWorkflowRunIdEnv))
 	}
 	writeEnv(w, "WERF_ADD_ANNOTATION_GITHUB_ACTIONS_RUN_URL", workflowRunUrl, true)
 
@@ -363,6 +363,23 @@ func generateGithubEnvs(ctx context.Context, w io.Writer, dockerConfig string) e
 	}
 
 	return nil
+}
+
+// githubServerURL returns the base URL of the GitHub server the runner is
+// attached to (GitHub Enterprise Server included), without a trailing slash.
+func githubServerURL() string {
+	if serverURL := strings.TrimRight(os.Getenv("GITHUB_SERVER_URL"), "/"); serverURL != "" {
+		return serverURL
+	}
+	return "https://github.com"
+}
+
+func githubProjectURL(ownerWithProject string) string {
+	return fmt.Sprintf("%s/%s", githubServerURL(), ownerWithProject)
+}
+
+func githubWorkflowRunURL(ownerWithProject, runID string) string {
+	return fmt.Sprintf("%s/actions/runs/%s", githubProjectURL(ownerWithProject), runID)
 }
 
 func generateGithubDefaultRepo(ctx context.Context, defaultRegistry, ciGithubDockerPackage string) (string, error) {

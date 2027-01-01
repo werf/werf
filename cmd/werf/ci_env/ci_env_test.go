@@ -47,3 +47,20 @@ var _ = Describe("ci-env env file", func() {
 		Entry("github", generateGithubEnvs),
 	)
 })
+
+var _ = Describe("github urls", func() {
+	DescribeTable("build project and workflow run urls from GITHUB_SERVER_URL",
+		func(serverURL, wantProject, wantRun string) {
+			stubs := gostub.New()
+			defer stubs.Reset()
+			stubs.SetEnv("GITHUB_SERVER_URL", serverURL)
+
+			Expect(githubProjectURL("team/app")).To(Equal(wantProject))
+			Expect(githubWorkflowRunURL("team/app", "42")).To(Equal(wantRun))
+		},
+		Entry("unset falls back to github.com", "", "https://github.com/team/app", "https://github.com/team/app/actions/runs/42"),
+		Entry("github.com", "https://github.com", "https://github.com/team/app", "https://github.com/team/app/actions/runs/42"),
+		Entry("enterprise server", "https://git.example.org", "https://git.example.org/team/app", "https://git.example.org/team/app/actions/runs/42"),
+		Entry("trailing slash", "https://git.example.org/", "https://git.example.org/team/app", "https://git.example.org/team/app/actions/runs/42"),
+	)
+})
